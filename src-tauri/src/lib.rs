@@ -25,6 +25,7 @@ pub fn run() {
             get_chapter_cmd,
             create_chapter_cmd,
             update_chapter_meta_cmd,
+            update_chapter_breakdown_cmd,
             save_chapter_content_cmd,
             reorder_chapters_cmd,
             delete_chapter_cmd,

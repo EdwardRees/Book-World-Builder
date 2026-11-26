@@ -50,6 +50,11 @@ pub fn update_chapter_meta_cmd(db: State<Db>, id: String, meta: ChapterMeta) -> 
 }
 
 #[tauri::command]
+pub fn update_chapter_breakdown_cmd(db: State<Db>, id: String, update: BreakdownUpdate) -> DbResult<Chapter> {
+    db.with(|c| update_chapter_breakdown(c, &id, update))
+}
+
+#[tauri::command]
 pub fn save_chapter_content_cmd(db: State<Db>, id: String, content: String) -> DbResult<SaveResult> {
     db.with(|c| save_chapter_content(c, &id, &content, AUTO_REVISION_INTERVAL_SECS))
 }

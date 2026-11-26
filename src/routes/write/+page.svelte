@@ -2,6 +2,7 @@
   import Outline from '$lib/components/Outline.svelte';
   import Editor from '$lib/components/Editor.svelte';
   import ChapterHeader from '$lib/components/ChapterHeader.svelte';
+  import ChapterBreakdown from '$lib/components/ChapterBreakdown.svelte';
   import { manuscript } from '$lib/stores/manuscript.svelte';
 </script>
 
@@ -10,6 +11,7 @@
   {#if manuscript.current}
     {#key manuscript.version}
       <ChapterHeader chapter={manuscript.current} />
+      <ChapterBreakdown chapter={manuscript.current} />
       <Editor content={manuscript.current.content}
               onchange={(json) => manuscript.queueSave(manuscript.current!.id, json)} />
     {/key}

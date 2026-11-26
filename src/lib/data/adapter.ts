@@ -1,4 +1,5 @@
 import type {
+  BreakdownUpdate,
   AliasKind, AliasUpdate, AmbiguousReviewItem, Appearance, ChapterAmbiguous, ChapterEntryMention,
   Entry, EntrySummary, EntryType, EntryUpdate, WorldAlias,
   BookInfo, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
@@ -13,6 +14,8 @@ export interface DataAdapter {
     bookId: string; kind: ChapterKind; numberLabel?: string | null; title: string; afterId?: string | null;
   }): Promise<ChapterSummary>;
   updateChapterMeta(id: string, meta: ChapterMeta): Promise<ChapterSummary>;
+  /** POV must be a character and location a place in the book's world; rejects otherwise. */
+  updateChapterBreakdown(id: string, update: BreakdownUpdate): Promise<Chapter>;
   saveChapterContent(id: string, contentJson: string): Promise<SaveResult>;
   reorderChapters(bookId: string, orderedIds: string[]): Promise<ChapterSummary[]>;
   deleteChapter(id: string): Promise<ChapterSummary[]>;

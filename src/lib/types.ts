@@ -18,7 +18,20 @@ export interface Chapter extends ChapterSummary {
   /** TipTap JSON, serialized */
   content: string;
   summary_text: string | null;
+  pov_entry_id: string | null;
+  location_entry_id: string | null;
+  timeline_note: string | null;
+  /** TipTap JSON, serialized */
+  notes: string;
   updated_at: string;
+}
+/** Chapter breakdown edits. Omitted keys are unchanged; null clears. */
+export interface BreakdownUpdate {
+  summary?: string | null;
+  pov_entry_id?: string | null;
+  location_entry_id?: string | null;
+  timeline_note?: string | null;
+  notes?: string;
 }
 
 export interface SaveResult { word_count: number; updated_at: string; revision_created: boolean }

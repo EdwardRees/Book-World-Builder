@@ -8,6 +8,7 @@ export const tauriAdapter: DataAdapter = {
   createChapter: ({ bookId, kind, numberLabel = null, title, afterId = null }) =>
     invoke('create_chapter_cmd', { bookId, kind, numberLabel, title, afterId }),
   updateChapterMeta: (id, meta) => invoke('update_chapter_meta_cmd', { id, meta }),
+  updateChapterBreakdown: (id, update) => invoke('update_chapter_breakdown_cmd', { id, update }),
   saveChapterContent: (id, content) => invoke('save_chapter_content_cmd', { id, content }),
   reorderChapters: (bookId, orderedIds) => invoke('reorder_chapters_cmd', { bookId, orderedIds }),
   deleteChapter: (id) => invoke('delete_chapter_cmd', { id }),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chapterRefLabel, collisionMessage, groupEntries } from './world';
+import { chapterRefLabel, collisionMessage, filterEntriesByName, groupEntries } from './world';
 import { fieldText, templateFor, withField } from './templates';
 import type { EntrySummary, EntryType } from './types';
 
@@ -53,5 +53,16 @@ describe('templates', () => {
   it('reads non-string values as text', () => {
     expect(fieldText({ age: 40 }, 'age')).toBe('40');
     expect(fieldText({}, 'age')).toBe('');
+  });
+});
+
+describe('filterEntriesByName', () => {
+  const list = [e('Zed'), e('Mira Cole'), e('Amira'), e('mirage')];
+  it('returns everything sorted for an empty query', () => {
+    expect(filterEntriesByName(list, ' ').map((x) => x.name)).toEqual(['Amira', 'Mira Cole', 'mirage', 'Zed']);
+  });
+  it('matches case-insensitively with prefix matches first', () => {
+    expect(filterEntriesByName(list, 'MIRA').map((x) => x.name)).toEqual(['Mira Cole', 'mirage', 'Amira']);
+    expect(filterEntriesByName(list, 'xyz')).toEqual([]);
   });
 });

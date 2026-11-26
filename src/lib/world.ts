@@ -42,3 +42,12 @@ export function collisionMessage(names: string[]): string {
   const list = names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   return `Also used by ${list}. Mark it ambiguous on each entry to leave it out of the counts until you've reviewed it.`;
 }
+
+/** Entries whose name contains the query (case-insensitive), name-sorted, prefix matches first. */
+export function filterEntriesByName<T extends { name: string }>(entries: T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  const byName = [...entries].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  if (!q) return byName;
+  const hits = byName.filter((e) => e.name.toLowerCase().includes(q));
+  return [...hits.filter((e) => e.name.toLowerCase().startsWith(q)), ...hits.filter((e) => !e.name.toLowerCase().startsWith(q))];
+}

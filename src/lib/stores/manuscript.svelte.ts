@@ -1,5 +1,6 @@
 import { data } from '$lib/data';
-import type { BookInfo, Chapter, ChapterKind, ChapterMeta, ChapterSummary } from '$lib/types';
+import { mergePatch } from '$lib/breakdown';
+import type { BookInfo, BreakdownUpdate, Chapter, ChapterKind, ChapterMeta, ChapterSummary } from '$lib/types';
 
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'error';
 
@@ -9,6 +10,8 @@ class Manuscript {
   current = $state<Chapter | null>(null);
   /** Bumped whenever `current` is replaced wholesale, so the editor remounts. */
   version = $state(0);
+  /** Bumped when a breakdown save is rejected, so the panel can resync its inputs. */
+  breakdownRejected = $state(0);
   saveState = $state<SaveState>('saved');
   error = $state<string | null>(null);
 
@@ -16,6 +19,8 @@ class Manuscript {
 
   #timer: ReturnType<typeof setTimeout> | null = null;
   #pending: { id: string; json: string } | null = null;
+  #bdTimer: ReturnType<typeof setTimeout> | null = null;
+  #bdPending: { id: string; patch: BreakdownUpdate } | null = null;
 
   async init() {
     try {
@@ -48,7 +53,51 @@ class Manuscript {
     this.#timer = setTimeout(() => void this.flush(), delayMs);
   }
 
+  /**
+   * Debounced breakdown save (summary, POV, location, timeline note, notes).
+   * Applied optimistically to `current` field by field; it never replaces
+   * `current` and never bumps `version`, so the editor is not remounted.
+   */
+  queueBreakdown(id: string, patch: BreakdownUpdate, delayMs = 700) {
+    this.#bdPending = { id, patch: mergePatch(this.#bdPending?.id === id ? this.#bdPending.patch : null, patch) };
+    if (this.current?.id === id) {
+      if ('summary' in patch) this.current.summary_text = patch.summary ?? null;
+      if ('pov_entry_id' in patch) this.current.pov_entry_id = patch.pov_entry_id ?? null;
+      if ('location_entry_id' in patch) this.current.location_entry_id = patch.location_entry_id ?? null;
+      if ('timeline_note' in patch) this.current.timeline_note = patch.timeline_note ?? null;
+      if (patch.notes !== undefined) this.current.notes = patch.notes;
+    }
+    if (this.#bdTimer) clearTimeout(this.#bdTimer);
+    this.#bdTimer = setTimeout(() => void this.flushBreakdown(), delayMs);
+  }
+
+  async flushBreakdown() {
+    if (this.#bdTimer) clearTimeout(this.#bdTimer);
+    this.#bdTimer = null;
+    const p = this.#bdPending;
+    if (!p) return;
+    this.#bdPending = null;
+    try {
+      await data.updateChapterBreakdown(p.id, p.patch);
+    } catch (e) {
+      this.error = String(e);
+      // resync the fields from the database so the UI doesn't show a rejected value
+      try {
+        const fresh = await data.getChapter(p.id);
+        if (this.current?.id === p.id) {
+          this.current.summary_text = fresh.summary_text;
+          this.current.pov_entry_id = fresh.pov_entry_id;
+          this.current.location_entry_id = fresh.location_entry_id;
+          this.current.timeline_note = fresh.timeline_note;
+          this.current.notes = fresh.notes;
+        }
+      } catch {}
+      this.breakdownRejected++;
+    }
+  }
+
   async flush() {
+    await this.flushBreakdown();
     if (this.#timer) clearTimeout(this.#timer);
     this.#timer = null;
     const p = this.#pending;

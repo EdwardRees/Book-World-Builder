@@ -34,6 +34,11 @@ pub struct Chapter {
     pub summary: ChapterSummary,
     pub content: String,
     pub summary_text: Option<String>,
+    pub pov_entry_id: Option<String>,
+    pub location_entry_id: Option<String>,
+    pub timeline_note: Option<String>,
+    /// TipTap JSON, serialized.
+    pub notes: String,
     pub updated_at: String,
 }
 
@@ -59,6 +64,20 @@ pub struct ChapterMeta {
     pub number_label: Option<Option<String>>,
     pub title: Option<String>,
     pub status: Option<String>,
+}
+
+/// Chapter breakdown edits (IDEA.md 4.7). Omitted keys are unchanged; null clears.
+#[derive(Debug, Deserialize, Default)]
+pub struct BreakdownUpdate {
+    #[serde(default, deserialize_with = "double_option")]
+    pub summary: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub pov_entry_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub location_entry_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub timeline_note: Option<Option<String>>,
+    pub notes: Option<String>,
 }
 
 /// Distinguishes a missing field (None) from an explicit null (Some(None)).
@@ -175,7 +194,7 @@ pub fn list_chapters(conn: &Connection, book_id: &str) -> DbResult<Vec<ChapterSu
 
 pub fn get_chapter(conn: &Connection, id: &str) -> DbResult<Chapter> {
     conn.query_row(
-        &format!("SELECT {SUMMARY_COLS}, content, summary, updated_at FROM chapters WHERE id = ?1"),
+        &format!("SELECT {SUMMARY_COLS}, content, summary, updated_at, pov_entry_id, location_entry_id, timeline_note, notes FROM chapters WHERE id = ?1"),
         [id],
         |r| {
             Ok(Chapter {
@@ -183,6 +202,10 @@ pub fn get_chapter(conn: &Connection, id: &str) -> DbResult<Chapter> {
                 content: r.get(7)?,
                 summary_text: r.get(8)?,
                 updated_at: r.get(9)?,
+                pov_entry_id: r.get(10)?,
+                location_entry_id: r.get(11)?,
+                timeline_note: r.get(12)?,
+                notes: r.get(13)?,
             })
         },
     )
@@ -247,6 +270,65 @@ pub fn update_chapter_meta(conn: &Connection, id: &str, meta: ChapterMeta) -> Db
         params![kind, number_label, title, status, now(), id],
     )?;
     Ok(get_chapter(conn, id)?.summary)
+}
+
+fn blank_to_none(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// An entry usable as POV/location: must exist, belong to the chapter's world and have the right type.
+fn check_breakdown_entry(conn: &Connection, world_id: &str, entry_id: &str, want: &str, what: &str) -> DbResult<()> {
+    let (w, t): (String, String) = conn
+        .query_row("SELECT world_id, type FROM entries WHERE id=?1", [entry_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("entry {entry_id}")))?;
+    if w != world_id {
+        return Err(DbError::Invalid(format!("The {what} must be an entry in this book's world")));
+    }
+    if t != want {
+        return Err(DbError::Invalid(format!("The {what} must be a {want}, not a {t}")));
+    }
+    Ok(())
+}
+
+pub fn update_chapter_breakdown(conn: &Connection, id: &str, u: BreakdownUpdate) -> DbResult<Chapter> {
+    let cur = get_chapter(conn, id)?;
+    let world_id = crate::mentions::world_of_chapter(conn, id)?;
+    let summary = match u.summary { Some(v) => blank_to_none(v), None => cur.summary_text };
+    let timeline = match u.timeline_note { Some(v) => blank_to_none(v), None => cur.timeline_note };
+    let pov = match u.pov_entry_id {
+        Some(v) => {
+            if let Some(e) = &v {
+                check_breakdown_entry(conn, &world_id, e, "character", "POV")?;
+            }
+            v
+        }
+        None => cur.pov_entry_id,
+    };
+    let loc = match u.location_entry_id {
+        Some(v) => {
+            if let Some(e) = &v {
+                check_breakdown_entry(conn, &world_id, e, "place", "location")?;
+            }
+            v
+        }
+        None => cur.location_entry_id,
+    };
+    let notes = match u.notes {
+        Some(n) => {
+            let d: Value = serde_json::from_str(&n)?;
+            if d.get("type").and_then(Value::as_str) != Some("doc") {
+                return Err(DbError::Invalid("notes must be a TipTap 'doc' node".into()));
+            }
+            n
+        }
+        None => cur.notes,
+    };
+    conn.execute(
+        "UPDATE chapters SET summary=?1, pov_entry_id=?2, location_entry_id=?3, timeline_note=?4, notes=?5, updated_at=?6 WHERE id=?7",
+        params![summary, pov, loc, timeline, notes, now(), id],
+    )?;
+    get_chapter(conn, id)
 }
 
 /// Saves chapter content, recomputing derived fields. Creates an automatic
@@ -477,5 +559,67 @@ mod tests {
         let ch = create_chapter(&conn, &b.book_id, "chapter", Some("1".into()), "x", None).unwrap();
         let m = update_chapter_meta(&conn, &ch.id, ChapterMeta { title: Some("New".into()), number_label: Some(None), status: Some("final".into()), ..Default::default() }).unwrap();
         assert_eq!((m.title.as_str(), m.number_label, m.status.as_str()), ("New", None, "final"));
+    }
+
+    #[test]
+    fn breakdown_roundtrip_and_clearing() {
+        let (conn, b) = setup();
+        let ch = create_chapter(&conn, &b.book_id, "chapter", None, "x", None).unwrap();
+        let mira = crate::commands::entries::create_entry(&conn, &b.world_id, "character", "Mira").unwrap().summary.id;
+        let inn = crate::commands::entries::create_entry(&conn, &b.world_id, "place", "Inn").unwrap().summary.id;
+        let fresh = get_chapter(&conn, &ch.id).unwrap();
+        assert_eq!((fresh.pov_entry_id, fresh.notes.as_str()), (None, "{}"));
+        let notes = json!({"type":"doc","content":[{"type":"paragraph"}]}).to_string();
+        let c = update_chapter_breakdown(&conn, &ch.id, BreakdownUpdate {
+            summary: Some(Some("  Mira arrives  ".into())), pov_entry_id: Some(Some(mira.clone())),
+            location_entry_id: Some(Some(inn.clone())), timeline_note: Some(Some("Day 3".into())), notes: Some(notes.clone()),
+        }).unwrap();
+        assert_eq!(c.summary_text.as_deref(), Some("Mira arrives"));
+        assert_eq!((c.pov_entry_id.as_deref(), c.location_entry_id.as_deref()), (Some(mira.as_str()), Some(inn.as_str())));
+        assert_eq!((c.timeline_note.as_deref(), c.notes.as_str()), (Some("Day 3"), notes.as_str()));
+        // omitted keys are unchanged
+        let c = update_chapter_breakdown(&conn, &ch.id, BreakdownUpdate { timeline_note: Some(None), ..Default::default() }).unwrap();
+        assert_eq!((c.timeline_note, c.summary_text.as_deref(), c.pov_entry_id.as_deref()), (None, Some("Mira arrives"), Some(mira.as_str())));
+        // null and blank clear
+        let c = update_chapter_breakdown(&conn, &ch.id, BreakdownUpdate {
+            summary: Some(Some("   ".into())), pov_entry_id: Some(None), location_entry_id: Some(None), ..Default::default()
+        }).unwrap();
+        assert_eq!((c.summary_text, c.pov_entry_id, c.location_entry_id), (None, None, None));
+        // content and word count are untouched
+        assert_eq!(c.content, "{}");
+    }
+
+    #[test]
+    fn breakdown_validates_entries() {
+        let (conn, b) = setup();
+        let ch = create_chapter(&conn, &b.book_id, "chapter", None, "x", None).unwrap();
+        let mira = crate::commands::entries::create_entry(&conn, &b.world_id, "character", "Mira").unwrap().summary.id;
+        let inn = crate::commands::entries::create_entry(&conn, &b.world_id, "place", "Inn").unwrap().summary.id;
+        let pov = |id: &str| BreakdownUpdate { pov_entry_id: Some(Some(id.into())), ..Default::default() };
+        let loc = |id: &str| BreakdownUpdate { location_entry_id: Some(Some(id.into())), ..Default::default() };
+        assert!(matches!(update_chapter_breakdown(&conn, &ch.id, pov(&inn)), Err(DbError::Invalid(m)) if m.contains("POV must be a character")));
+        assert!(matches!(update_chapter_breakdown(&conn, &ch.id, loc(&mira)), Err(DbError::Invalid(m)) if m.contains("location must be a place")));
+        assert!(matches!(update_chapter_breakdown(&conn, &ch.id, pov("nope")), Err(DbError::NotFound(_))));
+        // entry from another world
+        let other = "other-world";
+        conn.execute("INSERT INTO worlds (id, name, created_at, updated_at) VALUES (?1,'Other','t','t')", [other]).unwrap();
+        let foreign = crate::commands::entries::create_entry(&conn, other, "character", "Zed").unwrap().summary.id;
+        assert!(matches!(update_chapter_breakdown(&conn, &ch.id, pov(&foreign)), Err(DbError::Invalid(m)) if m.contains("world")));
+        // bad notes, unknown chapter; nothing was written by failed calls
+        let bad = BreakdownUpdate { notes: Some("{\"type\":\"paragraph\"}".into()), ..Default::default() };
+        assert!(update_chapter_breakdown(&conn, &ch.id, bad).is_err());
+        assert!(update_chapter_breakdown(&conn, &ch.id, BreakdownUpdate { notes: Some("nope".into()), ..Default::default() }).is_err());
+        assert!(matches!(update_chapter_breakdown(&conn, "missing", BreakdownUpdate::default()), Err(DbError::NotFound(_))));
+        assert_eq!(get_chapter(&conn, &ch.id).unwrap().pov_entry_id, None);
+    }
+
+    #[test]
+    fn deleting_a_pov_entry_clears_it() {
+        let (conn, b) = setup();
+        let ch = create_chapter(&conn, &b.book_id, "chapter", None, "x", None).unwrap();
+        let mira = crate::commands::entries::create_entry(&conn, &b.world_id, "character", "Mira").unwrap().summary.id;
+        update_chapter_breakdown(&conn, &ch.id, BreakdownUpdate { pov_entry_id: Some(Some(mira.clone())), ..Default::default() }).unwrap();
+        crate::commands::entries::delete_entry(&conn, &mira).unwrap();
+        assert_eq!(get_chapter(&conn, &ch.id).unwrap().pov_entry_id, None);
     }
 }
