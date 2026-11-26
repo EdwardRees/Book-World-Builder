@@ -29,3 +29,25 @@ export interface ChapterMeta {
   title?: string;
   status?: ChapterStatus;
 }
+
+export interface TipTapNode { type: string; text?: string; attrs?: Record<string, unknown>; content?: TipTapNode[]; marks?: unknown[] }
+export interface TipTapDoc { type: 'doc'; content: TipTapNode[] }
+
+export interface ProposedChapter {
+  kind: ChapterKind;
+  number_label: string | null;
+  title: string;
+  confidence: number;
+  needs_review: boolean;
+  word_count: number;
+  content: TipTapDoc;
+}
+export interface ImportPreview {
+  source_name: string;
+  format: 'docx' | 'odt';
+  tracked_changes_found: boolean;
+  chapters: ProposedChapter[];
+}
+export interface ImportChapterInput {
+  kind: ChapterKind; number_label: string | null; title: string; confidence: number | null; content: TipTapDoc;
+}

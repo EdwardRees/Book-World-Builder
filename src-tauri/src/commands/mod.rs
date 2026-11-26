@@ -76,3 +76,26 @@ pub fn list_revisions_cmd(db: State<Db>, chapter_id: String) -> DbResult<Vec<Rev
 pub fn restore_revision_cmd(db: State<Db>, revision_id: String) -> DbResult<Chapter> {
     db.with(|c| restore_revision(c, &revision_id))
 }
+
+#[tauri::command]
+pub fn preview_import_cmd(path: String) -> DbResult<crate::import::ImportPreview> {
+    let p = std::path::Path::new(&path);
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+    let bytes = std::fs::read(p).map_err(|e| DbError::Invalid(format!("Could not read {name}: {e}")))?;
+    crate::import::preview_from_bytes(&name, &bytes)
+}
+
+#[tauri::command]
+pub fn commit_import_cmd(
+    db: State<Db>,
+    book_id: String,
+    source_name: String,
+    format: String,
+    tracked_changes_found: bool,
+    chapters: Vec<crate::import::commit::ImportChapter>,
+) -> DbResult<Vec<ChapterSummary>> {
+    db.with(|c| {
+        crate::import::commit::commit_import(c, &book_id, &source_name, &format, tracked_changes_found, chapters)?;
+        list_chapters(c, &book_id)
+    })
+}

@@ -1,0 +1,123 @@
+use super::*;
+use crate::commands::chapters::{extract_plain_text, count_words};
+use crate::db::{new_id, now};
+use rusqlite::{params, Connection};
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+pub struct ImportChapter {
+    pub kind: String,
+    pub number_label: Option<String>,
+    pub title: String,
+    pub confidence: Option<f64>,
+    pub content: Value,
+}
+
+const KINDS: &[&str] = &["front_matter", "part", "prologue", "introduction", "chapter", "epilogue", "back_matter"];
+
+/// Appends the reviewed chapters to the book in one transaction. A lone, empty
+/// placeholder chapter (the one a new book starts with) is replaced.
+/// Returns the number of chapters created.
+pub fn commit_import(
+    conn: &Connection,
+    book_id: &str,
+    source_name: &str,
+    format: &str,
+    tracked_changes_found: bool,
+    chapters: Vec<ImportChapter>,
+) -> DbResult<usize> {
+    if chapters.is_empty() {
+        return Err(DbError::Invalid("Nothing to import.".into()));
+    }
+    if !matches!(format, "docx" | "odt") {
+        return Err(DbError::Invalid(format!("unknown import format '{format}'")));
+    }
+    for c in &chapters {
+        if !KINDS.contains(&c.kind.as_str()) {
+            return Err(DbError::Invalid(format!("unknown chapter kind '{}'", c.kind)));
+        }
+        if c.content.get("type").and_then(Value::as_str) != Some("doc") {
+            return Err(DbError::Invalid("chapter content must be a TipTap 'doc'".into()));
+        }
+    }
+    let tx = conn.unchecked_transaction()?;
+
+    // Drop the untouched placeholder chapter, if that's all there is.
+    let existing: Vec<(String, i64, String, String)> = {
+        let mut st = tx.prepare("SELECT id, word_count, title, plain_text FROM chapters WHERE book_id=?1")?;
+        let rows = st.query_map([book_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    if let [(id, 0, title, plain)] = existing.as_slice() {
+        if title == "Untitled" && plain.is_empty() {
+            tx.execute("DELETE FROM chapters WHERE id=?1", [id])?;
+        }
+    }
+
+    let import_id = new_id();
+    let ts = now();
+    tx.execute(
+        "INSERT INTO imports (id, book_id, source_name, format, chapter_count, tracked_changes_found, imported_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![import_id, book_id, source_name, format, chapters.len() as i64, tracked_changes_found as i64, ts],
+    )?;
+    let mut pos: i64 = tx.query_row("SELECT COALESCE(MAX(position),0) FROM chapters WHERE book_id=?1", [book_id], |r| r.get(0))?;
+    let n = chapters.len();
+    for c in chapters {
+        pos += 1;
+        let plain = extract_plain_text(&c.content);
+        tx.execute(
+            "INSERT INTO chapters (id, book_id, position, kind, number_label, title, content, plain_text, word_count,
+                                   import_id, import_confidence, created_at, updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)",
+            params![new_id(), book_id, pos, c.kind, c.number_label, c.title, c.content.to_string(), plain,
+                    count_words(&plain), import_id, c.confidence, ts],
+        )?;
+    }
+    tx.commit()?;
+    Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::chapters::{create_chapter, ensure_default_book, list_chapters};
+    use crate::db::open_in_memory;
+    use serde_json::json;
+
+    fn ch(kind: &str, label: Option<&str>, title: &str, text: &str) -> ImportChapter {
+        ImportChapter {
+            kind: kind.into(), number_label: label.map(Into::into), title: title.into(), confidence: Some(0.9),
+            content: json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]}),
+        }
+    }
+
+    #[test]
+    fn replaces_placeholder_and_records_import() {
+        let conn = open_in_memory().unwrap();
+        let b = ensure_default_book(&conn).unwrap();
+        create_chapter(&conn, &b.book_id, "chapter", Some("1".into()), "Untitled", None).unwrap();
+        let n = commit_import(&conn, &b.book_id, "m.docx", "docx", true,
+            vec![ch("introduction", None, "Introduction", "a b c"), ch("chapter", Some("1"), "Start", "d e")]).unwrap();
+        assert_eq!(n, 2);
+        let list = list_chapters(&conn, &b.book_id).unwrap();
+        assert_eq!(list.iter().map(|c| (c.position, c.title.as_str(), c.word_count)).collect::<Vec<_>>(),
+            [(1, "Introduction", 3), (2, "Start", 2)]);
+        let tracked: i64 = conn.query_row("SELECT tracked_changes_found FROM imports", [], |r| r.get(0)).unwrap();
+        assert_eq!(tracked, 1);
+    }
+
+    #[test]
+    fn appends_after_existing_text_and_validates() {
+        let conn = open_in_memory().unwrap();
+        let b = ensure_default_book(&conn).unwrap();
+        let first = create_chapter(&conn, &b.book_id, "chapter", Some("1".into()), "Real", None).unwrap();
+        crate::commands::chapters::save_chapter_content(&conn, &first.id,
+            r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"words"}]}]}"#, 300).unwrap();
+        commit_import(&conn, &b.book_id, "m.odt", "odt", false, vec![ch("chapter", Some("2"), "More", "x")]).unwrap();
+        assert_eq!(list_chapters(&conn, &b.book_id).unwrap().len(), 2);
+        assert!(commit_import(&conn, &b.book_id, "m.odt", "odt", false, vec![]).is_err());
+        assert!(commit_import(&conn, &b.book_id, "m.odt", "odt", false, vec![ch("bogus", None, "x", "y")]).is_err());
+        assert!(commit_import(&conn, &b.book_id, "m.pdf", "pdf", false, vec![ch("chapter", None, "x", "y")]).is_err());
+    }
+}

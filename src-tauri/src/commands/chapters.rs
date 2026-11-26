@@ -321,12 +321,6 @@ pub fn list_revisions(conn: &Connection, chapter_id: &str) -> DbResult<Vec<Revis
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-pub fn get_revision_content(conn: &Connection, revision_id: &str) -> DbResult<String> {
-    conn.query_row("SELECT content FROM chapter_revisions WHERE id=?1", [revision_id], |r| r.get(0))
-        .optional()?
-        .ok_or_else(|| DbError::NotFound(format!("revision {revision_id}")))
-}
-
 /// Restores a revision; the current content is snapshotted first.
 pub fn restore_revision(conn: &Connection, revision_id: &str) -> DbResult<Chapter> {
     let (chapter_id, content): (String, String) = conn

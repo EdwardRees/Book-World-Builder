@@ -38,6 +38,7 @@ pub fn open(path: &Path) -> DbResult<Connection> {
     Ok(conn)
 }
 
+#[cfg(test)]
 pub fn open_in_memory() -> DbResult<Connection> {
     let conn = Connection::open_in_memory()?;
     configure(&conn)?;

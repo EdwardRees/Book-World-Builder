@@ -1,6 +1,7 @@
 <script lang="ts">
   import '../app.css';
   import { onMount } from 'svelte';
+  import { page } from '$app/state';
   import { manuscript } from '$lib/stores/manuscript.svelte';
 
   let { children } = $props();
@@ -23,7 +24,8 @@
 <div class="app">
   <header>
     <strong>{manuscript.book?.title ?? 'WorldForge'}</strong>
-    <nav aria-label="Main"><a href="/write" aria-current="page">Write</a></nav>
+    <nav aria-label="Main"><a href="/write" aria-current={page.url.pathname.startsWith('/write') ? 'page' : undefined}>Write</a>
+      <a href="/import" aria-current={page.url.pathname.startsWith('/import') ? 'page' : undefined}>Import</a></nav>
     <span class="grow"></span>
     <span class="status" aria-live="polite">
       {manuscript.saveState === 'saved' ? 'Saved' : manuscript.saveState === 'error' ? 'Save failed' : 'Saving…'}

@@ -26,6 +26,9 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 uuid = { version = "1.29.3", features = ["v7"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 thiserror = "2.0.21"
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+quick-xml = "0.42.0"
+tauri-plugin-dialog = "2.8.4"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -1,5 +1,6 @@
 mod commands;
 mod db;
+mod import;
 
 use commands::*;
 use std::sync::Mutex;
@@ -9,6 +10,7 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -28,6 +30,8 @@ pub fn run() {
             create_manual_revision_cmd,
             list_revisions_cmd,
             restore_revision_cmd,
+            preview_import_cmd,
+            commit_import_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
