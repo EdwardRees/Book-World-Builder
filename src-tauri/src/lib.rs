@@ -1,5 +1,6 @@
 mod commands;
 mod db;
+mod export;
 mod import;
 mod mentions;
 mod spell;
@@ -92,6 +93,7 @@ pub fn run() {
             images_missing_alt_cmd,
             list_themes_cmd,
             open_themes_folder_cmd,
+            export_docx_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

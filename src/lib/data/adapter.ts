@@ -5,7 +5,7 @@ import type {
   GlossaryInput, GlossaryTerm, GlossaryUpdate, SpellCheckResult,
   CharacterMembership, EntryRelationship, Graph, GroupMember, KindSuggestion, Membership, MembershipInput,
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
-  Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
 /** The single interface the UI uses for data. Never call invoke() elsewhere. */
@@ -107,4 +107,11 @@ export interface DataAdapter {
   deleteAsset(id: string, force?: boolean): Promise<DeleteReport>;
   /** Inline images lacking alt text (or pointing at a deleted asset); export requires this to be empty. */
   imagesMissingAlt(bookId: string): Promise<MissingAlt[]>;
+
+  // ---- Export ----
+  /**
+   * Writes the book (or the chosen chapters) as .docx to an absolute path chosen with the save dialog.
+   * Resolves with saved: false (and writes nothing) while images lack alt text, unless allow_missing_alt is set.
+   */
+  exportDocx(bookId: string, destPath: string, options: ExportOptions): Promise<ExportResult>;
 }

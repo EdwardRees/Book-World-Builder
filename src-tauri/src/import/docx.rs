@@ -125,7 +125,13 @@ pub fn parse<R: Read + Seek>(reader: R) -> DbResult<Parsed> {
                             (None, true) => ParaKind::ListItem,
                             _ => ParaKind::Normal,
                         };
-                        out.paras.push(p);
+                        // A table of contents repeats chapter headings; it must not create chapters.
+                        let is_toc = style_id.as_deref().map(str::to_lowercase).is_some_and(|s| {
+                            s.strip_prefix("toc").is_some_and(|r| r.is_empty() || r.starts_with(|c: char| c.is_ascii_digit() || c == ' ') || r == "heading")
+                        });
+                        if !is_toc {
+                            out.paras.push(p);
+                        }
                     }
                 }
                 _ => {}

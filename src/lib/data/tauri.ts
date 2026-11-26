@@ -71,5 +71,7 @@ export const tauriAdapter: DataAdapter = {
   assetDataUrl: (id) => invoke('asset_data_url_cmd', { id }),
   assetUsage: (id) => invoke('asset_usage_cmd', { id }),
   deleteAsset: (id, force = false) => invoke('delete_asset_cmd', { id, force }),
-  imagesMissingAlt: (bookId) => invoke('images_missing_alt_cmd', { bookId })
+  imagesMissingAlt: (bookId) => invoke('images_missing_alt_cmd', { bookId }),
+
+  exportDocx: (bookId, destPath, options) => invoke('export_docx_cmd', { bookId, destPath, options })
 };

@@ -435,3 +435,20 @@ pub fn open_themes_folder_cmd(app: tauri::AppHandle, dir: State<AppDir>) -> DbRe
         .open_path(d.to_string_lossy(), None::<&str>)
         .map_err(|e| DbError::Invalid(format!("Could not open the themes folder: {e}")))
 }
+
+// ---------------------------------------------------------------
+// Export
+// ---------------------------------------------------------------
+
+/// Writes the book (or the chosen chapters) as a .docx at `dest_path`. When images lack alt text and
+/// `options.allow_missing_alt` is false, nothing is written and the result lists them (`saved: false`).
+#[tauri::command]
+pub fn export_docx_cmd(
+    db: State<Db>,
+    dir: State<AppDir>,
+    book_id: String,
+    dest_path: String,
+    options: crate::export::ExportOptions,
+) -> DbResult<crate::export::ExportResult> {
+    db.with(|c| crate::export::export_docx_to_file(c, &dir.0, &book_id, std::path::Path::new(&dest_path), &options))
+}

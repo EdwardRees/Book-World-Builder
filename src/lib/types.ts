@@ -222,3 +222,25 @@ export interface BookStyle {
   words_per_page?: number;
   [key: string]: unknown;
 }
+
+export interface ExportOptions {
+  /** Null exports the whole book. */
+  chapter_ids: string[] | null;
+  title_page: boolean;
+  /** A Word table-of-contents field, filled in when the file is opened in Word. */
+  toc: boolean;
+  layout: 'manuscript' | 'clean';
+  /** What to do with each chapter's author notes. */
+  notes: 'drop' | 'comments';
+  /** Export even though some images have no alt text. */
+  allow_missing_alt: boolean;
+}
+export interface ExportResult {
+  /** False when nothing was written because images lack alt text (see `missing_alt`). */
+  saved: boolean;
+  path: string | null;
+  bytes: number;
+  chapters: number;
+  missing_alt: MissingAlt[];
+  warnings: string[];
+}

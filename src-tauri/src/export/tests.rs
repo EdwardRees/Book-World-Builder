@@ -1,0 +1,448 @@
+//! Export tests: the DOCX -> import round trip (IDEA.md 4.11), package validity, options, alt-text gate.
+
+use super::*;
+use crate::commands::assets::{import_asset, update_asset_alt};
+use crate::commands::books::update_book_style;
+use crate::commands::chapters::{create_chapter, ensure_default_book, extract_plain_text, save_chapter_content, update_chapter_breakdown, BreakdownUpdate};
+use crate::db::open_in_memory;
+use crate::import::preview_from_bytes;
+use serde_json::json;
+
+/// A real 40x40 PNG (valid CRCs and zlib data), so converters such as LibreOffice can open it too.
+const PNG: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x28, 0x08, 0x02, 0x00, 0x00, 0x00, 0x03, 0x9c, 0x2f, 0x3a, 0x00, 0x00, 0x00, 0x2e, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0xed, 0xcd, 0xb1, 0x09, 0x00, 0x00, 0x08, 0x03, 0xb0, 0x1e, 0xd6, 0xff, 0xf1, 0x2c, 0x9f, 0x10, 0x5c, 0x02, 0xd9, 0x93, 0x69, 0x5f, 0x44, 0x2c, 0x16, 0x8b, 0xc5, 0x62, 0xb1, 0x58, 0x2c, 0x16, 0x8b, 0xc5, 0x62, 0xb1, 0x58, 0x2c, 0xbe, 0xb3, 0x12, 0x26, 0xd0, 0x6a, 0x84, 0x63, 0x84, 0x6f, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
+
+struct Tmp(PathBuf);
+impl Tmp {
+    fn new() -> Tmp {
+        let p = std::env::temp_dir().join(format!("wf-export-test-{}", new_id()));
+        std::fs::create_dir_all(&p).unwrap();
+        Tmp(p)
+    }
+}
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Fx {
+    c: Connection,
+    book_id: String,
+    world_id: String,
+    t: Tmp,
+    data: PathBuf,
+}
+
+fn fx() -> Fx {
+    let c = open_in_memory().unwrap();
+    let b = ensure_default_book(&c).unwrap();
+    let t = Tmp::new();
+    let data = t.0.join("data");
+    std::fs::create_dir_all(data.join("assets")).unwrap();
+    Fx { c, book_id: b.book_id, world_id: b.world_id, t, data }
+}
+
+fn text(s: &str) -> Value {
+    json!({"type":"text","text":s})
+}
+fn marked(s: &str, marks: &[&str]) -> Value {
+    json!({"type":"text","text":s,"marks":marks.iter().map(|m| json!({"type":m})).collect::<Vec<_>>()})
+}
+fn p(nodes: Vec<Value>) -> Value {
+    json!({"type":"paragraph","content":nodes})
+}
+fn doc(blocks: Vec<Value>) -> Value {
+    json!({"type":"doc","content":blocks})
+}
+
+impl Fx {
+    fn add(&self, kind: &str, label: Option<&str>, title: &str, content: Value) -> String {
+        let ch = create_chapter(&self.c, &self.book_id, kind, label.map(Into::into), title, None).unwrap();
+        save_chapter_content(&self.c, &ch.id, &content.to_string(), 300).unwrap();
+        ch.id
+    }
+    fn export(&self, opts: &ExportOptions) -> Vec<u8> {
+        export_docx_bytes(&self.c, &self.data, &self.book_id, opts).unwrap().bytes
+    }
+    fn image(&self, name: &str, alt: &str) -> String {
+        let src = self.t.0.join(name);
+        std::fs::write(&src, [PNG, name.as_bytes()].concat()).unwrap(); // trailing bytes keep each file distinct
+        let a = import_asset(&self.c, &self.data, &self.world_id, &src).unwrap();
+        if !alt.is_empty() {
+            update_asset_alt(&self.c, &a.id, alt).unwrap();
+        }
+        a.id
+    }
+}
+
+fn bare() -> ExportOptions {
+    ExportOptions { title_page: false, toc: false, ..Default::default() }
+}
+
+fn part(bytes: &[u8], name: &str) -> Option<String> {
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut f = z.by_name(name).ok()?;
+    let mut s = String::new();
+    f.read_to_string(&mut s).ok()?;
+    Some(s)
+}
+
+fn sample_book(f: &Fx) -> Vec<String> {
+    vec![
+        f.add("introduction", None, "Introduction", doc(vec![
+            p(vec![text("Welcome, "), marked("dear", &["bold"]), text(" reader & friend <3.")]),
+            p(vec![text("Line one"), json!({"type":"hardBreak"}), text("line two")]),
+        ])),
+        f.add("chapter", Some("1"), "The Beginning", doc(vec![
+            p(vec![marked("It was", &["italic", "underline"]), text(" a dark night.")]),
+            json!({"type":"heading","attrs":{"level":2},"content":[text("A section")]}),
+            json!({"type":"bulletList","content":[
+                {"type":"listItem","content":[p(vec![text("first")])]},
+                {"type":"listItem","content":[p(vec![text("second")]),
+                    {"type":"bulletList","content":[{"type":"listItem","content":[p(vec![text("nested")])]}]}]}]}),
+            json!({"type":"sceneBreak","attrs":{"style":"default"}}),
+            json!({"type":"orderedList","attrs":{"start":1},"content":[
+                {"type":"listItem","content":[p(vec![text("one")])]},
+                {"type":"listItem","content":[p(vec![text("two")])]}]}),
+            json!({"type":"blockquote","content":[p(vec![marked("Quoted words.", &["smallCaps"])])]}),
+            p(vec![text("Morning came.")]),
+        ])),
+        f.add("chapter", Some("2"), "The Road", doc(vec![p(vec![text("Onward.")]), json!({"type":"sceneBreak","attrs":{"style":"fleuron"}}), p(vec![text("Further.")])])),
+        f.add("chapter", Some("12"), "Rain: a study", doc(vec![p(vec![text("It rained.")])])),
+        f.add("epilogue", None, "Epilogue", doc(vec![p(vec![text("The end.")])])),
+    ]
+}
+
+fn parse_all_xml(bytes: &[u8]) {
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).unwrap();
+        let name = f.name().unwrap().to_string();
+        if !(name.ends_with(".xml") || name.ends_with(".rels")) {
+            continue;
+        }
+        let mut s = String::new();
+        f.read_to_string(&mut s).unwrap();
+        let mut r = quick_xml::Reader::from_str(&s);
+        let mut depth = 0i32;
+        loop {
+            match r.read_event().unwrap_or_else(|e| panic!("{name} is not well-formed: {e}")) {
+                quick_xml::events::Event::Start(_) => depth += 1,
+                quick_xml::events::Event::End(_) => depth -= 1,
+                quick_xml::events::Event::Eof => break,
+                _ => {}
+            }
+        }
+        assert_eq!(depth, 0, "{name} unbalanced");
+    }
+}
+
+#[test]
+fn heading_text_follows_the_book_convention() {
+    let c = |kind: &str, label: Option<&str>, title: &str| docx::chapter_heading(&ExportChapter {
+        id: String::new(), kind: kind.into(), number_label: label.map(Into::into), title: title.into(), content: Value::Null, notes: Value::Null,
+    });
+    assert_eq!(c("chapter", Some("3"), "The Road"), "Chapter 3. The Road");
+    assert_eq!(c("chapter", Some("7"), ""), "Chapter 7");
+    assert_eq!(c("chapter", None, "Orphan"), "Orphan");
+    assert_eq!(c("chapter", Some(" "), "Orphan"), "Orphan");
+    assert_eq!(c("introduction", None, "Introduction"), "Introduction");
+    assert_eq!(c("epilogue", Some("9"), "Epilogue"), "Epilogue");
+    assert_eq!(c("prologue", None, ""), "Prologue");
+}
+
+/// IDEA.md 4.11: export, then import the result. Chapter list and text must match.
+#[test]
+fn round_trip_through_the_importer() {
+    let f = fx();
+    let ids = sample_book(&f);
+    let bytes = f.export(&bare());
+    let prev = preview_from_bytes("Book.docx", &bytes).unwrap();
+
+    let got: Vec<_> = prev.chapters.iter().map(|c| (c.kind.as_str(), c.number_label.as_deref(), c.title.as_str())).collect();
+    assert_eq!(got, [
+        ("introduction", None, "Introduction"),
+        ("chapter", Some("1"), "The Beginning"),
+        ("chapter", Some("2"), "The Road"),
+        ("chapter", Some("12"), "Rain: a study"),
+        ("epilogue", None, "Epilogue"),
+    ]);
+    // Heading 1 plus a clean "Chapter N. Title" pattern: detected with full confidence, nothing to review.
+    for c in &prev.chapters {
+        assert!(!c.needs_review, "{} needs review (confidence {})", c.title, c.confidence);
+    }
+    for (id, imported) in ids.iter().zip(&prev.chapters) {
+        let original = crate::commands::chapters::get_chapter(&f.c, id).unwrap();
+        let orig_doc: Value = serde_json::from_str(&original.content).unwrap();
+        assert_eq!(extract_plain_text(&imported.content), extract_plain_text(&orig_doc), "text of {}", imported.title);
+    }
+    // Lists, quotes and scene breaks survive in the forms the importer knows.
+    let ch1 = serde_json::to_string(&prev.chapters[1].content).unwrap();
+    assert!(ch1.contains("bulletList") && ch1.contains("sceneBreak"));
+    // Round-trip normalisations (documented): ordered lists come back as bullet lists, in-chapter
+    // headings shift one level (Heading N -> level N+1, max 3), scene-break styles become 'default'.
+}
+
+/// The title page and the TOC placeholder are not chapters: only the title page comes back, as front matter.
+#[test]
+fn title_page_and_toc_do_not_disturb_chapter_detection() {
+    let f = fx();
+    sample_book(&f);
+    update_book_style_title(&f);
+    let plain = preview_from_bytes("a.docx", &f.export(&bare())).unwrap();
+    let full = preview_from_bytes("b.docx", &f.export(&ExportOptions { title_page: true, toc: true, ..Default::default() })).unwrap();
+    assert_eq!(full.chapters.len(), plain.chapters.len() + 1);
+    assert_eq!(full.chapters[0].kind, "front_matter");
+    let front = extract_plain_text(&full.chapters[0].content);
+    assert!(front.contains("The Tide") && front.contains("A. Writer") && front.contains("A tale of water"), "{front}");
+    assert!(!front.contains("Update Field"), "TOC placeholder leaked into the text: {front}");
+    let rest: Vec<_> = full.chapters[1..].iter().map(|c| (c.kind.clone(), c.number_label.clone(), c.title.clone())).collect();
+    let base: Vec<_> = plain.chapters.iter().map(|c| (c.kind.clone(), c.number_label.clone(), c.title.clone())).collect();
+    assert_eq!(rest, base);
+    // TOC only: no extra chapter at all.
+    let toc_only = preview_from_bytes("c.docx", &f.export(&ExportOptions { title_page: false, toc: true, ..Default::default() })).unwrap();
+    assert_eq!(toc_only.chapters.len(), plain.chapters.len());
+}
+
+fn update_book_style_title(f: &Fx) {
+    crate::commands::books::update_book(&f.c, &f.book_id, crate::commands::books::BookUpdate {
+        title: Some("The Tide".into()), author: Some(Some("A. Writer".into())), ..Default::default()
+    }).unwrap();
+    f.c.execute("UPDATE books SET subtitle='A tale of water' WHERE id=?1", [&f.book_id]).unwrap();
+}
+
+#[test]
+fn package_has_required_parts_and_consistent_references() {
+    let f = fx();
+    sample_book(&f);
+    let asset = f.image("pic.png", "A red square");
+    let orn = f.image("orn.png", "");
+    update_book_style(&f.c, &f.book_id, &json!({"scene_break":{"style":"asset","asset_id":orn}})).unwrap();
+    f.add("chapter", Some("13"), "Pictures", doc(vec![
+        json!({"type":"image","attrs":{"assetId":asset,"alt":"","caption":"A caption"}}),
+        json!({"type":"sceneBreak","attrs":{"style":"default"}}),
+    ]));
+    let ch = crate::commands::chapters::list_chapters(&f.c, &f.book_id).unwrap();
+    update_chapter_breakdown(&f.c, &ch[1].id, BreakdownUpdate { notes: Some(doc(vec![p(vec![text("Check the timeline.")])]).to_string()), ..Default::default() }).unwrap();
+    let bytes = f.export(&ExportOptions { toc: true, notes: "comments".into(), ..Default::default() });
+
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes[..])).unwrap();
+    let names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().to_string()).collect();
+    for required in ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml", "word/numbering.xml", "word/settings.xml", "word/_rels/document.xml.rels", "word/comments.xml", "word/footer1.xml", "docProps/core.xml"] {
+        assert!(names.iter().any(|n| n == required), "missing {required}; have {names:?}");
+    }
+    // one media file per distinct asset (ornament + picture), no duplicates
+    let media: Vec<_> = names.iter().filter(|n| n.starts_with("word/media/")).collect();
+    assert_eq!(media.len(), 2, "{names:?}");
+    drop(z);
+    parse_all_xml(&bytes);
+
+    // Every relationship target exists; every r:id / r:embed used in the document is declared.
+    let rels = part(&bytes, "word/_rels/document.xml.rels").unwrap();
+    let docxml = part(&bytes, "word/document.xml").unwrap();
+    let mut declared = vec![];
+    for chunk in rels.split("<Relationship ").skip(1) {
+        let attr = |k: &str| chunk.split(&format!("{k}=\"")).nth(1).unwrap().split('"').next().unwrap().to_string();
+        declared.push(attr("Id"));
+        assert!(names.contains(&format!("word/{}", attr("Target"))), "dangling target {}", attr("Target"));
+    }
+    for key in ["r:embed=\"", "r:id=\""] {
+        for used in docxml.split(key).skip(1).map(|s| s.split('"').next().unwrap()) {
+            assert!(declared.iter().any(|d| d == used), "{used} not declared");
+        }
+    }
+    // Every part has a content type (Default by extension, or an Override).
+    let ct = part(&bytes, "[Content_Types].xml").unwrap();
+    for n in names.iter().filter(|n| *n != "[Content_Types].xml") {
+        let ext = n.rsplit('.').next().unwrap();
+        assert!(ct.contains(&format!("Extension=\"{ext}\"")) || ct.contains(&format!("PartName=\"/{n}\"")), "no content type for {n}");
+    }
+    // docPr ids are unique and alt text is carried.
+    let ids: Vec<&str> = docxml.split("<wp:docPr id=\"").skip(1).map(|s| s.split('"').next().unwrap()).collect();
+    let mut uniq = ids.clone();
+    uniq.sort();
+    uniq.dedup();
+    assert_eq!(ids.len(), uniq.len());
+    assert!(docxml.contains("descr=\"A red square\""), "asset alt text becomes the picture description");
+    assert!(docxml.contains("A caption"));
+    // TOC field + updateFields, real Heading 1 with page break before, comment anchored on the heading.
+    assert!(docxml.contains("TOC \\o \"1-1\""));
+    assert!(part(&bytes, "word/settings.xml").unwrap().contains("updateFields"));
+    let styles = part(&bytes, "word/styles.xml").unwrap();
+    assert!(styles.contains(r#"w:styleId="Heading1""#) && styles.contains("<w:pageBreakBefore/>"));
+    assert!(docxml.contains("<w:commentReference") && part(&bytes, "word/comments.xml").unwrap().contains("Check the timeline."));
+    // numbering: every ordered list owns a num with a start override; numPr is on the paragraphs themselves.
+    assert!(part(&bytes, "word/numbering.xml").unwrap().contains("startOverride"));
+    assert!(docxml.contains("<w:numPr>"));
+}
+
+#[test]
+fn no_numbering_comments_or_media_parts_when_unused() {
+    let f = fx();
+    f.add("chapter", Some("1"), "Plain", doc(vec![p(vec![text("Hi")])]));
+    let b = f.export(&bare());
+    for gone in ["word/numbering.xml", "word/comments.xml"] {
+        assert!(part(&b, gone).is_none(), "{gone} should be absent");
+    }
+    parse_all_xml(&b);
+    assert!(!part(&b, "word/settings.xml").unwrap().contains("updateFields"));
+}
+
+#[test]
+fn ordered_lists_restart_and_honour_start() {
+    let f = fx();
+    let ol = |start: i64| json!({"type":"orderedList","attrs":{"start":start},"content":[{"type":"listItem","content":[p(vec![text("x")])]}]});
+    f.add("chapter", Some("1"), "Lists", doc(vec![ol(1), p(vec![text("between")]), ol(5)]));
+    let n = part(&f.export(&bare()), "word/numbering.xml").unwrap();
+    assert!(n.contains(r#"<w:num w:numId="2"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/>"#), "{n}");
+    assert!(n.contains(r#"w:numId="3""#) && n.contains(r#"<w:startOverride w:val="5"/>"#));
+}
+
+#[test]
+fn scene_break_styles_resolve_like_the_editor() {
+    let f = fx();
+    let orn = f.image("orn.png", "");
+    f.add("chapter", Some("1"), "Breaks", doc(vec![
+        json!({"type":"sceneBreak","attrs":{"style":"***"}}),
+        json!({"type":"sceneBreak","attrs":{"style":"fleuron"}}),
+        json!({"type":"sceneBreak","attrs":{"style":"asset","assetId":"deleted"}}),
+        json!({"type":"sceneBreak","attrs":{"style":"default"}}),
+    ]));
+    let d = part(&f.export(&bare()), "word/document.xml").unwrap();
+    assert_eq!(d.matches("* * *").count(), 3, "***, dangling asset and default(***) all give '* * *'");
+    assert_eq!(d.matches("❦").count(), 1);
+    // the book default flips 'default' to an embedded ornament, with fallback alt text
+    update_book_style(&f.c, &f.book_id, &json!({"scene_break":{"style":"asset","asset_id":orn}})).unwrap();
+    let b = f.export(&bare());
+    let d = part(&b, "word/document.xml").unwrap();
+    assert!(d.contains("<w:drawing>") && d.contains("descr=\"Scene break ornament\""));
+    assert!(d.contains("w:val=\"center\""));
+    update_book_style(&f.c, &f.book_id, &json!({"scene_break":{"style":"fleuron"}})).unwrap();
+    assert_eq!(part(&f.export(&bare()), "word/document.xml").unwrap().matches("❦").count(), 2);
+}
+
+#[test]
+fn alt_text_gate_refuses_then_allows_with_override() {
+    let f = fx();
+    let bare_img = f.image("bare.png", "");
+    let c1 = f.add("chapter", Some("1"), "One", doc(vec![json!({"type":"image","attrs":{"assetId":bare_img,"alt":"","caption":""}})]));
+    f.add("chapter", Some("2"), "Two", doc(vec![p(vec![text("no images here")])]));
+    let dest = f.t.0.join("out.docx");
+
+    let r = export_docx_to_file(&f.c, &f.data, &f.book_id, &dest, &ExportOptions::default()).unwrap();
+    assert!(!r.saved && r.path.is_none());
+    assert_eq!(r.missing_alt.len(), 1);
+    assert_eq!(r.missing_alt[0].chapter_id, c1);
+    assert!(!dest.exists(), "nothing may be written when refused");
+
+    // Only the selected chapters matter.
+    let ch = crate::commands::chapters::list_chapters(&f.c, &f.book_id).unwrap();
+    let only2 = ExportOptions { chapter_ids: Some(vec![ch[1].id.clone()]), ..Default::default() };
+    assert!(export_docx_to_file(&f.c, &f.data, &f.book_id, &dest, &only2).unwrap().saved);
+    std::fs::remove_file(&dest).unwrap();
+
+    let r = export_docx_to_file(&f.c, &f.data, &f.book_id, &dest, &ExportOptions { allow_missing_alt: true, ..Default::default() }).unwrap();
+    assert!(r.saved && r.missing_alt.len() == 1 && !r.warnings.is_empty());
+    let bytes = std::fs::read(&dest).unwrap();
+    assert!(part(&bytes, "word/document.xml").unwrap().contains(r#"descr="""#));
+
+    // An image's own alt text is used in preference to the asset's, and satisfies the gate.
+    let d2 = f.t.0.join("out2.docx");
+    let fixed = f.add("chapter", Some("3"), "Three", doc(vec![json!({"type":"image","attrs":{"assetId":bare_img,"alt":"Own alt","caption":""}})]));
+    let only3 = ExportOptions { chapter_ids: Some(vec![fixed]), ..Default::default() };
+    assert!(export_docx_to_file(&f.c, &f.data, &f.book_id, &d2, &only3).unwrap().saved);
+    assert!(part(&std::fs::read(&d2).unwrap(), "word/document.xml").unwrap().contains(r#"descr="Own alt""#));
+}
+
+#[test]
+fn chapter_selection_validated_and_ordered_by_book_position() {
+    let f = fx();
+    let ids = sample_book(&f);
+    let opts = ExportOptions { chapter_ids: Some(vec![ids[4].clone(), ids[1].clone()]), title_page: false, ..Default::default() };
+    let prev = preview_from_bytes("x.docx", &f.export(&opts)).unwrap();
+    let titles: Vec<_> = prev.chapters.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(titles, ["The Beginning", "Epilogue"]);
+    let bad = ExportOptions { chapter_ids: Some(vec!["nope".into()]), ..Default::default() };
+    assert!(matches!(export_docx_bytes(&f.c, &f.data, &f.book_id, &bad), Err(DbError::NotFound(_))));
+    let none = ExportOptions { chapter_ids: Some(vec![]), ..Default::default() };
+    assert!(export_docx_bytes(&f.c, &f.data, &f.book_id, &none).is_err());
+    let bad = ExportOptions { layout: "weird".into(), ..Default::default() };
+    assert!(export_docx_bytes(&f.c, &f.data, &f.book_id, &bad).is_err());
+    let bad = ExportOptions { notes: "inline".into(), ..Default::default() };
+    assert!(export_docx_bytes(&f.c, &f.data, &f.book_id, &bad).is_err());
+}
+
+#[test]
+fn layout_presets_change_the_styles() {
+    let f = fx();
+    f.add("chapter", Some("1"), "One", doc(vec![p(vec![text("Hi")])]));
+    let m = part(&f.export(&ExportOptions { layout: "manuscript".into(), ..bare() }), "word/styles.xml").unwrap();
+    assert!(m.contains("Times New Roman") && m.contains(r#"w:line="480""#) && m.contains(r#"w:firstLine="720""#));
+    let c = part(&f.export(&ExportOptions { layout: "clean".into(), ..bare() }), "word/styles.xml").unwrap();
+    assert!(c.contains("Georgia") && c.contains(r#"w:line="276""#) && !c.contains("firstLine"));
+}
+
+#[test]
+fn text_is_escaped_and_invalid_characters_dropped() {
+    let f = fx();
+    f.add("chapter", Some("1"), "A & B <C>", doc(vec![p(vec![text("a < b && \"c\" \u{0} \u{8} d\te")])]));
+    let b = f.export(&bare());
+    parse_all_xml(&b);
+    let prev = preview_from_bytes("x.docx", &b).unwrap();
+    assert_eq!(prev.chapters[0].title, "A & B <C>");
+    assert_eq!(extract_plain_text(&prev.chapters[0].content), "a < b && \"c\"   d e");
+}
+
+#[test]
+fn destination_checks_and_atomic_write() {
+    let t = Tmp::new();
+    let ok = t.0.join("book.DOCX");
+    assert!(check_dest(&ok).is_ok());
+    assert!(check_dest(Path::new("relative.docx")).is_err());
+    assert!(check_dest(&t.0.join("book.txt")).is_err());
+    assert!(check_dest(&t.0.join(".docx")).is_err());
+    assert!(check_dest(&t.0.join("missing-dir").join("a.docx")).is_err());
+    assert!(check_dest(&t.0.join("x").join("..").join("a.docx")).is_err());
+    let dir_named = t.0.join("folder.docx");
+    std::fs::create_dir(&dir_named).unwrap();
+    assert!(check_dest(&dir_named).is_err());
+
+    std::fs::write(&ok, b"old").unwrap();
+    write_atomic(&ok, b"new").unwrap();
+    assert_eq!(std::fs::read(&ok).unwrap(), b"new");
+    // an unrelated file with a .tmp name is untouched and no temp files are left behind
+    std::fs::write(t.0.join("Book.tmp"), b"mine").unwrap();
+    write_atomic(&ok, b"newer").unwrap();
+    assert_eq!(std::fs::read(t.0.join("Book.tmp")).unwrap(), b"mine");
+    let leftovers: Vec<_> = std::fs::read_dir(&t.0).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tmp") && n != "Book.tmp").collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn a_missing_image_file_becomes_a_placeholder_not_a_failure() {
+    let f = fx();
+    let id = f.image("gone.png", "Gone");
+    f.add("chapter", Some("1"), "One", doc(vec![json!({"type":"image","attrs":{"assetId":id,"alt":"","caption":""}})]));
+    for e in std::fs::read_dir(f.data.join("assets")).unwrap().flatten() {
+        std::fs::remove_file(e.path()).unwrap();
+    }
+    let built = export_docx_bytes(&f.c, &f.data, &f.book_id, &bare()).unwrap();
+    assert!(part(&built.bytes, "word/document.xml").unwrap().contains("Image unavailable"));
+    assert!(built.warnings.iter().any(|w| w.contains("could not be read")));
+}
+
+/// Manual aid, not part of the normal run: `WF_SAMPLE_OUT=/path/sample.docx cargo test write_sample -- --ignored`.
+#[test]
+#[ignore]
+fn write_sample_docx_for_manual_checks() {
+    let Ok(out) = std::env::var("WF_SAMPLE_OUT") else { return };
+    let f = fx();
+    sample_book(&f);
+    update_book_style_title(&f);
+    let pic = f.image("pic.png", "A red square");
+    f.add("chapter", Some("13"), "Pictures", doc(vec![p(vec![text("Before the picture.")]), json!({"type":"image","attrs":{"assetId":pic,"alt":"","caption":"A red square"}}), p(vec![text("After.")])]));
+    let ch = crate::commands::chapters::list_chapters(&f.c, &f.book_id).unwrap();
+    update_chapter_breakdown(&f.c, &ch[1].id, BreakdownUpdate { notes: Some(doc(vec![p(vec![text("Author note on chapter one.")])]).to_string()), ..Default::default() }).unwrap();
+    let opts = ExportOptions { toc: true, notes: "comments".into(), layout: std::env::var("WF_LAYOUT").unwrap_or("manuscript".into()), ..Default::default() };
+    std::fs::write(out, export_docx_bytes(&f.c, &f.data, &f.book_id, &opts).unwrap().bytes).unwrap();
+}
