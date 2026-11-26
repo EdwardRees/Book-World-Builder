@@ -5,6 +5,8 @@ import type {
   GlossaryInput, GlossaryTerm, GlossaryUpdate, SpellCheckResult,
   CharacterMembership, EntryRelationship, Graph, GroupMember, KindSuggestion, Membership, MembershipInput,
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
+  EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate,
+  PinInput, PinUpdate, RegionInput, RegionUpdate,
   Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
@@ -107,6 +109,29 @@ export interface DataAdapter {
   deleteAsset(id: string, force?: boolean): Promise<DeleteReport>;
   /** Inline images lacking alt text (or pointing at a deleted asset); export requires this to be empty. */
   imagesMissingAlt(bookId: string): Promise<MissingAlt[]>;
+
+  // ---- Maps (coordinates normalized 0..1) ----
+  listMaps(worldId: string): Promise<MapSummary[]>;
+  /** The map with all its pins, regions and paths. */
+  getMap(id: string): Promise<MapDetail>;
+  /** The image must be an image asset and the parent map in the same world; an attached entry must be a place. */
+  createMap(worldId: string, input: MapInput): Promise<MapRecord>;
+  /** Rejects parent cycles. */
+  updateMap(id: string, update: MapUpdate): Promise<MapRecord>;
+  /** Deletes the map's pins, regions and paths; sub-maps become top-level. */
+  deleteMap(id: string): Promise<void>;
+  createMapPin(mapId: string, input: PinInput): Promise<MapPin>;
+  updateMapPin(id: string, update: PinUpdate): Promise<MapPin>;
+  deleteMapPin(id: string): Promise<void>;
+  /** Regions need 3+ points, paths 2+; every coordinate 0..1. Colours: #rgb, #rrggbb or a basic colour name. */
+  createMapRegion(mapId: string, input: RegionInput): Promise<MapRegion>;
+  updateMapRegion(id: string, update: RegionUpdate): Promise<MapRegion>;
+  deleteMapRegion(id: string): Promise<void>;
+  createMapPath(mapId: string, input: PathInput): Promise<MapPath>;
+  updateMapPath(id: string, update: PathUpdate): Promise<MapPath>;
+  deleteMapPath(id: string): Promise<void>;
+  /** Maps attached to the entry plus the pins/regions/paths that link to it, each with a location. */
+  mapsForEntry(entryId: string): Promise<EntryMaps>;
 
   // ---- Export ----
   /**

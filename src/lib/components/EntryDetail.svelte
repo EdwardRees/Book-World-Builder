@@ -8,7 +8,7 @@
   import Connections from '$lib/components/Connections.svelte';
   import { templateFor, fieldText, withField } from '$lib/templates';
   import { ENTRY_TYPES, chapterRefLabel, collisionMessage } from '$lib/world';
-  import type { AliasKind, AliasUpdate, Appearance, Asset, Entry, EntrySummary, EntryType, EntryUpdate } from '$lib/types';
+  import type { AliasKind, AliasUpdate, Appearance, Asset, Entry, EntryMaps, EntrySummary, EntryType, EntryUpdate } from '$lib/types';
 
   let {
     entryId,
@@ -32,6 +32,7 @@
   let confirmDelete = $state(false);
   let profile = $state<{ asset: Asset; url: string | null } | null>(null);
   let imageBusy = $state(false);
+  let mapLinks = $state<EntryMaps>({ maps: [], items: [] });
 
   let newAlias = $state('');
   let newKind = $state<AliasKind>('alias');
@@ -48,6 +49,7 @@
     try {
       entry = await data.getEntry(entryId);
       appearances = await data.entryAppearances(entryId);
+      mapLinks = await data.mapsForEntry(entryId);
     } catch (e) {
       error = String(e);
     }
@@ -323,6 +325,32 @@
       {/if}
     </section>
 
+    {#if entry.type === 'place' || mapLinks.maps.length || mapLinks.items.length}
+      <section aria-labelledby="maps-h">
+        <h3 id="maps-h">On the map</h3>
+        {#if mapLinks.maps.length === 0 && mapLinks.items.length === 0}
+          <p class="hint">Not on any map yet. Attach a map to this place, or link a pin or region to it, in the <a href="/atlas">Atlas</a>.</p>
+        {/if}
+        {#if mapLinks.maps.length}
+          <ul class="appears" aria-label="Maps of this place">
+            {#each mapLinks.maps as m (m.id)}
+              <li><a href="/atlas?map={m.id}">Map: {m.name}</a></li>
+            {/each}
+          </ul>
+        {/if}
+        {#if mapLinks.items.length}
+          <ul class="appears" aria-label="Pins, regions and paths for this entry">
+            {#each mapLinks.items as i (i.item_id)}
+              <li>
+                <a href="/atlas?map={i.map_id}&item={i.item_id}">{i.label || `Unnamed ${i.kind}`}</a>
+                <span class="count">{i.kind} on {i.map_name}</span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/if}
+
     <section aria-label="Notes and body">
       <div class="tabs" role="group" aria-label="Rich text">
         <button type="button" aria-pressed={tab === 'notes'} onclick={() => switchTab('notes')}>Private notes</button>
@@ -386,6 +414,7 @@
   .appears li { display: flex; gap: 0.75rem; align-items: baseline; padding: 0.15rem 0; }
   .link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; text-align: left; }
   .count { color: var(--muted); font-size: 0.8rem; }
+  .appears a, .hint a { color: var(--accent); }
   .tabs { display: flex; gap: 0.25rem; margin-bottom: 0.4rem; }
   .tabs button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
   .ed { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; display: flex; flex-direction: column; }

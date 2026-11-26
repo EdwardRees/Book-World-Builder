@@ -3,6 +3,7 @@ pub mod books;
 pub mod chapters;
 pub mod entries;
 pub mod glossary;
+pub mod maps;
 pub mod relationships;
 pub mod settings;
 pub mod themes;
@@ -13,6 +14,10 @@ use books::BookUpdate;
 use chapters::*;
 use entries::*;
 use glossary::*;
+use maps::{
+    EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate, PinInput,
+    PinUpdate, RegionInput, RegionUpdate,
+};
 use relationships::*;
 use rusqlite::Connection;
 use std::sync::Mutex;
@@ -414,6 +419,85 @@ pub fn delete_asset_cmd(db: State<Db>, dir: State<AppDir>, id: String, force: bo
 #[tauri::command]
 pub fn images_missing_alt_cmd(db: State<Db>, book_id: String) -> DbResult<Vec<MissingAlt>> {
     db.with(|c| assets::images_missing_alt(c, &book_id))
+}
+
+// ---------------------------------------------------------------
+// Maps
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn list_maps_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<MapSummary>> {
+    db.with(|c| maps::list_maps(c, &world_id))
+}
+
+#[tauri::command]
+pub fn get_map_cmd(db: State<Db>, id: String) -> DbResult<MapDetail> {
+    db.with(|c| maps::get_map(c, &id))
+}
+
+#[tauri::command]
+pub fn create_map_cmd(db: State<Db>, world_id: String, input: MapInput) -> DbResult<MapRecord> {
+    db.with(|c| maps::create_map(c, &world_id, input))
+}
+
+#[tauri::command]
+pub fn update_map_cmd(db: State<Db>, id: String, update: MapUpdate) -> DbResult<MapRecord> {
+    db.with(|c| maps::update_map(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_map_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| maps::delete_map(c, &id))
+}
+
+#[tauri::command]
+pub fn create_map_pin_cmd(db: State<Db>, map_id: String, input: PinInput) -> DbResult<MapPin> {
+    db.with(|c| maps::create_pin(c, &map_id, input))
+}
+
+#[tauri::command]
+pub fn update_map_pin_cmd(db: State<Db>, id: String, update: PinUpdate) -> DbResult<MapPin> {
+    db.with(|c| maps::update_pin(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_map_pin_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| maps::delete_pin(c, &id))
+}
+
+#[tauri::command]
+pub fn create_map_region_cmd(db: State<Db>, map_id: String, input: RegionInput) -> DbResult<MapRegion> {
+    db.with(|c| maps::create_region(c, &map_id, input))
+}
+
+#[tauri::command]
+pub fn update_map_region_cmd(db: State<Db>, id: String, update: RegionUpdate) -> DbResult<MapRegion> {
+    db.with(|c| maps::update_region(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_map_region_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| maps::delete_region(c, &id))
+}
+
+#[tauri::command]
+pub fn create_map_path_cmd(db: State<Db>, map_id: String, input: PathInput) -> DbResult<MapPath> {
+    db.with(|c| maps::create_path(c, &map_id, input))
+}
+
+#[tauri::command]
+pub fn update_map_path_cmd(db: State<Db>, id: String, update: PathUpdate) -> DbResult<MapPath> {
+    db.with(|c| maps::update_path(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_map_path_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| maps::delete_path(c, &id))
+}
+
+#[tauri::command]
+pub fn maps_for_entry_cmd(db: State<Db>, entry_id: String) -> DbResult<EntryMaps> {
+    db.with(|c| maps::maps_for_entry(c, &entry_id))
 }
 
 // ---------------------------------------------------------------

@@ -73,6 +73,22 @@ export const tauriAdapter: DataAdapter = {
   deleteAsset: (id, force = false) => invoke('delete_asset_cmd', { id, force }),
   imagesMissingAlt: (bookId) => invoke('images_missing_alt_cmd', { bookId }),
 
+  listMaps: (worldId) => invoke('list_maps_cmd', { worldId }),
+  getMap: (id) => invoke('get_map_cmd', { id }),
+  createMap: (worldId, input) => invoke('create_map_cmd', { worldId, input }),
+  updateMap: (id, update) => invoke('update_map_cmd', { id, update }),
+  deleteMap: (id) => invoke('delete_map_cmd', { id }),
+  createMapPin: (mapId, input) => invoke('create_map_pin_cmd', { mapId, input }),
+  updateMapPin: (id, update) => invoke('update_map_pin_cmd', { id, update }),
+  deleteMapPin: (id) => invoke('delete_map_pin_cmd', { id }),
+  createMapRegion: (mapId, input) => invoke('create_map_region_cmd', { mapId, input }),
+  updateMapRegion: (id, update) => invoke('update_map_region_cmd', { id, update }),
+  deleteMapRegion: (id) => invoke('delete_map_region_cmd', { id }),
+  createMapPath: (mapId, input) => invoke('create_map_path_cmd', { mapId, input }),
+  updateMapPath: (id, update) => invoke('update_map_path_cmd', { id, update }),
+  deleteMapPath: (id) => invoke('delete_map_path_cmd', { id }),
+  mapsForEntry: (entryId) => invoke('maps_for_entry_cmd', { entryId }),
+
   exportDocx: (bookId, destPath, options) => invoke('export_docx_cmd', { bookId, destPath, options }),
 
   backupStatus: () => invoke('backup_status_cmd'),

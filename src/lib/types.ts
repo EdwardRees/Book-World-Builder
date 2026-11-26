@@ -261,3 +261,50 @@ export interface BackupFile { name: string; kind: 'auto' | 'pre-restore'; size: 
 export interface BackupStatus {
   dir: string; keep_auto: number; last_auto_at: string | null; last_manual_at: string | null; backups: BackupFile[];
 }
+
+// ---- Maps (coordinates are normalized 0..1) ----
+export type MapPoint = [number, number];
+export type PathKind = 'road' | 'river' | 'border' | 'route' | 'other';
+export type PinIcon = 'pin' | 'city' | 'town' | 'castle' | 'tower' | 'ruin' | 'cave' | 'mountain' | 'port' | 'camp' | 'star' | 'flag';
+export interface MapRecord {
+  id: string; world_id: string; name: string; parent_map_id: string | null; entry_id: string | null;
+  image_asset_id: string | null; scale_note: string | null; created_at: string; updated_at: string;
+}
+export interface MapSummary {
+  id: string; name: string; parent_map_id: string | null; entry_id: string | null; entry_name: string | null;
+  image_asset_id: string | null; pin_count: number; region_count: number; path_count: number;
+}
+export interface MapInput {
+  name: string; image_asset_id?: string | null; parent_map_id?: string | null; entry_id?: string | null;
+  scale_note?: string | null;
+}
+/** Omitted keys are unchanged; null clears. The entry must be a place, in the same world. */
+export interface MapUpdate {
+  name?: string; image_asset_id?: string | null; parent_map_id?: string | null; entry_id?: string | null;
+  scale_note?: string | null;
+}
+export interface MapPin {
+  id: string; map_id: string; entry_id: string | null; label: string; x: number; y: number; icon: PinIcon | null;
+}
+export interface PinInput { label: string; x: number; y: number; icon?: PinIcon | null; entry_id?: string | null }
+export interface PinUpdate { label?: string; x?: number; y?: number; icon?: PinIcon | null; entry_id?: string | null }
+export interface MapRegion {
+  id: string; map_id: string; entry_id: string | null; label: string; points: MapPoint[]; fill: string | null;
+}
+export interface RegionInput { label: string; points: MapPoint[]; fill?: string | null; entry_id?: string | null }
+export interface RegionUpdate { label?: string; points?: MapPoint[]; fill?: string | null; entry_id?: string | null }
+export interface MapPath {
+  id: string; map_id: string; entry_id: string | null; label: string | null; kind: PathKind; points: MapPoint[];
+  style: string | null;
+}
+export interface PathInput {
+  label?: string | null; kind: PathKind; points: MapPoint[]; style?: string | null; entry_id?: string | null;
+}
+export interface PathUpdate {
+  label?: string | null; kind?: PathKind; points?: MapPoint[]; style?: string | null; entry_id?: string | null;
+}
+export interface MapDetail { map: MapRecord; pins: MapPin[]; regions: MapRegion[]; paths: MapPath[] }
+export interface EntryMapItem {
+  map_id: string; map_name: string; kind: 'pin' | 'region' | 'path'; item_id: string; label: string | null; x: number; y: number;
+}
+export interface EntryMaps { maps: { id: string; name: string }[]; items: EntryMapItem[] }
