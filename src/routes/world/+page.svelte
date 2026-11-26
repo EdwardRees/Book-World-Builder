@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from '$app/state';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import EntryDetail from '$lib/components/EntryDetail.svelte';
@@ -34,6 +35,12 @@
   // Load once the book (and so the world id) is known.
   $effect(() => {
     if (worldId) void refresh();
+  });
+
+  // Deep link from the reading view: /world?entry=<id>
+  $effect(() => {
+    const id = page.url.searchParams.get('entry');
+    if (id) select(id);
   });
 
   async function create(e: SubmitEvent) {

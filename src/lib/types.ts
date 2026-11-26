@@ -97,3 +97,8 @@ export interface AmbiguousReviewItem {
   alias: string; total_count: number; candidates: AmbiguousCandidate[];
   chapters: { chapter_id: string; kind: ChapterKind; number_label: string | null; title: string; count: number }[];
 }
+
+/** One matchable alias plus its entry's display data (for live highlighting). */
+export interface WorldAlias {
+  entry_id: string; name: string; type: EntryType; alias: string; case_sensitive: boolean; ambiguous: boolean;
+}

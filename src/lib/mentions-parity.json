@@ -1,0 +1,584 @@
+[
+ {
+  "name": "empty text",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "",
+  "entries": [],
+  "ambiguous": []
+ },
+ {
+  "name": "no aliases",
+  "aliases": [],
+  "text": "Mira walked",
+  "entries": [],
+  "ambiguous": []
+ },
+ {
+  "name": "blank and punctuation-only aliases",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "   ",
+    "caseSensitive": false,
+    "ambiguous": false
+   },
+   {
+    "entry": "b",
+    "alias": "?!",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Mira ?!",
+  "entries": [],
+  "ambiguous": []
+ },
+ {
+  "name": "counts and offsets",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": false,
+    "ambiguous": false
+   },
+   {
+    "entry": "b",
+    "alias": "Tomas",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Hello. Tomas met Mira. Mira left.",
+  "entries": [
+   [
+    "a",
+    2
+   ],
+   [
+    "b",
+    1
+   ]
+  ],
+  "ambiguous": [],
+  "firstOffsets": {
+   "b": 7,
+   "a": 17
+  }
+ },
+ {
+  "name": "case insensitive by default",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "mira MIRA Mira",
+  "entries": [
+   [
+    "a",
+    3
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "whole words only",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Miranda admired Mirador",
+  "entries": [],
+  "ambiguous": []
+ },
+ {
+  "name": "possessives straight and curly",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Mira's cat, Mira’s dog, and MIRA'S hat.",
+  "entries": [
+   [
+    "a",
+    3
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "plural possessive",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Williams",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "the Williams' house",
+  "entries": [
+   [
+    "a",
+    1
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "not a possessive",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Mira'd gone",
+  "entries": [],
+  "ambiguous": []
+ },
+ {
+  "name": "curly apostrophe in alias",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "O’Brien",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "O'Brien and O’Brien’s",
+  "entries": [
+   [
+    "a",
+    2
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "longest first, no double count",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": false,
+    "ambiguous": false
+   },
+   {
+    "entry": "b",
+    "alias": "Mira Cole",
+    "caseSensitive": false,
+    "ambiguous": false
+   },
+   {
+    "entry": "c",
+    "alias": "Cole",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Mira Cole arrived.",
+  "entries": [
+   [
+    "b",
+    1
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "longest first mixed",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": false,
+    "ambiguous": false
+   },
+   {
+    "entry": "b",
+    "alias": "Mira Cole",
+    "caseSensitive": false,
+    "ambiguous": false
+   },
+   {
+    "entry": "c",
+    "alias": "Cole",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Mira arrived. Cole left. Mira Cole's hat.",
+  "entries": [
+   [
+    "a",
+    1
+   ],
+   [
+    "b",
+    1
+   ],
+   [
+    "c",
+    1
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "multi-word whitespace and possessive",
+  "aliases": [
+   {
+    "entry": "f",
+    "alias": "the Ferrywoman",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Then The  Ferrywoman spoke; the\tferrywoman's boat.",
+  "entries": [
+   [
+    "f",
+    2
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "no match across newline",
+  "aliases": [
+   {
+    "entry": "f",
+    "alias": "the Ferrywoman",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "the\nFerrywoman",
+  "entries": [],
+  "ambiguous": []
+ },
+ {
+  "name": "punctuation inside alias",
+  "aliases": [
+   {
+    "entry": "d",
+    "alias": "Dr. Vane",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Dr. Vane and Dr Vane",
+  "entries": [
+   [
+    "d",
+    1
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "hyphenated alias",
+  "aliases": [
+   {
+    "entry": "m",
+    "alias": "Anne-Marie",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Anne-Marie and Anne Marie",
+  "entries": [
+   [
+    "m",
+    1
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "case sensitive common words",
+  "aliases": [
+   {
+    "entry": "w",
+    "alias": "Will",
+    "caseSensitive": true,
+    "ambiguous": false
+   },
+   {
+    "entry": "g",
+    "alias": "Grace",
+    "caseSensitive": true,
+    "ambiguous": false
+   }
+  ],
+  "text": "I will go. Will came. Will's coat. Say grace. Grace smiled.",
+  "entries": [
+   [
+    "g",
+    1
+   ],
+   [
+    "w",
+    2
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "ambiguous not counted but reported",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mara",
+    "caseSensitive": false,
+    "ambiguous": true
+   },
+   {
+    "entry": "b",
+    "alias": "Mara",
+    "caseSensitive": false,
+    "ambiguous": true
+   },
+   {
+    "entry": "a",
+    "alias": "Mara Vey",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Mara spoke. Mara Vey nodded. Mara's hand.",
+  "entries": [
+   [
+    "a",
+    1
+   ]
+  ],
+  "ambiguous": [
+   {
+    "alias": "mara",
+    "count": 2,
+    "candidates": [
+     "a",
+     "b"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "longer unambiguous beats ambiguous prefix",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Grace",
+    "caseSensitive": false,
+    "ambiguous": true
+   },
+   {
+    "entry": "b",
+    "alias": "Grace Hall",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Grace Hall",
+  "entries": [
+   [
+    "b",
+    1
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "unicode names and boundaries",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Éowyn",
+    "caseSensitive": false,
+    "ambiguous": false
+   },
+   {
+    "entry": "b",
+    "alias": "Zoë",
+    "caseSensitive": false,
+    "ambiguous": false
+   },
+   {
+    "entry": "c",
+    "alias": "Œdipe",
+    "caseSensitive": false,
+    "ambiguous": false
+   },
+   {
+    "entry": "d",
+    "alias": "李明",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "“Éowyn,” said Zoë. (ÉOWYN!) Œdipe—Zoë's friend… 李明 smiled.",
+  "entries": [
+   [
+    "a",
+    2
+   ],
+   [
+    "b",
+    2
+   ],
+   [
+    "c",
+    1
+   ],
+   [
+    "d",
+    1
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "punctuation boundaries",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "\"Mira!\" (Mira) Mira, Mira. Mira; Mira: Mira-",
+  "entries": [
+   [
+    "a",
+    7
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "offsets are code points",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Éé ñ Mira",
+  "entries": [
+   [
+    "a",
+    1
+   ]
+  ],
+  "ambiguous": [],
+  "firstOffsets": {
+   "a": 5
+  }
+ },
+ {
+  "name": "shared unambiguous alias counts for both",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Sam",
+    "caseSensitive": false,
+    "ambiguous": false
+   },
+   {
+    "entry": "b",
+    "alias": "sam",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Sam ran",
+  "entries": [
+   [
+    "a",
+    1
+   ],
+   [
+    "b",
+    1
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "same entry two aliases same span once",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": false,
+    "ambiguous": false
+   },
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": true,
+    "ambiguous": false
+   }
+  ],
+  "text": "Mira",
+  "entries": [
+   [
+    "a",
+    1
+   ]
+  ],
+  "ambiguous": []
+ },
+ {
+  "name": "explicit possessive alias wins",
+  "aliases": [
+   {
+    "entry": "a",
+    "alias": "Mira",
+    "caseSensitive": false,
+    "ambiguous": false
+   },
+   {
+    "entry": "b",
+    "alias": "Mira's",
+    "caseSensitive": false,
+    "ambiguous": false
+   }
+  ],
+  "text": "Mira's",
+  "entries": [
+   [
+    "b",
+    1
+   ]
+  ],
+  "ambiguous": []
+ }
+]

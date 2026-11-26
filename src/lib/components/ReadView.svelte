@@ -1,0 +1,91 @@
+<script lang="ts">
+  import { onMount, onDestroy } from 'svelte';
+  import { Editor } from '@tiptap/core';
+  import StarterKit from '@tiptap/starter-kit';
+  import Typography from '@tiptap/extension-typography';
+  import { SmallCaps } from '$lib/editor/extensions/smallCaps';
+  import { SceneBreak } from '$lib/editor/extensions/sceneBreak';
+  import { Mentions, setMentionConfig, type MentionConfig } from '$lib/editor/extensions/mentions';
+
+  let {
+    content,
+    mentions,
+    onmention,
+    label = 'Chapter text (read only)'
+  }: {
+    content: string;
+    mentions: MentionConfig;
+    /** Called with the entry id when a highlighted mention is clicked or activated by keyboard. */
+    onmention: (entryId: string, trigger: HTMLElement) => void;
+    label?: string;
+  } = $props();
+
+  let el: HTMLDivElement;
+  let editor = $state.raw<Editor>();
+
+  function parse(json: string) {
+    try {
+      const d = JSON.parse(json);
+      return d?.type === 'doc' ? d : { type: 'doc', content: [{ type: 'paragraph' }] };
+    } catch {
+      return { type: 'doc', content: [{ type: 'paragraph' }] };
+    }
+  }
+
+  onMount(() => {
+    editor = new Editor({
+      element: el,
+      editable: false,
+      content: parse(content),
+      extensions: [StarterKit.configure({ heading: { levels: [1, 2, 3] } }), Typography, SmallCaps, SceneBreak, Mentions],
+      editorProps: { attributes: { class: 'prose', 'aria-label': label, 'aria-readonly': 'true' } }
+    });
+  });
+  onDestroy(() => editor?.destroy());
+
+  // Highlights follow the alias set / toggle / filter; the document is never touched.
+  $effect(() => {
+    if (editor && !editor.isDestroyed) setMentionConfig(editor.view, mentions);
+  });
+
+  function target(e: Event): HTMLElement | null {
+    return (e.target as HTMLElement | null)?.closest<HTMLElement>('.mention[data-entry-id]') ?? null;
+  }
+  function click(e: MouseEvent) {
+    const t = target(e);
+    if (t) onmention(t.dataset.entryId!, t);
+  }
+  function keydown(e: KeyboardEvent) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const t = target(e);
+    if (!t) return;
+    e.preventDefault();
+    onmention(t.dataset.entryId!, t);
+  }
+</script>
+
+<!-- Interaction is delegated to the focusable, role=button mention spans inside. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="reader" bind:this={el} onclick={click} onkeydown={keydown}></div>
+
+<style>
+  .reader { padding: 2rem 1rem; }
+  .reader :global(.prose) { max-width: 42rem; margin: 0 auto; outline: none; font-family: var(--font-prose); font-size: 1.1rem; line-height: 1.7; }
+  .reader :global(.prose p) { margin: 0 0 0.9em; }
+  .reader :global(.scene-break) { text-align: center; margin: 1.5em 0; color: var(--muted); letter-spacing: 0.4em; }
+  .reader :global(.prose blockquote) { border-left: 3px solid var(--border); margin-left: 0; padding-left: 1rem; color: var(--muted); }
+
+  /* Type groups differ by underline style as well as colour. */
+  .reader :global(.mention) { cursor: pointer; text-decoration-line: underline; text-decoration-thickness: 2px; text-underline-offset: 0.2em; border-radius: 2px; }
+  .reader :global(.mention[data-type='character']) { text-decoration-style: solid; text-decoration-color: var(--m-character); background: color-mix(in srgb, var(--m-character) 14%, transparent); }
+  .reader :global(.mention[data-type='place']) { text-decoration-style: dotted; text-decoration-color: var(--m-place); background: color-mix(in srgb, var(--m-place) 14%, transparent); }
+  .reader :global(.mention[data-type='faction']),
+  .reader :global(.mention[data-type='family']) { text-decoration-style: dashed; text-decoration-color: var(--m-group); background: color-mix(in srgb, var(--m-group) 14%, transparent); }
+  .reader :global(.mention[data-type='item']),
+  .reader :global(.mention[data-type='event']),
+  .reader :global(.mention[data-type='concept']),
+  .reader :global(.mention[data-type='system']),
+  .reader :global(.mention[data-type='other']) { text-decoration-style: double; text-decoration-color: var(--m-thing); background: color-mix(in srgb, var(--m-thing) 14%, transparent); }
+  .reader :global(.mention:hover) { background: var(--accent-soft); }
+  .reader :global(.mention-ambiguous) { outline: 1px dashed var(--m-ambiguous); outline-offset: 1px; border-radius: 2px; }
+</style>

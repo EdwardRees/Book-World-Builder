@@ -172,3 +172,8 @@ pub fn ambiguous_review_list_cmd(db: State<Db>, world_id: String) -> DbResult<Ve
 pub fn chapter_ambiguous_cmd(db: State<Db>, chapter_id: String) -> DbResult<Vec<crate::mentions::ChapterAmbiguous>> {
     db.with(|c| crate::mentions::chapter_ambiguous(c, &chapter_id))
 }
+
+#[tauri::command]
+pub fn list_world_aliases_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<WorldAlias>> {
+    db.with(|c| list_world_aliases(c, &world_id))
+}

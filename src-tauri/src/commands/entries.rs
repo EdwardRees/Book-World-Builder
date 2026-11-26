@@ -615,6 +615,38 @@ pub fn chapter_characters(conn: &Connection, chapter_id: &str) -> DbResult<Vec<C
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// One matchable alias with its entry's display data, for client-side highlighting.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct WorldAlias {
+    pub entry_id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub entry_type: String,
+    pub alias: String,
+    pub case_sensitive: bool,
+    pub ambiguous: bool,
+}
+
+/// Every alias in the world with the owning entry's name and type.
+pub fn list_world_aliases(conn: &Connection, world_id: &str) -> DbResult<Vec<WorldAlias>> {
+    let mut st = conn.prepare(
+        "SELECT a.entry_id, e.name, e.type, a.alias, a.case_sensitive, a.ambiguous
+         FROM aliases a JOIN entries e ON e.id = a.entry_id WHERE e.world_id = ?1
+         ORDER BY e.name COLLATE NOCASE, a.alias COLLATE NOCASE",
+    )?;
+    let rows = st.query_map([world_id], |r| {
+        Ok(WorldAlias {
+            entry_id: r.get(0)?,
+            name: r.get(1)?,
+            entry_type: r.get(2)?,
+            alias: r.get(3)?,
+            case_sensitive: r.get::<_, i64>(4)? != 0,
+            ambiguous: r.get::<_, i64>(5)? != 0,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 // ---------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------
@@ -830,6 +862,20 @@ mod tests {
         // resolving: delete the nickname
         let c = delete_alias(&conn, &nick.id).unwrap();
         assert_eq!(c.summary.collision_count, 0);
+    }
+
+    #[test]
+    fn world_aliases_carry_entry_name_and_type() {
+        let (conn, b) = setup();
+        let mira = create_entry(&conn, &b.world_id, "character", "Mira").unwrap().summary.id;
+        create_entry(&conn, &b.world_id, "place", "Harbor").unwrap();
+        add_alias(&conn, &mira, "Miri", "nickname", true, false).unwrap();
+        let v = list_world_aliases(&conn, &b.world_id).unwrap();
+        assert_eq!(v.len(), 3);
+        let miri = v.iter().find(|a| a.alias == "Miri").unwrap();
+        assert_eq!((miri.name.as_str(), miri.entry_type.as_str(), miri.case_sensitive, miri.ambiguous), ("Mira", "character", true, false));
+        assert!(v.iter().any(|a| a.alias == "Harbor" && a.entry_type == "place"));
+        assert!(list_world_aliases(&conn, "no-such-world").unwrap().is_empty());
     }
 
     #[test]

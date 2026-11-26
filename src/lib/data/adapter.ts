@@ -1,6 +1,6 @@
 import type {
   AliasKind, AliasUpdate, AmbiguousReviewItem, Appearance, ChapterAmbiguous, ChapterEntryMention,
-  Entry, EntrySummary, EntryType, EntryUpdate,
+  Entry, EntrySummary, EntryType, EntryUpdate, WorldAlias,
   BookInfo, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
@@ -39,4 +39,6 @@ export interface DataAdapter {
   chapterCharacters(chapterId: string): Promise<ChapterEntryMention[]>;
   ambiguousReviewList(worldId: string): Promise<AmbiguousReviewItem[]>;
   chapterAmbiguous(chapterId: string): Promise<ChapterAmbiguous[]>;
+  /** Every alias in the world with its entry's name/type; feeds the reading view's highlighter. */
+  listWorldAliases(worldId: string): Promise<WorldAlias[]>;
 }

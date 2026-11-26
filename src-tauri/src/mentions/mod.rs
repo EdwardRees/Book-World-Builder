@@ -265,7 +265,7 @@ pub fn world_of_book(conn: &Connection, book_id: &str) -> DbResult<String> {
         .ok_or_else(|| DbError::NotFound(format!("book {book_id}")))
 }
 
-fn world_of_chapter(conn: &Connection, chapter_id: &str) -> DbResult<String> {
+pub(crate) fn world_of_chapter(conn: &Connection, chapter_id: &str) -> DbResult<String> {
     conn.query_row(
         "SELECT b.world_id FROM chapters c JOIN books b ON b.id = c.book_id WHERE c.id = ?1",
         [chapter_id],
@@ -552,5 +552,40 @@ mod tests {
     #[test]
     fn possessive_alias_defined_explicitly_wins() {
         assert_eq!(counts(&[simple("a", "Mira"), simple("b", "Mira's")], "Mira's"), [c("b", 1)]);
+    }
+
+    /// Shared with the TypeScript matcher (src/lib/mentions.test.ts): both must agree.
+    #[test]
+    fn parity_with_typescript_fixture() {
+        #[derive(serde::Deserialize)]
+        struct A { entry: String, alias: String, #[serde(rename = "caseSensitive")] cs: bool, ambiguous: bool }
+        #[derive(serde::Deserialize)]
+        struct Amb { alias: String, count: i64, candidates: Vec<String> }
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            aliases: Vec<A>,
+            text: String,
+            entries: Vec<(String, i64)>,
+            ambiguous: Vec<Amb>,
+            #[serde(rename = "firstOffsets", default)]
+            first_offsets: HashMap<String, i64>,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../../../src/lib/mentions-parity.json")).unwrap();
+        assert!(cases.len() > 20);
+        for case in cases {
+            let defs: Vec<AliasDef> = case.aliases.iter().map(|a| def(&a.entry, &a.alias, a.cs, a.ambiguous)).collect();
+            let r = Scanner::new(&defs).scan(&case.text);
+            let mut got: Vec<(String, i64)> = r.entries.iter().map(|m| (m.entry_id.clone(), m.mention_count)).collect();
+            got.sort();
+            assert_eq!(got, case.entries, "entries: {}", case.name);
+            for (id, off) in &case.first_offsets {
+                let m = r.entries.iter().find(|m| &m.entry_id == id).unwrap();
+                assert_eq!(m.first_offset, *off, "offset: {}", case.name);
+            }
+            let amb: Vec<(String, i64, Vec<String>)> = r.ambiguous.iter().map(|h| (h.alias.clone(), h.count, h.candidates.clone())).collect();
+            let want: Vec<(String, i64, Vec<String>)> = case.ambiguous.into_iter().map(|h| (h.alias, h.count, h.candidates)).collect();
+            assert_eq!(amb, want, "ambiguous: {}", case.name);
+        }
     }
 }

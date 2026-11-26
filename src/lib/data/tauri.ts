@@ -30,5 +30,6 @@ export const tauriAdapter: DataAdapter = {
   entryAppearances: (entryId) => invoke('entry_appearances_cmd', { entryId }),
   chapterCharacters: (chapterId) => invoke('chapter_characters_cmd', { chapterId }),
   ambiguousReviewList: (worldId) => invoke('ambiguous_review_list_cmd', { worldId }),
-  chapterAmbiguous: (chapterId) => invoke('chapter_ambiguous_cmd', { chapterId })
+  chapterAmbiguous: (chapterId) => invoke('chapter_ambiguous_cmd', { chapterId }),
+  listWorldAliases: (worldId) => invoke('list_world_aliases_cmd', { worldId })
 };

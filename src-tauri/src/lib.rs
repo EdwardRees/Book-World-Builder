@@ -45,6 +45,7 @@ pub fn run() {
             chapter_characters_cmd,
             ambiguous_review_list_cmd,
             chapter_ambiguous_cmd,
+            list_world_aliases_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
