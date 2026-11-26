@@ -452,3 +452,32 @@ pub fn export_docx_cmd(
 ) -> DbResult<crate::export::ExportResult> {
     db.with(|c| crate::export::export_docx_to_file(c, &dir.0, &book_id, std::path::Path::new(&dest_path), &options))
 }
+
+// ---------------------------------------------------------------
+// Backup and restore
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn backup_status_cmd(dir: State<AppDir>) -> crate::backup::BackupStatus {
+    crate::backup::status(&dir.0)
+}
+
+/// Writes a backup zip (database snapshot + assets + themes) to a path chosen with the save dialog.
+#[tauri::command]
+pub fn create_backup_cmd(db: State<Db>, dir: State<AppDir>, dest_path: String) -> DbResult<crate::backup::BackupInfo> {
+    db.with(|c| crate::backup::create_manual_backup(c, &dir.0, std::path::Path::new(&dest_path)))
+}
+
+/// Validates a backup (a chosen file, or an automatic backup by name) and describes it; changes nothing.
+#[tauri::command]
+pub fn inspect_backup_cmd(db: State<Db>, dir: State<AppDir>, source: crate::backup::BackupRef) -> DbResult<crate::backup::BackupPreview> {
+    db.with(|c| crate::backup::inspect_backup(c, &dir.0, &source))
+}
+
+/// Replaces the current book with a backup. Holds the database lock throughout; the frontend must
+/// reload afterwards.
+#[tauri::command]
+pub fn restore_backup_cmd(db: State<Db>, dir: State<AppDir>, source: crate::backup::BackupRef) -> DbResult<crate::backup::RestoreReport> {
+    let mut conn = db.0.lock().map_err(|_| DbError::Invalid("database lock poisoned".into()))?;
+    crate::backup::restore_backup(&mut conn, &dir.0, &source)
+}

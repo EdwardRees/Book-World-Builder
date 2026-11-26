@@ -244,3 +244,20 @@ export interface ExportResult {
   missing_alt: MissingAlt[];
   warnings: string[];
 }
+
+export interface BackupCounts {
+  chapters: number; words: number; entries: number; assets: number; asset_files: number; theme_files: number;
+}
+export interface BackupManifest {
+  app: string; format: number; app_version: string; schema_version: number; created_at: string;
+  kind: 'manual' | 'auto' | 'pre-restore' | string; counts: BackupCounts;
+}
+export interface BackupInfo { path: string; file_name: string; size: number; manifest: BackupManifest }
+/** A backup to read: a file the user picked, or an automatic/pre-restore backup by bare file name. */
+export type BackupRef = { kind: 'file'; path: string } | { kind: 'named'; name: string };
+export interface BackupPreview { file_name: string; size: number; manifest: BackupManifest; current: BackupCounts }
+export interface RestoreReport { pre_restore: BackupInfo; restored: BackupManifest }
+export interface BackupFile { name: string; kind: 'auto' | 'pre-restore'; size: number; created_at: string }
+export interface BackupStatus {
+  dir: string; keep_auto: number; last_auto_at: string | null; last_manual_at: string | null; backups: BackupFile[];
+}

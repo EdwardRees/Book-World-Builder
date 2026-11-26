@@ -73,5 +73,10 @@ export const tauriAdapter: DataAdapter = {
   deleteAsset: (id, force = false) => invoke('delete_asset_cmd', { id, force }),
   imagesMissingAlt: (bookId) => invoke('images_missing_alt_cmd', { bookId }),
 
-  exportDocx: (bookId, destPath, options) => invoke('export_docx_cmd', { bookId, destPath, options })
+  exportDocx: (bookId, destPath, options) => invoke('export_docx_cmd', { bookId, destPath, options }),
+
+  backupStatus: () => invoke('backup_status_cmd'),
+  createBackup: (destPath) => invoke('create_backup_cmd', { destPath }),
+  inspectBackup: (source) => invoke('inspect_backup_cmd', { source }),
+  restoreBackup: (source) => invoke('restore_backup_cmd', { source })
 };

@@ -5,7 +5,7 @@ import type {
   GlossaryInput, GlossaryTerm, GlossaryUpdate, SpellCheckResult,
   CharacterMembership, EntryRelationship, Graph, GroupMember, KindSuggestion, Membership, MembershipInput,
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
-  Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
 /** The single interface the UI uses for data. Never call invoke() elsewhere. */
@@ -114,4 +114,17 @@ export interface DataAdapter {
    * Resolves with saved: false (and writes nothing) while images lack alt text, unless allow_missing_alt is set.
    */
   exportDocx(bookId: string, destPath: string, options: ExportOptions): Promise<ExportResult>;
+
+  // ---- Backup and restore ----
+  /** Last backup times and the automatic/pre-restore backups in the app's backups folder (newest first). */
+  backupStatus(): Promise<BackupStatus>;
+  /** Writes a zip (consistent database snapshot + images + themes) to an absolute .zip path from the save dialog. */
+  createBackup(destPath: string): Promise<BackupInfo>;
+  /** Fully validates a backup and describes it, changing nothing. Rejects with a readable reason. */
+  inspectBackup(source: BackupRef): Promise<BackupPreview>;
+  /**
+   * Replaces the current book with a backup (after saving a pre-restore backup of the current state).
+   * The caller must reload the app afterwards: every store holds stale data.
+   */
+  restoreBackup(source: BackupRef): Promise<RestoreReport>;
 }

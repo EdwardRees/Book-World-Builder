@@ -1,3 +1,4 @@
+mod backup;
 mod commands;
 mod db;
 mod export;
@@ -22,6 +23,20 @@ pub fn run() {
             std::fs::create_dir_all(dir.join("assets"))?;
             commands::themes::seed_examples(&commands::themes::themes_dir(&dir));
             app.manage(AppDir(dir.clone()));
+            // Safety net: at most one automatic backup a day, off the main thread. It runs under the
+            // database lock (so it cannot overlap a restore) and never blocks or fails startup.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let dir = handle.state::<AppDir>().0.clone();
+                let db = handle.state::<Db>();
+                let Ok(conn) = db.0.lock() else { return };
+                backup::cleanup_stale(&dir);
+                match backup::auto_backup_if_needed(&conn, &dir, backup::KEEP_AUTO, chrono::Utc::now()) {
+                    Ok(Some(b)) => eprintln!("automatic backup written: {}", b.file_name),
+                    Ok(None) => {}
+                    Err(e) => eprintln!("automatic backup failed: {e}"),
+                }
+            });
             let speller = std::sync::Arc::new(spell::Speller::new());
             app.manage(speller.clone());
             // Warm the default dictionary off the main thread so the first check is instant.
@@ -94,6 +109,10 @@ pub fn run() {
             list_themes_cmd,
             open_themes_folder_cmd,
             export_docx_cmd,
+            backup_status_cmd,
+            create_backup_cmd,
+            inspect_backup_cmd,
+            restore_backup_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

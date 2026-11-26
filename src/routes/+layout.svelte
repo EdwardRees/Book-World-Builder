@@ -33,7 +33,8 @@
       <a href="/graph" aria-current={page.url.pathname.startsWith('/graph') ? 'page' : undefined}>Graph</a>
       <a href="/progress" aria-current={page.url.pathname.startsWith('/progress') ? 'page' : undefined}>Progress</a>
       <a href="/import" aria-current={page.url.pathname.startsWith('/import') ? 'page' : undefined}>Import</a>
-      <a href="/export" aria-current={page.url.pathname.startsWith('/export') ? 'page' : undefined}>Export</a></nav>
+      <a href="/export" aria-current={page.url.pathname.startsWith('/export') ? 'page' : undefined}>Export</a>
+      <a href="/backup" aria-current={page.url.pathname.startsWith('/backup') ? 'page' : undefined}>Backup</a></nav>
     <span class="grow"></span>
     <span class="status" aria-live="polite">
       {manuscript.saveState === 'saved' ? 'Saved' : manuscript.saveState === 'error' ? 'Save failed' : 'Saving…'}
