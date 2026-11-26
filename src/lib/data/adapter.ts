@@ -2,6 +2,8 @@ import type {
   BreakdownUpdate,
   AliasKind, AliasUpdate, AmbiguousReviewItem, Appearance, ChapterAmbiguous, ChapterEntryMention,
   Entry, EntrySummary, EntryType, EntryUpdate, WorldAlias,
+  TemplateRecord, TemplateInput, TemplateUpdate, EntryLinkRow, Backlink, BrokenLink, SlugResolution, Tag, IndexEntry, IndexSort,
+  SearchScope, SearchResults, ManuscriptFind,
   GlossaryInput, GlossaryTerm, GlossaryUpdate, SpellCheckResult,
   CharacterMembership, EntryRelationship, Graph, GroupMember, KindSuggestion, Membership, MembershipInput,
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
@@ -54,6 +56,41 @@ export interface DataAdapter {
   chapterAmbiguous(chapterId: string): Promise<ChapterAmbiguous[]>;
   /** Every alias in the world with its entry's name/type; feeds the reading view's highlighter. */
   listWorldAliases(worldId: string): Promise<WorldAlias[]>;
+
+  // ---- Wiki: templates, links, tags, index, search ----
+  /** The author's own templates (built-in ones ship as JSON files in the app). */
+  listTemplates(worldId: string): Promise<TemplateRecord[]>;
+  /** Rejects with a readable reason when the definition is invalid or the name is taken. */
+  createTemplate(worldId: string, input: TemplateInput): Promise<TemplateRecord>;
+  updateTemplate(id: string, update: TemplateUpdate): Promise<TemplateRecord>;
+  /** Entries using it keep their field values and fall back to the default template for their type. */
+  deleteTemplate(id: string): Promise<void>;
+  /** The [[links]] in an entry's body with what each resolves to (null target = broken). */
+  entryLinks(entryId: string): Promise<EntryLinkRow[]>;
+  /** Entries linking to this one, grouped by source. */
+  entryBacklinks(entryId: string): Promise<Backlink[]>;
+  /** Every unresolved [[link]] in the world (for the world audit). */
+  brokenLinks(worldId: string): Promise<BrokenLink[]>;
+  /** Looks up a wiki URL slug: current slugs, then old ones (redirected: true means "go to the new slug"). */
+  resolveSlug(worldId: string, slug: string): Promise<SlugResolution | null>;
+  /** The earliest chapter (story order) that mentions the entry. */
+  firstAppearance(entryId: string): Promise<Appearance | null>;
+  listTags(worldId: string): Promise<Tag[]>;
+  entryTags(entryId: string): Promise<Tag[]>;
+  /** Tags the entry, creating the tag if needed (names are unique ignoring case). Returns the entry's tags. */
+  addEntryTag(entryId: string, name: string): Promise<Tag[]>;
+  removeEntryTag(entryId: string, tagId: string): Promise<Tag[]>;
+  renameTag(id: string, name: string): Promise<Tag>;
+  deleteTag(id: string): Promise<void>;
+  /** Index pages: optionally one type and/or one tag; A-Z ('name') or most recently edited first ('recent'). */
+  wikiIndex(worldId: string, opts?: { type?: EntryType | null; tagId?: string | null; sort?: IndexSort; limit?: number | null }): Promise<IndexEntry[]>;
+  /** Full-text search over entries (name, aliases, summary, body) and chapters. Any input is safe. */
+  search(worldId: string, query: string, scope?: SearchScope, limit?: number): Promise<SearchResults>;
+  /**
+   * Manuscript find. With expandAliases, a query that is exactly an entry's name or alias also finds the
+   * chapters where any of that entry's aliases appear (from the mentions index).
+   */
+  findInManuscript(worldId: string, query: string, expandAliases?: boolean, limit?: number): Promise<ManuscriptFind>;
 
   // ---- Relationships, memberships, graph ----
   relationshipKinds(): Promise<KindSuggestion[]>;

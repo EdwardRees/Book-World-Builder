@@ -1,0 +1,58 @@
+{
+  "id": "builtin:belief",
+  "type": "concept",
+  "subtype": "belief",
+  "name": "Belief or legend",
+  "description": "A myth, religion, superstition or legend. Keeps what people believe apart from what is true.",
+  "fields": [
+    {
+      "key": "believed",
+      "label": "What people believe",
+      "kind": "longtext",
+      "placeholder": "The story as it is told in the world."
+    },
+    {
+      "key": "truth",
+      "label": "What is true",
+      "kind": "longtext",
+      "placeholder": "What actually happened. Hidden from readers until you choose."
+    },
+    {
+      "key": "origin",
+      "label": "Where it comes from",
+      "kind": "text"
+    },
+    {
+      "key": "believers",
+      "label": "Who believes it",
+      "kind": "text"
+    },
+    {
+      "key": "status",
+      "label": "Status",
+      "kind": "select",
+      "options": [
+        "Told as fact",
+        "Disputed",
+        "Fading",
+        "Forgotten",
+        "Proven false",
+        "Proven true"
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "title": "The telling",
+      "prompt": "How is it told, and by whom?"
+    },
+    {
+      "title": "The distance between story and truth",
+      "prompt": "What got changed, lost or invented along the way?"
+    },
+    {
+      "title": "Effects today",
+      "prompt": "How does it shape what people do now?"
+    }
+  ]
+}

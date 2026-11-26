@@ -1,5 +1,7 @@
 use super::chapters::double_option;
+use super::links;
 use crate::db::{new_id, now, DbError, DbResult};
+use super::chapters::extract_plain_text;
 use crate::mentions;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -59,6 +61,9 @@ pub struct Entry {
     pub aliases: Vec<Alias>,
     /// Profile image (an asset id), if any.
     pub profile_asset_id: Option<String>,
+    /// The infobox template: an author template id (`entry_templates.id`), a built-in `builtin:<name>`
+    /// reference, or none (the default for the entry's type and subtype applies).
+    pub template_ref: Option<String>,
     pub updated_at: String,
 }
 
@@ -79,6 +84,9 @@ pub struct EntryUpdate {
     /// An image asset in the same world; null removes the profile image.
     #[serde(default, deserialize_with = "double_option")]
     pub profile_asset_id: Option<Option<String>>,
+    /// `builtin:<name>`, an author template id in the same world, or null for the default.
+    #[serde(default, deserialize_with = "double_option")]
+    pub template_ref: Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -115,6 +123,46 @@ pub struct ChapterEntryMention {
 // ---------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------
+
+/// `builtin:` followed by 1-40 lowercase letters, digits, `_` or `-`.
+pub fn valid_builtin_ref(r: &str) -> bool {
+    r.strip_prefix("builtin:")
+        .is_some_and(|n| !n.is_empty() && n.len() <= 40 && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'))
+}
+
+/// Derived plain text of a stored body (what full-text search indexes). Never fails: unparsable bodies give "".
+pub fn body_plain_text(body: &str) -> String {
+    serde_json::from_str::<Value>(body).map(|d| extract_plain_text(&d)).unwrap_or_default()
+}
+
+/// Everything derived from names, aliases and the set of entries: mentions in chapters and wiki links.
+/// Call inside the changing transaction.
+fn world_changed(conn: &Connection, world_id: &str) -> DbResult<()> {
+    mentions::rescan_world(conn, world_id)?;
+    links::rebuild_world_links(conn, world_id)
+}
+
+/// Resolves a `template_ref` into the (template_id, builtin_template) column pair.
+fn template_columns(conn: &Connection, world_id: &str, r: Option<&str>) -> DbResult<(Option<String>, Option<String>)> {
+    match r {
+        None => Ok((None, None)),
+        Some(r) if r.starts_with("builtin:") => {
+            if valid_builtin_ref(r) {
+                Ok((None, Some(r.to_string())))
+            } else {
+                Err(DbError::Invalid(format!("'{r}' is not a valid built-in template reference")))
+            }
+        }
+        Some(id) => {
+            let ok: i64 =
+                conn.query_row("SELECT count(*) FROM entry_templates WHERE id=?1 AND world_id=?2", params![id, world_id], |r| r.get(0))?;
+            if ok == 0 {
+                return Err(DbError::Invalid("That template isn't available in this world.".into()));
+            }
+            Ok((Some(id.to_string()), None))
+        }
+    }
+}
 
 fn check_type(t: &str) -> DbResult<()> {
     if ENTRY_TYPES.contains(&t) { Ok(()) } else { Err(DbError::Invalid(format!("unknown entry type '{t}'"))) }
@@ -307,17 +355,20 @@ pub fn create_entry(conn: &Connection, world_id: &str, entry_type: &str, name: &
         "INSERT INTO aliases (id, entry_id, alias, kind) VALUES (?1,?2,?3,'primary')",
         params![new_id(), id, name],
     )?;
-    mentions::rescan_world(&tx, world_id)?;
+    world_changed(&tx, world_id)?;
     tx.commit()?;
     get_entry(conn, &id)
 }
 
 pub fn get_entry(conn: &Connection, id: &str) -> DbResult<Entry> {
-    let (mut summary, world_id, fields, body, notes, updated_at, profile_asset_id) = conn
+    let (mut summary, world_id, fields, body, notes, updated_at, profile_asset_id, template_ref) = conn
         .query_row(
-            &format!("SELECT {SUMMARY_COLS}, world_id, fields, body, notes, updated_at, profile_asset_id FROM entries WHERE id=?1"),
+            &format!(
+                "SELECT {SUMMARY_COLS}, world_id, fields, body, notes, updated_at, profile_asset_id,
+                        COALESCE(template_id, builtin_template) FROM entries WHERE id=?1"
+            ),
             [id],
-            |r| Ok((row_summary(r)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?)),
+            |r| Ok((row_summary(r)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?)),
         )
         .optional()?
         .ok_or_else(|| DbError::NotFound(format!("entry {id}")))?;
@@ -338,7 +389,7 @@ pub fn get_entry(conn: &Connection, id: &str) -> DbResult<Entry> {
         .collect();
     summary.collision_count = aliases.iter().filter(|a| !a.collisions.is_empty()).count() as i64;
     let fields = serde_json::from_str(&fields).unwrap_or(Value::Object(Default::default()));
-    Ok(Entry { summary, world_id, fields, body, notes, aliases, profile_asset_id, updated_at })
+    Ok(Entry { summary, world_id, fields, body, notes, aliases, profile_asset_id, template_ref, updated_at })
 }
 
 /// Summary rows only, ordered by name.
@@ -454,13 +505,24 @@ pub fn update_entry(conn: &Connection, id: &str, u: EntryUpdate) -> DbResult<Ent
         Some(None) => None,
         None => cur.profile_asset_id.clone(),
     };
+    let (template_id, builtin_template) = match &u.template_ref {
+        Some(r) => template_columns(&tx, &world_id, r.as_deref())?,
+        None => tx.query_row("SELECT template_id, builtin_template FROM entries WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?,
+    };
+    let body_changed = body != cur.body;
+    let body_text = if body_changed { body_plain_text(&body) } else { tx.query_row("SELECT body_text FROM entries WHERE id=?1", [id], |r| r.get(0))? };
     tx.execute(
         "UPDATE entries SET name=?1, slug=?2, type=?3, subtype=?4, summary=?5, parent_id=?6, fields=?7, body=?8,
-                notes=?9, profile_asset_id=?10, updated_at=?11 WHERE id=?12",
-        params![name, slug, entry_type, subtype, summary, parent_id, fields.to_string(), body, notes, profile_asset_id, now(), id],
+                notes=?9, profile_asset_id=?10, template_id=?11, builtin_template=?12, body_text=?13, updated_at=?14 WHERE id=?15",
+        params![
+            name, slug, entry_type, subtype, summary, parent_id, fields.to_string(), body, notes, profile_asset_id,
+            template_id, builtin_template, body_text, now(), id
+        ],
     )?;
     if renamed {
-        mentions::rescan_world(&tx, &world_id)?;
+        world_changed(&tx, &world_id)?; // every entry's links may resolve differently now
+    } else if body_changed {
+        links::rebuild_entry_links(&tx, id)?;
     }
     tx.commit()?;
     get_entry(conn, id)
@@ -472,7 +534,7 @@ pub fn delete_entry(conn: &Connection, id: &str) -> DbResult<()> {
     let world_id = entry_world(conn, id)?;
     let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM entries WHERE id=?1", [id])?;
-    mentions::rescan_world(&tx, &world_id)?;
+    world_changed(&tx, &world_id)?;
     tx.commit()?;
     Ok(())
 }
@@ -527,7 +589,7 @@ pub fn add_alias(
         "INSERT INTO aliases (id, entry_id, alias, kind, case_sensitive, ambiguous) VALUES (?1,?2,?3,?4,?5,?6)",
         params![new_id(), entry_id, alias, kind, case_sensitive as i64, ambiguous as i64],
     )?;
-    mentions::rescan_world(&tx, &world_id)?;
+    world_changed(&tx, &world_id)?;
     tx.commit()?;
     get_entry(conn, entry_id)
 }
@@ -569,7 +631,7 @@ pub fn update_alias(conn: &Connection, alias_id: &str, u: AliasUpdate) -> DbResu
              case_sensitive=COALESCE(?3, case_sensitive), ambiguous=COALESCE(?4, ambiguous) WHERE id=?5",
         params![alias, kind, u.case_sensitive.map(i64::from), u.ambiguous.map(i64::from), alias_id],
     )?;
-    mentions::rescan_world(&tx, &world_id)?;
+    world_changed(&tx, &world_id)?;
     tx.commit()?;
     get_entry(conn, &entry_id)
 }
@@ -582,7 +644,7 @@ pub fn delete_alias(conn: &Connection, alias_id: &str) -> DbResult<Entry> {
     let world_id = entry_world(conn, &entry_id)?;
     let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM aliases WHERE id=?1", [alias_id])?;
-    mentions::rescan_world(&tx, &world_id)?;
+    world_changed(&tx, &world_id)?;
     tx.commit()?;
     get_entry(conn, &entry_id)
 }

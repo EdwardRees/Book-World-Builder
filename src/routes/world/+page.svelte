@@ -5,7 +5,8 @@
   import EntryDetail from '$lib/components/EntryDetail.svelte';
   import AmbiguousReview from '$lib/components/AmbiguousReview.svelte';
   import { ENTRY_TYPES, groupEntries } from '$lib/world';
-  import type { AmbiguousReviewItem, EntrySummary, EntryType } from '$lib/types';
+  import { allTemplates, templateFor, templatesForType } from '$lib/templates';
+  import type { AmbiguousReviewItem, EntrySummary, EntryType, TemplateRecord } from '$lib/types';
 
   let entries = $state<EntrySummary[]>([]);
   let review = $state<AmbiguousReviewItem[]>([]);
@@ -18,15 +19,20 @@
   let creating = $state(false);
   let newName = $state('');
   let newType = $state<EntryType>('character');
+  /** '' = the default for the type; otherwise a template ref ('builtin:...' or an author template id). */
+  let newTemplate = $state('');
+  let custom = $state<TemplateRecord[]>([]);
 
   const groups = $derived(groupEntries(entries, filter, search));
   const worldId = $derived(manuscript.book?.world_id ?? null);
+  const newOptions = $derived(templatesForType(newType, custom));
 
   async function refresh() {
     if (!worldId) return;
     try {
       entries = await data.listEntries(worldId);
       review = await data.ambiguousReviewList(worldId);
+      custom = await data.listTemplates(worldId);
     } catch (e) {
       error = String(e);
     }
@@ -47,7 +53,11 @@
     e.preventDefault();
     if (!worldId || !newName.trim()) return;
     try {
-      const created = await data.createEntry(worldId, newType, newName);
+      let created = await data.createEntry(worldId, newType, newName);
+      // A starter also sets the subtype it is made for (e.g. City -> city) and is remembered on the entry.
+      const tpl = newTemplate ? allTemplates(custom).find((t) => t.id === newTemplate) : null;
+      if (tpl) created = await data.updateEntry(created.id, { template_ref: tpl.id, subtype: tpl.subtype ?? null });
+      newTemplate = '';
       newName = '';
       creating = false;
       await refresh();
@@ -78,7 +88,13 @@
     <form class="new" onsubmit={create}>
       <label>Name <input bind:value={newName} required /></label>
       <label>Type
-        <select bind:value={newType}>{#each ENTRY_TYPES as t}<option value={t.type}>{t.label}</option>{/each}</select>
+        <select bind:value={newType} onchange={() => (newTemplate = '')}>{#each ENTRY_TYPES as t}<option value={t.type}>{t.label}</option>{/each}</select>
+      </label>
+      <label>Starter template
+        <select bind:value={newTemplate}>
+          <option value="">Default{templateFor(newType) ? ` (${templateFor(newType)?.name})` : ' (none)'}</option>
+          {#each newOptions as t (t.id)}<option value={t.id}>{t.name}{t.builtin ? '' : ' (yours)'}</option>{/each}
+        </select>
       </label>
       <button type="submit">Create</button>
     </form>
@@ -93,6 +109,8 @@
     </label>
     <label>Search <input type="search" bind:value={search} /></label>
   </div>
+
+  <a class="tpl-link" href="/world/templates">Manage templates</a>
 
   <button type="button" class="review-btn" aria-pressed={view === 'review'} onclick={showReview}>
     Ambiguous aliases{review.length ? ` (${review.length})` : ''}
@@ -151,6 +169,7 @@
   li button:hover { background: var(--hover); }
   li button.active { background: var(--accent-soft); border-color: var(--accent); }
   .flag { color: var(--accent); margin-left: 0.3rem; }
+  .tpl-link { font-size: 0.85rem; color: var(--accent); }
   .empty { color: var(--muted); font-size: 0.9rem; }
   .pad { padding: 1.5rem; }
   .err { background: #b3261e; color: #fff; padding: 0.4rem 0.6rem; border-radius: 4px; font-size: 0.85rem; }

@@ -1,0 +1,91 @@
+[
+ {
+  "name": "empty",
+  "text": "",
+  "targets": []
+ },
+ {
+  "name": "no links",
+  "text": "just some text",
+  "targets": []
+ },
+ {
+  "name": "one link",
+  "text": "see [[Mira]] now",
+  "targets": [
+   "Mira"
+  ]
+ },
+ {
+  "name": "two adjacent",
+  "text": "[[a]][[b]]",
+  "targets": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "whitespace trimmed and collapsed",
+  "text": "[[ the   Ferrywoman ]]",
+  "targets": [
+   "the Ferrywoman"
+  ]
+ },
+ {
+  "name": "blank targets skipped",
+  "text": "[[]] [[   ]] x",
+  "targets": []
+ },
+ {
+  "name": "newline inside is not a link",
+  "text": "[[a\nb]]",
+  "targets": []
+ },
+ {
+  "name": "unterminated",
+  "text": "[[open and more",
+  "targets": []
+ },
+ {
+  "name": "single brackets",
+  "text": "[one] [[two] [three]]",
+  "targets": []
+ },
+ {
+  "name": "triple brackets",
+  "text": "[[[x]]]",
+  "targets": [
+   "x"
+  ]
+ },
+ {
+  "name": "nested open",
+  "text": "[[a [[b]]",
+  "targets": [
+   "b"
+  ]
+ },
+ {
+  "name": "unicode",
+  "text": "[[Zoë’s Home]] and [[Ærin]]",
+  "targets": [
+   "Zoë’s Home",
+   "Ærin"
+  ]
+ },
+ {
+  "name": "closing without opening",
+  "text": "a]] [[b]]",
+  "targets": [
+   "b"
+  ]
+ },
+ {
+  "name": "same text twice kept in order",
+  "text": "[[Mira]] and [[Mira]]",
+  "targets": [
+   "Mira",
+   "Mira"
+  ]
+ }
+]

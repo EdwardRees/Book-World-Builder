@@ -1,0 +1,60 @@
+{
+  "id": "builtin:faction",
+  "type": "faction",
+  "name": "Faction",
+  "description": "An organisation, guild, army, religion or political group.",
+  "default": true,
+  "fields": [
+    {
+      "key": "kind",
+      "label": "Kind",
+      "kind": "text",
+      "placeholder": "Guild, order, army, council…"
+    },
+    {
+      "key": "leader",
+      "label": "Leader",
+      "kind": "entry-link",
+      "entry_types": [
+        "character"
+      ]
+    },
+    {
+      "key": "headquarters",
+      "label": "Headquarters",
+      "kind": "entry-link",
+      "entry_types": [
+        "place"
+      ]
+    },
+    {
+      "key": "founded",
+      "label": "Founded",
+      "kind": "text"
+    },
+    {
+      "key": "goals",
+      "label": "Goals",
+      "kind": "longtext"
+    },
+    {
+      "key": "methods",
+      "label": "Methods",
+      "kind": "longtext"
+    }
+  ],
+  "sections": [
+    {
+      "title": "Purpose",
+      "prompt": "Why does it exist, and what does it want?"
+    },
+    {
+      "title": "Structure",
+      "prompt": "Who leads, who obeys, how does one join?"
+    },
+    {
+      "title": "Allies and enemies",
+      "prompt": "Who supports or opposes it, and why?"
+    }
+  ]
+}

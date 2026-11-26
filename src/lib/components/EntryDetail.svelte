@@ -6,9 +6,14 @@
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import Editor from '$lib/components/Editor.svelte';
   import Connections from '$lib/components/Connections.svelte';
-  import { templateFor, fieldText, withField } from '$lib/templates';
+  import InfoboxForm from '$lib/components/InfoboxForm.svelte';
+  import TagEditor from '$lib/components/TagEditor.svelte';
+  import { resolveTemplate, templatesForType, allTemplates, templateFor } from '$lib/templates';
+  import type { WikiTarget } from '$lib/wiki/suggest';
   import { ENTRY_TYPES, chapterRefLabel, collisionMessage } from '$lib/world';
-  import type { AliasKind, AliasUpdate, Appearance, Asset, Entry, EntryMaps, EntrySummary, EntryType, EntryUpdate } from '$lib/types';
+  import type {
+    AliasKind, AliasUpdate, Appearance, Asset, Entry, EntryMaps, EntrySummary, EntryType, EntryUpdate, TemplateRecord
+  } from '$lib/types';
 
   let {
     entryId,
@@ -33,6 +38,11 @@
   let profile = $state<{ asset: Asset; url: string | null } | null>(null);
   let imageBusy = $state(false);
   let mapLinks = $state<EntryMaps>({ maps: [], items: [] });
+  let customTemplates = $state<TemplateRecord[]>([]);
+  /** Names and aliases a [[wiki link]] can point at. */
+  let targets = $state<WikiTarget[]>([]);
+  /** Bumped when the body is changed from outside the editor, so the editor reloads it. */
+  let bodyVersion = $state(0);
 
   let newAlias = $state('');
   let newKind = $state<AliasKind>('alias');
@@ -42,7 +52,12 @@
   let pending: { field: 'notes' | 'body'; json: string } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
-  const template = $derived(entry ? templateFor(entry.type) : null);
+  const template = $derived(
+    entry ? resolveTemplate(entry.template_ref, entry.type, entry.subtype, customTemplates) : null
+  );
+  const defaultTemplate = $derived(entry ? templateFor(entry.type, entry.subtype) : null);
+  const ownTemplates = $derived(entry ? templatesForType(entry.type, customTemplates) : []);
+  const otherTemplates = $derived(entry ? allTemplates(customTemplates).filter((t) => t.type !== entry!.type) : []);
   const parentOptions = $derived(allEntries.filter((e) => e.id !== entryId));
 
   async function load() {
@@ -50,11 +65,18 @@
       entry = await data.getEntry(entryId);
       appearances = await data.entryAppearances(entryId);
       mapLinks = await data.mapsForEntry(entryId);
+      customTemplates = await data.listTemplates(entry.world_id);
+      await loadTargets(entry.world_id);
     } catch (e) {
       error = String(e);
     }
   }
   onMount(load);
+
+  async function loadTargets(worldId: string) {
+    const rows = await data.listWorldAliases(worldId);
+    targets = rows.map((r) => ({ entryId: r.entry_id, name: r.name, text: r.alias, type: r.type }));
+  }
 
   // Profile image: metadata plus a display URL, refetched when the entry's image changes.
   $effect(() => {
@@ -138,6 +160,7 @@
     try {
       entry = await fn();
       if (refreshAppearances) appearances = await data.entryAppearances(entryId);
+      void loadTargets(entry.world_id).catch(() => {}); // a rename or alias change alters what links resolve to
       onchanged();
     } catch (e) {
       error = String(e);
@@ -158,10 +181,22 @@
     }
   }
 
-  function fieldInput(key: string, e: Event) {
-    if (!entry) return;
-    const v = (e.currentTarget as HTMLInputElement | HTMLTextAreaElement).value;
-    void update({ fields: withField(entry.fields, key, v) });
+  /** Adds a heading for each of the template's sections that the wiki text doesn't have yet. */
+  async function addSectionHeadings() {
+    if (!entry || !template) return;
+    await flush();
+    let doc: { type: string; content?: { type: string; attrs?: object; content?: { type: string; text?: string }[] }[] };
+    try { doc = JSON.parse(entry.body); } catch { doc = { type: 'doc' }; }
+    if (doc?.type !== 'doc') doc = { type: 'doc' };
+    const content = doc.content ?? [];
+    const have = new Set(content.filter((n) => n.type === 'heading').map((n) => (n.content ?? []).map((c) => c.text ?? '').join('').trim().toLowerCase()));
+    for (const sec of template.sections) {
+      if (have.has(sec.title.trim().toLowerCase())) continue;
+      content.push({ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: sec.title }] }, { type: 'paragraph' });
+    }
+    await update({ body: JSON.stringify({ type: 'doc', content }) });
+    tab = 'body';
+    bodyVersion++;
   }
 
   const alias = (id: string, u: AliasUpdate) => apply(() => data.updateAlias(id, u), true);
@@ -207,6 +242,8 @@
       </label>
     </div>
 
+    {#if entry}<p class="hint"><a href="/wiki/{encodeURIComponent(entry.slug)}">View wiki page</a></p>{/if}
+
     <label class="block">Summary
       <textarea rows="2" value={entry.summary ?? ''} onchange={(e) => textInput('summary', e)}
                 placeholder="One or two sentences for lists and the wiki."></textarea>
@@ -245,22 +282,41 @@
       </select>
     </label>
 
-    {#if template}
-      <fieldset class="infobox">
-        <legend>{template.name} details</legend>
-        {#each template.fields as f (f.key)}
-          <label class="block">{f.label}
-            {#if f.kind === 'longtext'}
-              <textarea rows="2" value={fieldText(entry.fields, f.key)} placeholder={f.placeholder}
-                        onchange={(e) => fieldInput(f.key, e)}></textarea>
-            {:else}
-              <input value={fieldText(entry.fields, f.key)} placeholder={f.placeholder}
-                     onchange={(e) => fieldInput(f.key, e)} />
-            {/if}
-          </label>
-        {/each}
-      </fieldset>
-    {/if}
+    <section aria-labelledby="tpl-h">
+      <h3 id="tpl-h">Details</h3>
+      <label class="block">Template
+        <select value={entry.template_ref ?? ''} onchange={(e) => update({ template_ref: e.currentTarget.value || null })}>
+          <option value="">Default{defaultTemplate ? ` (${defaultTemplate.name})` : ' (no details)'}</option>
+          {#if ownTemplates.length}
+            <optgroup label="For {ENTRY_TYPES.find((t) => t.type === entry!.type)?.plural.toLowerCase()}">
+              {#each ownTemplates as t (t.id)}<option value={t.id}>{t.name}{t.builtin ? '' : ' (yours)'}</option>{/each}
+            </optgroup>
+          {/if}
+          {#if otherTemplates.length}
+            <optgroup label="Other types">
+              {#each otherTemplates as t (t.id)}<option value={t.id}>{t.name}{t.builtin ? '' : ' (yours)'}</option>{/each}
+            </optgroup>
+          {/if}
+        </select>
+      </label>
+      <p class="hint">Changing the template never deletes anything you filled in. <a href="/world/templates">Manage templates</a></p>
+      {#if template}
+        <InfoboxForm {template} fields={entry.fields} {allEntries} onchange={(f) => update({ fields: f })} />
+        {#if template.sections.length}
+          <details class="prompts">
+            <summary>Questions to answer in the wiki text</summary>
+            <ul>
+              {#each template.sections as sec}
+                <li><strong>{sec.title}</strong>{#if sec.prompt}: {sec.prompt}{/if}</li>
+              {/each}
+            </ul>
+            <button type="button" onclick={addSectionHeadings}>Add these as headings in the wiki text</button>
+          </details>
+        {/if}
+      {/if}
+    </section>
+
+    <TagEditor {entryId} worldId={entry.world_id} />
 
     <section aria-labelledby="aliases-h">
       <h3 id="aliases-h">Names and aliases</h3>
@@ -356,10 +412,11 @@
         <button type="button" aria-pressed={tab === 'notes'} onclick={() => switchTab('notes')}>Private notes</button>
         <button type="button" aria-pressed={tab === 'body'} onclick={() => switchTab('body')}>Wiki body</button>
       </div>
-      {#key tab}
+      {#key `${tab}:${bodyVersion}`}
         <div class="ed">
           <Editor compact
-                  label={tab === 'notes' ? 'Private notes' : 'Wiki body'}
+                  wikiLinks={tab === 'body' ? { targets: () => targets } : undefined}
+                  label={tab === 'notes' ? 'Private notes' : 'Wiki text (type [[ to link to another entry)'}
                   content={tab === 'notes' ? entry.notes : entry.body}
                   onchange={(json) => queue(tab, json)} />
         </div>
@@ -397,8 +454,10 @@
   h3 { margin: 0.5rem 0 0.25rem; font-size: 1rem; }
   .hint { color: var(--muted); font-size: 0.85rem; margin: 0.15rem 0 0.5rem; }
   .pad { padding: 1rem; }
-  fieldset.infobox { border: 1px solid var(--border); border-radius: 6px; display: flex; flex-direction: column; gap: 0.6rem; }
-  legend { font-size: 0.85rem; padding: 0 0.4rem; }
+  .prompts { font-size: 0.9rem; }
+  .prompts ul { margin: 0.4rem 0; padding-left: 1.2rem; list-style: disc; }
+  .prompts li { margin-bottom: 0.25rem; }
+  .hint a { color: var(--accent); }
   ul { list-style: none; margin: 0; padding: 0; }
   .aliases li { margin-bottom: 0.5rem; }
   .arow { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }

@@ -1,0 +1,58 @@
+{
+  "id": "builtin:event",
+  "type": "event",
+  "name": "Event",
+  "description": "Something that happened: a battle, festival, disaster or turning point.",
+  "default": true,
+  "fields": [
+    {
+      "key": "when",
+      "label": "When",
+      "kind": "text",
+      "placeholder": "In-world date or era"
+    },
+    {
+      "key": "where",
+      "label": "Where",
+      "kind": "entry-link",
+      "entry_types": [
+        "place"
+      ]
+    },
+    {
+      "key": "participants",
+      "label": "Participants",
+      "kind": "longtext"
+    },
+    {
+      "key": "outcome",
+      "label": "Outcome",
+      "kind": "longtext"
+    },
+    {
+      "key": "significance",
+      "label": "Significance",
+      "kind": "select",
+      "options": [
+        "Minor",
+        "Local",
+        "Regional",
+        "World-changing"
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "title": "What happened",
+      "prompt": "Tell it plainly, in order."
+    },
+    {
+      "title": "Causes",
+      "prompt": "What led up to it?"
+    },
+    {
+      "title": "Consequences",
+      "prompt": "Who benefited, who lost, what changed?"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import { Editor } from '@tiptap/core';
   import StarterKit from '@tiptap/starter-kit';
   import { SmallCaps } from '$lib/editor/extensions/smallCaps';
@@ -14,6 +14,9 @@
   import { BlockHandles } from '$lib/editor/extensions/blockHandles';
   import { Spellcheck, type SpellMenuInfo } from '$lib/editor/extensions/spellcheck';
   import SpellMenu from '$lib/components/SpellMenu.svelte';
+  import WikiSuggest from '$lib/components/WikiSuggest.svelte';
+  import { WikiLink, refreshWikiLinks, type SuggestUi } from '$lib/editor/extensions/wikilink';
+  import type { WikiTarget } from '$lib/wiki/suggest';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { settings } from '$lib/stores/settings.svelte';
@@ -25,19 +28,24 @@
     tabIndent,
     label = 'Chapter text',
     compact = false,
-    spell = true
+    spell = true,
+    wikiLinks
   }: {
     content: string; onchange: (json: string) => void;
     /** Overrides the app setting (the chapter notes editor passes false). */
     tabIndent?: boolean; label?: string; compact?: boolean;
     /** Dictionary spell-check (also needs the app setting on). */
     spell?: boolean;
+    /** Turns on `[[` wiki links (entry bodies). The `targets` are the names and aliases a link can point at. */
+    wikiLinks?: { targets: () => WikiTarget[] };
   } = $props();
 
   let el: HTMLDivElement;
   let editor: Editor | undefined;
   let tick = $state(0);
   let menu = $state<SpellMenuInfo | null>(null);
+  let suggest = $state<SuggestUi | null>(null);
+  const listId = `wikilink-${Math.random().toString(36).slice(2, 8)}`;
   let notice = $state<string | null>(null);
   let altInput = $state<HTMLInputElement>();
   /** The image or scene break currently selected as a node, for the options bar. */
@@ -70,6 +78,8 @@
         StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
         ProtectedTypography.configure({ getProtectedTerms: () => dictionary.protectedTerms }),
         SmallCaps,
+        // always in the schema (a body must never lose its links when loaded); the `[[` behaviour needs `wikiLinks`
+        WikiLink.configure({ enabled: () => !!wikiLinks, getTargets: () => wikiLinks?.targets() ?? [], onSuggest: (ui) => (suggest = ui), listId }),
         SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl }),
         Image.configure({ resolveSrc: assetUrl, resolveAlt: assetAlt }),
         Indent.configure({ enabled: () => tabIndent ?? settings.tabIndent }),
@@ -95,6 +105,13 @@
   });
   onDestroy(() => editor?.destroy());
 
+  // Broken-link marks follow the list of entries (it loads after the editor mounts).
+  $effect(() => {
+    const t = wikiLinks?.targets();
+    void t;
+    // the dispatch bumps `tick`; untracked so this effect doesn't depend on (and re-trigger through) it
+    untrack(() => { if (editor && !editor.isDestroyed) refreshWikiLinks(editor.view); });
+  });
   // Terms autocorrect must not alter: entry names/aliases and glossary terms (refetched per mount).
   $effect(() => { void dictionary.refresh(manuscript.book?.world_id); });
   // Re-scan when the spell-check setting or the book (and so language / ignore list) changes.
@@ -244,6 +261,7 @@
 {/if}
 {#if notice}<div class="notice" role="alert">{notice}</div>{/if}
 <div class="editor" class:compact bind:this={el}></div>
+<WikiSuggest ui={suggest} />
 {#if menu}
   <SpellMenu info={menu} bookId={manuscript.book?.book_id ?? null} onreplace={replaceWord}
              onaddglossary={addToGlossary} onignore={ignoreWord} onclose={closeMenu} />
@@ -274,6 +292,10 @@
   .editor :global(.wf-image.no-alt) { outline: 2px dashed var(--accent); outline-offset: 4px; }
   .editor :global(.wf-image.no-alt)::after { content: 'Alt text missing'; display: block; font-size: 0.75rem; color: var(--muted); }
   .editor :global(.wf-image figcaption) { font-size: 0.85rem; color: var(--muted); margin-top: 0.3em; }
+  /* Wiki links: a link-like chip; broken ones are dashed and carry a "?" so colour is not the only cue. */
+  .editor :global(.wikilink) { color: var(--accent); background: var(--accent-soft); border-radius: 3px; padding: 0 0.15em; cursor: default; }
+  .editor :global(.wikilink-broken) { color: var(--muted); background: none; text-decoration: underline dashed; }
+  .editor :global(.wikilink-broken)::after { content: '?'; font-size: 0.7em; vertical-align: super; font-weight: 700; }
   .editor :global(.prose blockquote) { border-left: 3px solid var(--border); margin-left: 0; padding-left: 1rem; color: var(--muted); }
   /* Spelling: wavy underline (shape, not just colour). */
   .editor :global(.spell-error) { text-decoration: underline wavy var(--spell, #c0392b); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }

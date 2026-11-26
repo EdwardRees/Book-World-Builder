@@ -1,0 +1,61 @@
+{
+  "id": "builtin:family",
+  "type": "family",
+  "subtype": "house",
+  "name": "Family or house",
+  "description": "A family line, house, clan or dynasty.",
+  "default": true,
+  "fields": [
+    {
+      "key": "motto",
+      "label": "Motto",
+      "kind": "text"
+    },
+    {
+      "key": "seat",
+      "label": "Seat",
+      "kind": "text",
+      "placeholder": "e.g. a castle or town"
+    },
+    {
+      "key": "seat_place",
+      "label": "Seat (linked place)",
+      "kind": "entry-link",
+      "entry_types": [
+        "place"
+      ]
+    },
+    {
+      "key": "head",
+      "label": "Head of the family",
+      "kind": "entry-link",
+      "entry_types": [
+        "character"
+      ]
+    },
+    {
+      "key": "founded",
+      "label": "Founded",
+      "kind": "text"
+    },
+    {
+      "key": "colours",
+      "label": "Colours and sigil",
+      "kind": "text"
+    }
+  ],
+  "sections": [
+    {
+      "title": "History",
+      "prompt": "How did the family rise, and what defines it?"
+    },
+    {
+      "title": "Reputation",
+      "prompt": "What do outsiders think of them? Is it deserved?"
+    },
+    {
+      "title": "Secrets",
+      "prompt": "What would damage them if it came out?"
+    }
+  ]
+}

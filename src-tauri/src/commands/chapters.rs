@@ -107,6 +107,13 @@ pub fn extract_plain_text(doc: &Value) -> String {
                 out.push('\n');
                 return;
             }
+            // An inline wiki link reads as its link text (entry bodies only).
+            Some("wikiLink") => {
+                if let Some(t) = node.get("attrs").and_then(|a| a.get("target")).and_then(Value::as_str) {
+                    out.push_str(t);
+                }
+                return;
+            }
             Some("sceneBreak") | Some("image") => {
                 ensure_break(out);
                 return;

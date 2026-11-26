@@ -37,6 +37,27 @@ export const tauriAdapter: DataAdapter = {
   chapterAmbiguous: (chapterId) => invoke('chapter_ambiguous_cmd', { chapterId }),
   listWorldAliases: (worldId) => invoke('list_world_aliases_cmd', { worldId }),
 
+  listTemplates: (worldId) => invoke('list_templates_cmd', { worldId }),
+  createTemplate: (worldId, input) => invoke('create_template_cmd', { worldId, input }),
+  updateTemplate: (id, update) => invoke('update_template_cmd', { id, update }),
+  deleteTemplate: (id) => invoke('delete_template_cmd', { id }),
+  entryLinks: (entryId) => invoke('entry_links_cmd', { entryId }),
+  entryBacklinks: (entryId) => invoke('entry_backlinks_cmd', { entryId }),
+  brokenLinks: (worldId) => invoke('broken_links_cmd', { worldId }),
+  resolveSlug: (worldId, slug) => invoke('resolve_slug_cmd', { worldId, slug }),
+  firstAppearance: (entryId) => invoke('first_appearance_cmd', { entryId }),
+  listTags: (worldId) => invoke('list_tags_cmd', { worldId }),
+  entryTags: (entryId) => invoke('entry_tags_cmd', { entryId }),
+  addEntryTag: (entryId, name) => invoke('add_entry_tag_cmd', { entryId, name }),
+  removeEntryTag: (entryId, tagId) => invoke('remove_entry_tag_cmd', { entryId, tagId }),
+  renameTag: (id, name) => invoke('rename_tag_cmd', { id, name }),
+  deleteTag: (id) => invoke('delete_tag_cmd', { id }),
+  wikiIndex: (worldId, { type = null, tagId = null, sort = 'name', limit = null } = {}) =>
+    invoke('wiki_index_cmd', { worldId, entryType: type, tagId, sort, limit }),
+  search: (worldId, query, scope = 'all', limit = 30) => invoke('search_cmd', { worldId, query, scope, limit }),
+  findInManuscript: (worldId, query, expandAliases = true, limit = 200) =>
+    invoke('find_in_manuscript_cmd', { worldId, query, expandAliases, limit }),
+
   relationshipKinds: () => invoke('relationship_kinds_cmd'),
   createRelationship: (input) => invoke('create_relationship_cmd', { input }),
   updateRelationship: (id, update) => invoke('update_relationship_cmd', { id, update }),

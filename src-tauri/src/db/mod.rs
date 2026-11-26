@@ -1,7 +1,10 @@
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const MIGRATIONS: &[(&str, &str)] = &[("0001_init", include_str!("migrations/0001_init.sql"))];
+pub const MIGRATIONS: &[(&str, &str)] = &[
+    ("0001_init", include_str!("migrations/0001_init.sql")),
+    ("0002_wiki", include_str!("migrations/0002_wiki.sql")),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -55,9 +58,13 @@ fn configure(conn: &Connection) -> DbResult<()> {
 /// Applies pending migrations, tracked with `PRAGMA user_version`.
 pub fn migrate(conn: &Connection) -> DbResult<()> {
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
-    for (i, (_name, sql)) in MIGRATIONS.iter().enumerate().skip(current) {
+    for (i, (name, sql)) in MIGRATIONS.iter().enumerate().skip(current) {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(sql)?;
+        if *name == "0002_wiki" {
+            // Existing entries have bodies but no derived text or link index yet.
+            crate::commands::links::backfill_after_wiki_migration(&tx)?;
+        }
         tx.pragma_update(None, "user_version", (i + 1) as i64)?;
         tx.commit()?;
     }

@@ -1,0 +1,60 @@
+{
+  "id": "builtin:landmark",
+  "type": "place",
+  "subtype": "landmark",
+  "name": "Building or landmark",
+  "description": "A building, monument, ruin or natural landmark.",
+  "fields": [
+    {
+      "key": "kind",
+      "label": "Kind",
+      "kind": "select",
+      "options": [
+        "Building",
+        "Monument",
+        "Ruin",
+        "Natural feature",
+        "Other"
+      ]
+    },
+    {
+      "key": "owner",
+      "label": "Owner or keeper",
+      "kind": "entry-link",
+      "entry_types": [
+        "character",
+        "faction",
+        "family"
+      ]
+    },
+    {
+      "key": "built",
+      "label": "Built",
+      "kind": "text"
+    },
+    {
+      "key": "condition",
+      "label": "Condition",
+      "kind": "text"
+    },
+    {
+      "key": "purpose",
+      "label": "Purpose",
+      "kind": "longtext"
+    }
+  ],
+  "sections": [
+    {
+      "title": "Description",
+      "prompt": "What does it look like inside and out?"
+    },
+    {
+      "title": "History",
+      "prompt": "Who made it, and what happened here?"
+    },
+    {
+      "title": "Why it matters",
+      "prompt": "What does it mean to the people who know it?"
+    }
+  ]
+}

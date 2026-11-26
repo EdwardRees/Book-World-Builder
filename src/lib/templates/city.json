@@ -1,0 +1,62 @@
+{
+  "id": "builtin:city",
+  "type": "place",
+  "subtype": "city",
+  "name": "City or town",
+  "description": "A city, town or village.",
+  "fields": [
+    {
+      "key": "ruler",
+      "label": "Ruler",
+      "kind": "entry-link",
+      "entry_types": [
+        "character",
+        "faction",
+        "family"
+      ]
+    },
+    {
+      "key": "population",
+      "label": "Population",
+      "kind": "number"
+    },
+    {
+      "key": "founded",
+      "label": "Founded",
+      "kind": "text"
+    },
+    {
+      "key": "known_for",
+      "label": "Known for",
+      "kind": "text"
+    },
+    {
+      "key": "government",
+      "label": "Government",
+      "kind": "text"
+    },
+    {
+      "key": "climate",
+      "label": "Climate",
+      "kind": "text"
+    }
+  ],
+  "sections": [
+    {
+      "title": "First impressions",
+      "prompt": "What does a visitor see, hear and smell on arrival?"
+    },
+    {
+      "title": "Districts and places",
+      "prompt": "Where would a story happen here?"
+    },
+    {
+      "title": "History",
+      "prompt": "How did it begin, and what scarred it?"
+    },
+    {
+      "title": "Who runs it",
+      "prompt": "Who holds the power, openly or not?"
+    }
+  ]
+}

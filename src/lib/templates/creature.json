@@ -1,0 +1,60 @@
+{
+  "id": "builtin:creature",
+  "type": "other",
+  "subtype": "creature",
+  "name": "Creature",
+  "description": "An animal, monster or non-human people.",
+  "fields": [
+    {
+      "key": "habitat",
+      "label": "Habitat",
+      "kind": "text"
+    },
+    {
+      "key": "temperament",
+      "label": "Temperament",
+      "kind": "select",
+      "options": [
+        "Gentle",
+        "Wary",
+        "Territorial",
+        "Aggressive",
+        "Intelligent"
+      ]
+    },
+    {
+      "key": "diet",
+      "label": "Diet",
+      "kind": "text"
+    },
+    {
+      "key": "size",
+      "label": "Size",
+      "kind": "text"
+    },
+    {
+      "key": "lifespan",
+      "label": "Lifespan",
+      "kind": "text"
+    },
+    {
+      "key": "abilities",
+      "label": "Abilities and weaknesses",
+      "kind": "longtext"
+    }
+  ],
+  "sections": [
+    {
+      "title": "Appearance",
+      "prompt": "What does it look like, sound like, move like?"
+    },
+    {
+      "title": "Behaviour",
+      "prompt": "How does it hunt, nest, defend itself?"
+    },
+    {
+      "title": "In people's minds",
+      "prompt": "What do locals say about it, true or not?"
+    }
+  ]
+}

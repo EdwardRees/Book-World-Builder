@@ -1,10 +1,62 @@
 {
+  "id": "builtin:character",
   "type": "character",
   "name": "Character",
+  "description": "A person, creature-person or other individual in your story.",
+  "default": true,
   "fields": [
-    { "key": "role", "label": "Role", "kind": "text", "placeholder": "Protagonist, mentor, rival…" },
-    { "key": "age", "label": "Age", "kind": "text", "placeholder": "e.g. 34, or “ageless”" },
-    { "key": "goals", "label": "Goals", "kind": "longtext", "placeholder": "What do they want?" },
-    { "key": "first_appearance", "label": "First appearance", "kind": "text", "placeholder": "Chapter or scene" }
+    {
+      "key": "role",
+      "label": "Role",
+      "kind": "text",
+      "placeholder": "Protagonist, mentor, rival…"
+    },
+    {
+      "key": "age",
+      "label": "Age",
+      "kind": "text",
+      "placeholder": "e.g. 34, or “ageless”"
+    },
+    {
+      "key": "home",
+      "label": "Home",
+      "kind": "entry-link",
+      "entry_types": [
+        "place"
+      ],
+      "placeholder": "Where do they live?"
+    },
+    {
+      "key": "appearance",
+      "label": "Appearance",
+      "kind": "longtext",
+      "placeholder": "What would a stranger notice first?"
+    },
+    {
+      "key": "goals",
+      "label": "Goals",
+      "kind": "longtext",
+      "placeholder": "What do they want?"
+    },
+    {
+      "key": "first_appearance",
+      "label": "First appearance",
+      "kind": "text",
+      "placeholder": "Chapter or scene"
+    }
+  ],
+  "sections": [
+    {
+      "title": "Background",
+      "prompt": "Where do they come from, and what shaped them?"
+    },
+    {
+      "title": "Personality",
+      "prompt": "How do they act under pressure? What do they hide?"
+    },
+    {
+      "title": "Role in the story",
+      "prompt": "What do they change, and what changes them?"
+    }
   ]
 }

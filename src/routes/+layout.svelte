@@ -29,6 +29,7 @@
     <nav aria-label="Main"><a href="/write" aria-current={page.url.pathname.startsWith('/write') ? 'page' : undefined}>Write</a>
       <a href="/read" aria-current={page.url.pathname.startsWith('/read') ? 'page' : undefined}>Read</a>
       <a href="/world" aria-current={page.url.pathname.startsWith('/world') ? 'page' : undefined}>World</a>
+      <a href="/wiki" aria-current={page.url.pathname.startsWith('/wiki') ? 'page' : undefined}>Wiki</a>
       <a href="/atlas" aria-current={page.url.pathname.startsWith('/atlas') ? 'page' : undefined}>Atlas</a>
       <a href="/glossary" aria-current={page.url.pathname.startsWith('/glossary') ? 'page' : undefined}>Glossary</a>
       <a href="/graph" aria-current={page.url.pathname.startsWith('/graph') ? 'page' : undefined}>Graph</a>

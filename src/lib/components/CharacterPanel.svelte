@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { data } from '$lib/data';
-  import { templateFor, fieldText } from '$lib/templates';
+  import { resolveTemplate, fieldText, orphanFields, humanizeKey } from '$lib/templates';
   import { chapterRefLabel, typeLabel } from '$lib/world';
-  import type { Appearance, Entry } from '$lib/types';
+  import type { Appearance, Entry, EntrySummary, TemplateRecord } from '$lib/types';
 
   let {
     entryId,
@@ -21,10 +21,16 @@
   let appearances = $state<Appearance[]>([]);
   let error = $state<string | null>(null);
   let heading: HTMLHeadingElement | undefined = $state();
+  let custom = $state<TemplateRecord[]>([]);
+  let names = $state<Record<string, string>>({});
 
   onMount(async () => {
     try {
       [entry, appearances] = await Promise.all([data.getEntry(entryId), data.entryAppearances(entryId)]);
+      // Template details may link to other entries (stored as ids): fetch names and any author templates.
+      const [tpls, list]: [TemplateRecord[], EntrySummary[]] = await Promise.all([data.listTemplates(entry.world_id), data.listEntries(entry.world_id)]);
+      custom = tpls;
+      names = Object.fromEntries(list.map((e) => [e.id, e.name]));
       // Move focus to the panel so keyboard and screen-reader users land on it.
       queueMicrotask(() => heading?.focus());
     } catch (e) {
@@ -35,10 +41,12 @@
   // Infobox: templated fields first (labelled), then any other stored fields.
   const infobox = $derived.by(() => {
     if (!entry) return [] as { label: string; value: string }[];
-    const tpl = templateFor(entry.type);
-    const known = new Set(tpl?.fields.map((f) => f.key) ?? []);
-    const rows = (tpl?.fields ?? []).map((f) => ({ label: f.label, value: fieldText(entry!.fields, f.key) }));
-    for (const k of Object.keys(entry.fields)) if (!known.has(k)) rows.push({ label: k, value: fieldText(entry.fields, k) });
+    const tpl = resolveTemplate(entry.template_ref, entry.type, entry.subtype, custom);
+    const rows = (tpl?.fields ?? []).map((f) => {
+      const raw = fieldText(entry!.fields, f.key);
+      return { label: f.label, value: f.kind === 'entry-link' ? (names[raw] ?? '') : raw };
+    });
+    for (const [k, v] of orphanFields(entry.fields, tpl)) rows.push({ label: humanizeKey(k), value: v });
     return rows.filter((r) => r.value.trim() !== '');
   });
 </script>
@@ -84,7 +92,7 @@
       </ul>
     {/if}
 
-    <p class="open"><a href={`/world?entry=${encodeURIComponent(entry.id)}`}>Open in World</a></p>
+    <p class="open"><a href={`/wiki/${encodeURIComponent(entry.slug)}`}>View wiki page</a> · <a href={`/world?entry=${encodeURIComponent(entry.id)}`}>Open in World</a></p>
   {/if}
 </section>
 

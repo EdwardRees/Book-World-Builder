@@ -1,0 +1,39 @@
+{
+  "id": "builtin:concept",
+  "type": "concept",
+  "name": "Concept",
+  "description": "An idea, custom, language, law or piece of lore.",
+  "default": true,
+  "fields": [
+    {
+      "key": "kind",
+      "label": "Kind",
+      "kind": "text",
+      "placeholder": "Custom, law, language, craft…"
+    },
+    {
+      "key": "origin",
+      "label": "Origin",
+      "kind": "text"
+    },
+    {
+      "key": "where_found",
+      "label": "Where it applies",
+      "kind": "text"
+    }
+  ],
+  "sections": [
+    {
+      "title": "Definition",
+      "prompt": "Say what it is in a sentence."
+    },
+    {
+      "title": "How it works",
+      "prompt": "What are the rules, limits and exceptions?"
+    },
+    {
+      "title": "Why it matters",
+      "prompt": "How does it touch your characters?"
+    }
+  ]
+}

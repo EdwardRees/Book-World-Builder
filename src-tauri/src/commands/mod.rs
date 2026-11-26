@@ -3,9 +3,13 @@ pub mod books;
 pub mod chapters;
 pub mod entries;
 pub mod glossary;
+pub mod links;
 pub mod maps;
 pub mod relationships;
+pub mod search;
 pub mod settings;
+pub mod tags;
+pub mod templates;
 pub mod themes;
 
 use crate::db::{DbError, DbResult};
@@ -18,7 +22,11 @@ use maps::{
     EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate, PinInput,
     PinUpdate, RegionInput, RegionUpdate,
 };
+use links::{Backlink, BrokenLink, EntryLinkRow, SlugResolution};
 use relationships::*;
+use search::{ManuscriptFind, SearchResults, SearchScope};
+use tags::{IndexEntry, IndexSort, Tag};
+use templates::{Template, TemplateInput, TemplateUpdate};
 use rusqlite::Connection;
 use std::sync::Mutex;
 use tauri::State;
@@ -199,6 +207,113 @@ pub fn chapter_ambiguous_cmd(db: State<Db>, chapter_id: String) -> DbResult<Vec<
 #[tauri::command]
 pub fn list_world_aliases_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<WorldAlias>> {
     db.with(|c| list_world_aliases(c, &world_id))
+}
+
+// ---------------------------------------------------------------
+// Wiki: templates, links, tags, index, search
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn list_templates_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<Template>> {
+    db.with(|c| templates::list_templates(c, &world_id))
+}
+
+#[tauri::command]
+pub fn create_template_cmd(db: State<Db>, world_id: String, input: TemplateInput) -> DbResult<Template> {
+    db.with(|c| templates::create_template(c, &world_id, input))
+}
+
+#[tauri::command]
+pub fn update_template_cmd(db: State<Db>, id: String, update: TemplateUpdate) -> DbResult<Template> {
+    db.with(|c| templates::update_template(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_template_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| templates::delete_template(c, &id))
+}
+
+#[tauri::command]
+pub fn entry_links_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<EntryLinkRow>> {
+    db.with(|c| links::entry_links(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn entry_backlinks_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<Backlink>> {
+    db.with(|c| links::entry_backlinks(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn broken_links_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<BrokenLink>> {
+    db.with(|c| links::broken_links(c, &world_id))
+}
+
+#[tauri::command]
+pub fn resolve_slug_cmd(db: State<Db>, world_id: String, slug: String) -> DbResult<Option<SlugResolution>> {
+    db.with(|c| links::resolve_slug(c, &world_id, &slug))
+}
+
+#[tauri::command]
+pub fn first_appearance_cmd(db: State<Db>, entry_id: String) -> DbResult<Option<Appearance>> {
+    db.with(|c| links::first_appearance(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn list_tags_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<Tag>> {
+    db.with(|c| tags::list_tags(c, &world_id))
+}
+
+#[tauri::command]
+pub fn entry_tags_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<Tag>> {
+    db.with(|c| tags::entry_tags(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn add_entry_tag_cmd(db: State<Db>, entry_id: String, name: String) -> DbResult<Vec<Tag>> {
+    db.with(|c| tags::add_entry_tag(c, &entry_id, &name))
+}
+
+#[tauri::command]
+pub fn remove_entry_tag_cmd(db: State<Db>, entry_id: String, tag_id: String) -> DbResult<Vec<Tag>> {
+    db.with(|c| tags::remove_entry_tag(c, &entry_id, &tag_id))
+}
+
+#[tauri::command]
+pub fn rename_tag_cmd(db: State<Db>, id: String, name: String) -> DbResult<Tag> {
+    db.with(|c| tags::rename_tag(c, &id, &name))
+}
+
+#[tauri::command]
+pub fn delete_tag_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| tags::delete_tag(c, &id))
+}
+
+#[tauri::command]
+pub fn wiki_index_cmd(
+    db: State<Db>,
+    world_id: String,
+    entry_type: Option<String>,
+    tag_id: Option<String>,
+    sort: IndexSort,
+    limit: Option<usize>,
+) -> DbResult<Vec<IndexEntry>> {
+    db.with(|c| tags::wiki_index(c, &world_id, entry_type.as_deref(), tag_id.as_deref(), sort, limit))
+}
+
+#[tauri::command]
+pub fn search_cmd(db: State<Db>, world_id: String, query: String, scope: SearchScope, limit: Option<usize>) -> DbResult<SearchResults> {
+    db.with(|c| search::search(c, &world_id, &query, scope, limit.unwrap_or(30)))
+}
+
+#[tauri::command]
+pub fn find_in_manuscript_cmd(
+    db: State<Db>,
+    world_id: String,
+    query: String,
+    expand_aliases: bool,
+    limit: Option<usize>,
+) -> DbResult<ManuscriptFind> {
+    db.with(|c| search::find_in_manuscript(c, &world_id, &query, expand_aliases, limit.unwrap_or(200)))
 }
 
 // ---------------------------------------------------------------

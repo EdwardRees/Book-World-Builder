@@ -96,6 +96,8 @@ export interface Entry extends EntrySummary {
   aliases: Alias[];
   /** Profile image (asset id). */
   profile_asset_id: string | null;
+  /** An author template id, a built-in 'builtin:<name>' reference, or null (the default for the type applies). */
+  template_ref: string | null;
   updated_at: string;
 }
 /** Omitted keys are left unchanged; null clears a nullable field. */
@@ -104,6 +106,8 @@ export interface EntryUpdate {
   parent_id?: string | null; fields?: Record<string, unknown>; body?: string; notes?: string;
   /** An image asset in the same world; null removes the profile image. */
   profile_asset_id?: string | null;
+  /** 'builtin:<name>', an author template id in the same world, or null for the default. */
+  template_ref?: string | null;
 }
 export interface AliasUpdate { alias?: string; kind?: AliasKind; case_sensitive?: boolean; ambiguous?: boolean }
 
@@ -308,3 +312,66 @@ export interface EntryMapItem {
   map_id: string; map_name: string; kind: 'pin' | 'region' | 'path'; item_id: string; label: string | null; x: number; y: number;
 }
 export interface EntryMaps { maps: { id: string; name: string }[]; items: EntryMapItem[] }
+
+// ---- Wiki: templates, links, tags, index, search ----
+export type FieldKind = 'text' | 'longtext' | 'number' | 'entry-link' | 'select';
+export interface TemplateField {
+  /** lowercase letters, digits and underscores; starts with a letter. */
+  key: string;
+  label: string;
+  kind: FieldKind;
+  placeholder?: string;
+  help?: string;
+  /** entry-link only: the entry types that may be linked (empty or missing = any). */
+  entry_types?: EntryType[];
+  /** select only. */
+  options?: string[];
+}
+export interface TemplateSection { title: string; prompt?: string }
+export interface TemplateDefinition {
+  subtype?: string;
+  description?: string;
+  fields: TemplateField[];
+  sections: TemplateSection[];
+}
+/** An author-made template as stored (entry_templates). */
+export interface TemplateRecord {
+  id: string; world_id: string; type: EntryType; name: string; definition: TemplateDefinition;
+  created_at: string; updated_at: string;
+}
+export interface TemplateInput { type: EntryType; name: string; definition: TemplateDefinition }
+export interface TemplateUpdate { type?: EntryType; name?: string; definition?: TemplateDefinition }
+
+export interface LinkTarget { id: string; name: string; slug: string; type: EntryType; summary: string | null }
+/** A `[[link]]` an entry's body makes; target is null when it matches no entry (a broken link). */
+export interface EntryLinkRow { target_text: string; target: LinkTarget | null }
+export interface Backlink {
+  source_id: string; source_name: string; source_slug: string; source_type: EntryType;
+  source_summary: string | null; texts: string[];
+}
+export interface BrokenLink {
+  source_id: string; source_name: string; source_slug: string; source_type: EntryType; target_text: string;
+}
+export interface SlugResolution { entry_id: string; slug: string; redirected: boolean }
+
+export interface Tag { id: string; name: string; count: number }
+export interface IndexEntry {
+  id: string; type: EntryType; name: string; slug: string; subtype: string | null; summary: string | null;
+  updated_at: string; tags: Tag[];
+}
+export type IndexSort = 'name' | 'recent';
+
+export type SearchScope = 'all' | 'entries' | 'chapters';
+export interface EntryHit {
+  id: string; name: string; slug: string; type: EntryType; summary: string | null;
+  /** Matches wrapped in \u0001 ... \u0002; split with snippetParts(). Never render as HTML. */
+  snippet: string;
+}
+export interface ViaEntry { entry_id: string; name: string; mention_count: number }
+export interface ChapterHit {
+  chapter_id: string; book_id: string; book_title: string; kind: ChapterKind; number_label: string | null;
+  title: string; position: number; snippet: string | null; via_entries: ViaEntry[];
+}
+export interface SearchResults { entries: EntryHit[]; chapters: ChapterHit[] }
+export interface FoundEntry { entry_id: string; name: string; slug: string; type: EntryType; matched: string; terms: string[] }
+export interface ManuscriptFind { entries: FoundEntry[]; chapters: ChapterHit[] }

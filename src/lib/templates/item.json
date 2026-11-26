@@ -1,0 +1,63 @@
+{
+  "id": "builtin:item",
+  "type": "item",
+  "subtype": "artifact",
+  "name": "Item or artifact",
+  "description": "An object that matters: a weapon, relic, heirloom or tool.",
+  "default": true,
+  "fields": [
+    {
+      "key": "kind",
+      "label": "Kind",
+      "kind": "text",
+      "placeholder": "Sword, book, crown…"
+    },
+    {
+      "key": "owner",
+      "label": "Current owner",
+      "kind": "entry-link",
+      "entry_types": [
+        "character",
+        "faction",
+        "family"
+      ]
+    },
+    {
+      "key": "location",
+      "label": "Location",
+      "kind": "entry-link",
+      "entry_types": [
+        "place"
+      ]
+    },
+    {
+      "key": "made_by",
+      "label": "Made by",
+      "kind": "text"
+    },
+    {
+      "key": "age",
+      "label": "Age",
+      "kind": "text"
+    },
+    {
+      "key": "powers",
+      "label": "Powers and properties",
+      "kind": "longtext"
+    }
+  ],
+  "sections": [
+    {
+      "title": "Appearance",
+      "prompt": "What does it look and feel like?"
+    },
+    {
+      "title": "Origin",
+      "prompt": "Who made it, and why?"
+    },
+    {
+      "title": "Cost",
+      "prompt": "What does using or owning it cost?"
+    }
+  ]
+}

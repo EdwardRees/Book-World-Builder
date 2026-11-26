@@ -41,8 +41,8 @@ describe('collisionMessage', () => {
 });
 
 describe('templates', () => {
-  it('has a character template with the specified fields', () => {
-    expect(templateFor('character')?.fields.map((f) => f.key)).toEqual(['role', 'age', 'goals', 'first_appearance']);
+  it('has a character template that keeps the originally specified fields', () => {
+    expect(templateFor('character')?.fields.map((f) => f.key)).toEqual(expect.arrayContaining(['role', 'age', 'goals', 'first_appearance']));
     expect(templateFor('place')).toBeNull();
   });
   it('sets and clears fields without disturbing others', () => {

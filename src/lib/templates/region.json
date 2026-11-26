@@ -1,0 +1,58 @@
+{
+  "id": "builtin:region",
+  "type": "place",
+  "subtype": "region",
+  "name": "Region",
+  "description": "A large area: a kingdom, province, wilderness or sea.",
+  "fields": [
+    {
+      "key": "ruler",
+      "label": "Ruler",
+      "kind": "entry-link",
+      "entry_types": [
+        "character",
+        "faction",
+        "family"
+      ]
+    },
+    {
+      "key": "capital",
+      "label": "Capital",
+      "kind": "text"
+    },
+    {
+      "key": "climate",
+      "label": "Climate",
+      "kind": "text"
+    },
+    {
+      "key": "population",
+      "label": "Population",
+      "kind": "number"
+    },
+    {
+      "key": "languages",
+      "label": "Languages",
+      "kind": "text"
+    },
+    {
+      "key": "government",
+      "label": "Government",
+      "kind": "text"
+    }
+  ],
+  "sections": [
+    {
+      "title": "Geography",
+      "prompt": "What does the land look like? What borders it?"
+    },
+    {
+      "title": "History",
+      "prompt": "What happened here that people still talk about?"
+    },
+    {
+      "title": "Peoples and customs",
+      "prompt": "Who lives here, and how do they live?"
+    }
+  ]
+}
