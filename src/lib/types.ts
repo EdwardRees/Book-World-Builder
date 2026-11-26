@@ -192,6 +192,10 @@ export interface SpellCheckResult {
   misspelled: string[];
 }
 
+// ---- App themes ----
+export interface UserTheme { id: string; name: string; variables: Record<string, string> }
+export interface ThemeList { themes: UserTheme[]; warnings: string[]; dir: string }
+
 // ---- Assets (images), book style ----
 export interface Asset {
   id: string; world_id: string; file_name: string; mime_type: string; byte_size: number; sha256: string;

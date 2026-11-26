@@ -61,6 +61,9 @@ export const tauriAdapter: DataAdapter = {
   spellCheck: (bookId, words) => invoke('spell_check_cmd', { bookId, words }),
   spellSuggest: (bookId, word, limit = 5) => invoke('spell_suggest_cmd', { bookId, word, limit }),
 
+  listThemes: () => invoke('list_themes_cmd'),
+  openThemesFolder: () => invoke('open_themes_folder_cmd'),
+
   importAsset: (worldId, path) => invoke('import_asset_cmd', { worldId, path }),
   getAsset: (id) => invoke('get_asset_cmd', { id }),
   listAssets: (worldId) => invoke('list_assets_cmd', { worldId }),

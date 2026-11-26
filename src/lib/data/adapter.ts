@@ -5,7 +5,7 @@ import type {
   GlossaryInput, GlossaryTerm, GlossaryUpdate, SpellCheckResult,
   CharacterMembership, EntryRelationship, Graph, GroupMember, KindSuggestion, Membership, MembershipInput,
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
-  Asset, AssetUsage, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
 /** The single interface the UI uses for data. Never call invoke() elsewhere. */
@@ -87,6 +87,12 @@ export interface DataAdapter {
   /** Distinct misspelled words among `words` (book language dictionary minus the world's ignore list). */
   spellCheck(bookId: string, words: string[]): Promise<SpellCheckResult>;
   spellSuggest(bookId: string, word: string, limit?: number): Promise<string[]>;
+
+  // ---- App themes ----
+  /** Valid theme files from the app data `themes/` folder; bad files come back as warnings, never errors. */
+  listThemes(): Promise<ThemeList>;
+  /** Opens the themes folder in the system file manager. */
+  openThemesFolder(): Promise<void>;
 
   // ---- Assets (images) ----
   /** Copies an image file (png/jpeg/gif/webp, 25 MB max) into the app folder. Identical bytes return the existing asset. */

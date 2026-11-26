@@ -1,0 +1,22 @@
+{
+  "id": "dark",
+  "name": "Dark",
+  "variables": {
+    "--bg": "#17161a",
+    "--surface": "#1f1e24",
+    "--fg": "#e8e5df",
+    "--muted": "#9a958c",
+    "--border": "#34323b",
+    "--hover": "#2a2931",
+    "--accent": "#a98bef",
+    "--accent-soft": "#2d2644",
+    "--font-ui": "system-ui, -apple-system, 'Segoe UI', sans-serif",
+    "--font-prose": "Georgia, 'Times New Roman', serif",
+    "--m-character": "#b9a0f5",
+    "--m-place": "#5fcf9f",
+    "--m-group": "#f0a064",
+    "--m-thing": "#7db3ee",
+    "--m-ambiguous": "#9a958c",
+    "--spell": "#ff7b72"
+  }
+}

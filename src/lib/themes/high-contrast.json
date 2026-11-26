@@ -1,0 +1,22 @@
+{
+  "id": "high-contrast",
+  "name": "High contrast",
+  "variables": {
+    "--bg": "#000",
+    "--surface": "#000",
+    "--fg": "#fff",
+    "--muted": "#e0e0e0",
+    "--border": "#fff",
+    "--hover": "#222",
+    "--accent": "#ffea00",
+    "--accent-soft": "#333",
+    "--font-ui": "system-ui, -apple-system, 'Segoe UI', sans-serif",
+    "--font-prose": "Georgia, 'Times New Roman', serif",
+    "--m-character": "#ffea00",
+    "--m-place": "#00ff9c",
+    "--m-group": "#ff9a3c",
+    "--m-thing": "#5cc8ff",
+    "--m-ambiguous": "#e0e0e0",
+    "--spell": "#ff6b6b"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "id": "light",
+  "name": "Light",
+  "variables": {
+    "--bg": "#fbfaf7",
+    "--surface": "#f3f1ec",
+    "--fg": "#1d1b18",
+    "--muted": "#6b665e",
+    "--border": "#ddd8cf",
+    "--hover": "#e9e5dc",
+    "--accent": "#7a4fd6",
+    "--accent-soft": "#ece4fb",
+    "--font-ui": "system-ui, -apple-system, 'Segoe UI', sans-serif",
+    "--font-prose": "Georgia, 'Times New Roman', serif",
+    "--m-character": "#7a4fd6",
+    "--m-place": "#1f7a5a",
+    "--m-group": "#b0561a",
+    "--m-thing": "#2a63a8",
+    "--m-ambiguous": "#6b665e",
+    "--spell": "#c0392b"
+  }
+}

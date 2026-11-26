@@ -5,6 +5,7 @@ pub mod entries;
 pub mod glossary;
 pub mod relationships;
 pub mod settings;
+pub mod themes;
 
 use crate::db::{DbError, DbResult};
 use assets::{Asset, AssetUsage, DeleteReport, MissingAlt};
@@ -413,4 +414,24 @@ pub fn delete_asset_cmd(db: State<Db>, dir: State<AppDir>, id: String, force: bo
 #[tauri::command]
 pub fn images_missing_alt_cmd(db: State<Db>, book_id: String) -> DbResult<Vec<MissingAlt>> {
     db.with(|c| assets::images_missing_alt(c, &book_id))
+}
+
+// ---------------------------------------------------------------
+// App themes
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn list_themes_cmd(dir: State<AppDir>) -> themes::ThemeList {
+    themes::list_themes(&themes::themes_dir(&dir.0))
+}
+
+/// Opens the themes folder in the system file manager (done here so the webview needs no opener scope).
+#[tauri::command]
+pub fn open_themes_folder_cmd(app: tauri::AppHandle, dir: State<AppDir>) -> DbResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let d = themes::themes_dir(&dir.0);
+    std::fs::create_dir_all(&d).map_err(|e| DbError::Invalid(format!("Could not create the themes folder: {e}")))?;
+    app.opener()
+        .open_path(d.to_string_lossy(), None::<&str>)
+        .map_err(|e| DbError::Invalid(format!("Could not open the themes folder: {e}")))
 }

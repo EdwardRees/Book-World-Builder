@@ -19,6 +19,7 @@ pub fn run() {
             let conn = db::open(&dir.join("worldforge.db"))?;
             app.manage(Db(Mutex::new(conn)));
             std::fs::create_dir_all(dir.join("assets"))?;
+            commands::themes::seed_examples(&commands::themes::themes_dir(&dir));
             app.manage(AppDir(dir.clone()));
             let speller = std::sync::Arc::new(spell::Speller::new());
             app.manage(speller.clone());
@@ -89,6 +90,8 @@ pub fn run() {
             asset_usage_cmd,
             delete_asset_cmd,
             images_missing_alt_cmd,
+            list_themes_cmd,
+            open_themes_folder_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
