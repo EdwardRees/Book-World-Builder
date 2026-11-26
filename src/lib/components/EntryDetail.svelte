@@ -6,6 +6,7 @@
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import Editor from '$lib/components/Editor.svelte';
   import Connections from '$lib/components/Connections.svelte';
+  import FamilyEditor from '$lib/components/FamilyEditor.svelte';
   import InfoboxForm from '$lib/components/InfoboxForm.svelte';
   import TagEditor from '$lib/components/TagEditor.svelte';
   import { resolveTemplate, templatesForType, allTemplates, templateFor } from '$lib/templates';
@@ -364,6 +365,10 @@
     </section>
 
     <Connections {entryId} entryType={entry.type} worldId={entry.world_id} {allEntries} />
+
+    {#if entry.type === 'character'}
+      <FamilyEditor {entryId} worldId={entry.world_id} {allEntries} />
+    {/if}
 
     <section aria-labelledby="app-h">
       <h3 id="app-h">Appears in chapters</h3>

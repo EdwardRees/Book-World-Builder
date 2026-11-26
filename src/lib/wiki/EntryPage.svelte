@@ -4,10 +4,10 @@
    * adapter, so the V2 static export can render the same page from a snapshot.
    *
    * Extension points (Snippets), so later steps slot in without touching this file's callers much:
-   *  - `lead`: right under the title block, e.g. a place's breadcrumb (step 15).
+   *  - `lead`: right under the title block.
    *  - `aside`: in the side column under the infobox.
-   *  - `sections`: after relationships, before appearances, e.g. the family tree (step 14) or a place's
-   *    "Contains" list (step 15).
+   *  - `sections`: after relationships, before appearances.
+   * The built-in family sections (characters, step 14) are rendered from `page.relatives`; the snippets remain for hosts that want to add more.
    */
   import type { Snippet } from 'svelte';
   import Infobox from './Infobox.svelte';
@@ -16,6 +16,8 @@
   import AppearsIn from './AppearsIn.svelte';
   import Backlinks from './Backlinks.svelte';
   import TagList from './TagList.svelte';
+  import FamilyAside from './FamilyAside.svelte';
+  import FamilySection from './FamilySection.svelte';
   import { normalizeTarget, type ResolvedLink } from './links';
   import { typeLabel } from '$lib/world';
   import type { WikiPageData } from './page';
@@ -28,6 +30,7 @@
     editHref = null,
     onopenchapter,
     resolveImage,
+    familyHref = null,
     lead,
     aside,
     sections
@@ -40,6 +43,8 @@
     editHref?: string | null;
     onopenchapter?: (chapterId: string) => void;
     resolveImage?: (assetId: string) => Promise<{ src: string; alt: string }>;
+    /** Where this character's family tree lives (null hides the link). */
+    familyHref?: string | null;
     lead?: Snippet;
     aside?: Snippet;
     sections?: Snippet;
@@ -75,6 +80,7 @@
 
       <Relations relationships={page.relationships} memberships={page.memberships} members={page.members} {href} />
 
+      {#if page.relatives}<FamilySection relatives={page.relatives} name={page.name} {href} {familyHref} />{/if}
       {#if sections}{@render sections()}{/if}
 
       <AppearsIn appearances={page.appearances} first={page.firstAppearance} onopen={onopenchapter} />
@@ -84,6 +90,7 @@
     <div class="side">
       {#if page.image}<figure class="portrait"><img src={page.image.src} alt={page.image.alt} /></figure>{/if}
       <Infobox template={page.template} fields={page.fields} {lookup} {href} />
+      {#if page.relatives}<FamilyAside relatives={page.relatives} houses={page.memberships} {href} {familyHref} />{/if}
       {#if aside}{@render aside()}{/if}
     </div>
   </div>

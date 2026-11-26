@@ -194,7 +194,7 @@ pub struct Graph {
 // Helpers
 // ---------------------------------------------------------------
 
-fn clean_opt(s: Option<String>) -> Option<String> {
+pub(crate) fn clean_opt(s: Option<String>) -> Option<String> {
     s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
@@ -207,7 +207,7 @@ fn clean_kind(s: &str) -> DbResult<String> {
 }
 
 /// (world_id, type) of an entry.
-fn entry_info(conn: &Connection, id: &str) -> DbResult<(String, String)> {
+pub(crate) fn entry_info(conn: &Connection, id: &str) -> DbResult<(String, String)> {
     conn.query_row("SELECT world_id, type FROM entries WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?
         .ok_or_else(|| DbError::NotFound(format!("entry {id}")))
@@ -215,7 +215,7 @@ fn entry_info(conn: &Connection, id: &str) -> DbResult<(String, String)> {
 
 /// Story-order rank of every chapter in the world: books by series_order, then chapters by position.
 /// Book creation time and id break ties between books sharing a series_order.
-fn chapter_ranks(conn: &Connection, world_id: &str) -> DbResult<HashMap<String, i64>> {
+pub(crate) fn chapter_ranks(conn: &Connection, world_id: &str) -> DbResult<HashMap<String, i64>> {
     let mut stmt = conn.prepare(
         "SELECT c.id FROM chapters c JOIN books b ON b.id = c.book_id WHERE b.world_id=?1
          ORDER BY b.series_order, b.created_at, b.id, c.position",
@@ -236,7 +236,7 @@ fn rank_of(ranks: &HashMap<String, i64>, chapter: &Option<String>, what: &str) -
 }
 
 /// Both chapters must belong to the world, and start must not come after end in story order.
-fn check_range(conn: &Connection, world_id: &str, start: &Option<String>, end: &Option<String>) -> DbResult<()> {
+pub(crate) fn check_range(conn: &Connection, world_id: &str, start: &Option<String>, end: &Option<String>) -> DbResult<()> {
     let ranks = chapter_ranks(conn, world_id)?;
     let s = rank_of(&ranks, start, "start")?;
     let e = rank_of(&ranks, end, "end")?;
@@ -472,7 +472,7 @@ pub fn delete_membership(conn: &Connection, id: &str) -> DbResult<()> {
 }
 
 /// Resolves an optional as-of chapter to a rank in the world.
-fn as_of_rank(conn: &Connection, world_id: &str, as_of: Option<&str>) -> DbResult<Option<i64>> {
+pub(crate) fn as_of_rank(conn: &Connection, world_id: &str, as_of: Option<&str>) -> DbResult<Option<i64>> {
     match as_of {
         None => Ok(None),
         Some(id) => {

@@ -26,6 +26,7 @@ export async function loadWikiPage(entryId: string): Promise<WikiPageData> {
       isGroup ? data.listGroupMembers(entryId) : Promise.resolve([] as GroupMember[]),
       loadImage(entry.profile_asset_id)
     ]);
+  const relatives = entry.type === 'character' ? await data.characterRelatives(entryId) : null;
   const entries: Record<string, ResolvedLink> = {};
   for (const e of all) entries[e.id] = { id: e.id, name: e.name, slug: e.slug, type: e.type, summary: e.summary };
   return {
@@ -47,7 +48,8 @@ export async function loadWikiPage(entryId: string): Promise<WikiPageData> {
     relationships: relationships as EntryRelationship[],
     memberships,
     members,
-    entries
+    entries,
+    relatives
   };
 }
 

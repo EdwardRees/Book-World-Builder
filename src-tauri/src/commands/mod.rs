@@ -2,6 +2,7 @@ pub mod assets;
 pub mod books;
 pub mod chapters;
 pub mod entries;
+pub mod family;
 pub mod glossary;
 pub mod links;
 pub mod maps;
@@ -17,6 +18,10 @@ use assets::{Asset, AssetUsage, DeleteReport, MissingAlt};
 use books::BookUpdate;
 use chapters::*;
 use entries::*;
+use family::{
+    CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
+    PartnershipInput, PartnershipUpdate,
+};
 use glossary::*;
 use maps::{
     EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate, PinInput,
@@ -613,6 +618,74 @@ pub fn delete_map_path_cmd(db: State<Db>, id: String) -> DbResult<()> {
 #[tauri::command]
 pub fn maps_for_entry_cmd(db: State<Db>, entry_id: String) -> DbResult<EntryMaps> {
     db.with(|c| maps::maps_for_entry(c, &entry_id))
+}
+
+// ---------------------------------------------------------------
+// Family lines
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn create_family_link_cmd(db: State<Db>, input: FamilyLinkInput) -> DbResult<FamilyLink> {
+    db.with(|c| family::create_family_link(c, input))
+}
+
+#[tauri::command]
+pub fn update_family_link_cmd(db: State<Db>, id: String, update: FamilyLinkUpdate) -> DbResult<FamilyLink> {
+    db.with(|c| family::update_family_link(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_family_link_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| family::delete_family_link(c, &id))
+}
+
+#[tauri::command]
+pub fn list_entry_family_links_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<EntryFamilyLink>> {
+    db.with(|c| family::list_entry_family_links(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn create_partnership_cmd(db: State<Db>, input: PartnershipInput) -> DbResult<Partnership> {
+    db.with(|c| family::create_partnership(c, input))
+}
+
+#[tauri::command]
+pub fn update_partnership_cmd(db: State<Db>, id: String, update: PartnershipUpdate) -> DbResult<Partnership> {
+    db.with(|c| family::update_partnership(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_partnership_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| family::delete_partnership(c, &id))
+}
+
+#[tauri::command]
+pub fn list_entry_partnerships_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<EntryPartnership>> {
+    db.with(|c| family::list_entry_partnerships(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn get_family_graph_cmd(
+    db: State<Db>,
+    entry_id: String,
+    ancestors: u8,
+    descendants: u8,
+    include_spouse_families: bool,
+    as_of_chapter_id: Option<String>,
+) -> DbResult<FamilyGraph> {
+    db.with(|c| family::get_family_graph(c, &entry_id, ancestors, descendants, include_spouse_families, as_of_chapter_id.as_deref()))
+}
+
+#[tauri::command]
+pub fn character_relatives_cmd(db: State<Db>, entry_id: String) -> DbResult<CharacterRelatives> {
+    db.with(|c| family::character_relatives(c, &entry_id))
+}
+
+/// Saves an exported family-tree image (`svg` text or base64 `png`) to a path chosen with the save dialog.
+/// Returns the bytes written.
+#[tauri::command]
+pub fn export_family_image_cmd(dest_path: String, format: String, data: String) -> DbResult<u64> {
+    family::write_family_image(std::path::Path::new(&dest_path), &format, &data)
 }
 
 // ---------------------------------------------------------------

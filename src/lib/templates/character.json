@@ -18,6 +18,18 @@
       "placeholder": "e.g. 34, or “ageless”"
     },
     {
+      "key": "born",
+      "label": "Born",
+      "kind": "text",
+      "help": "Free text, so any calendar works. Shown on the family tree."
+    },
+    {
+      "key": "died",
+      "label": "Died",
+      "kind": "text",
+      "help": "Leave empty while alive. Shown on the family tree."
+    },
+    {
       "key": "home",
       "label": "Home",
       "kind": "entry-link",

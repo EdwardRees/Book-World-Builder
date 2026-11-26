@@ -84,8 +84,8 @@ pub struct BreakdownUpdate {
 }
 
 /// Distinguishes a missing field (None) from an explicit null (Some(None)).
-pub(crate) fn double_option<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(d).map(Some)
+pub(crate) fn double_option<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
 }
 
 // ---------------------------------------------------------------

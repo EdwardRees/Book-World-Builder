@@ -1,5 +1,6 @@
 import type {
-  Appearance, Backlink, CharacterMembership, EntryLinkRow, EntryRelationship, EntryType, GroupMember, Tag
+  Appearance, Backlink, CharacterMembership, CharacterRelatives, EntryLinkRow, EntryRelationship, EntryType,
+  GroupMember, Tag
 } from '$lib/types';
 import type { EntryTemplate } from '$lib/templates';
 import type { ResolvedLink } from './links';
@@ -32,4 +33,6 @@ export interface WikiPageData {
   members: GroupMember[];
   /** Entries that link-typed infobox fields may point at, by id. */
   entries: Record<string, ResolvedLink>;
+  /** Characters only: computed family (step 14). */
+  relatives?: CharacterRelatives | null;
 }

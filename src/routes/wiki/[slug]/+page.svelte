@@ -70,7 +70,8 @@
   </section>
 {:else if entry}
   <EntryPage page={entry} {href} {tagHref} editHref={`/world?entry=${encodeURIComponent(entry.id)}`}
-             onopenchapter={openChapter} resolveImage={resolveBodyImage} />
+             onopenchapter={openChapter} resolveImage={resolveBodyImage}
+             familyHref={`/family?entry=${encodeURIComponent(entry.id)}`} />
 {:else}
   <p class="muted" role="status">Loading…</p>
 {/if}

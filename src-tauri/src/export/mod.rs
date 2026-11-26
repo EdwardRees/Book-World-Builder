@@ -193,13 +193,20 @@ pub fn export_docx_bytes(conn: &Connection, data_dir: &Path, book_id: &str, opts
 
 /// Accepts an absolute path to a `.docx` file in an existing folder; refuses directories and `..`.
 pub fn check_dest(dest: &Path) -> DbResult<()> {
+    check_dest_ext(dest, "docx")
+}
+
+/// Like `check_dest` for any file extension (without the dot): an absolute path to a new or existing
+/// regular file in an existing folder.
+pub fn check_dest_ext(dest: &Path, ext: &str) -> DbResult<()> {
     let bad = |m: &str| Err(DbError::Invalid(m.to_string()));
     if !dest.is_absolute() || dest.components().any(|c| matches!(c, Component::ParentDir)) {
         return bad("Choose a full file path for the export.");
     }
     let Some(name) = dest.file_name().and_then(|n| n.to_str()) else { return bad("Choose a file name for the export.") };
-    if !name.to_lowercase().ends_with(".docx") || name.len() <= ".docx".len() {
-        return bad("The export file name must end in .docx.");
+    let suffix = format!(".{ext}");
+    if !name.to_lowercase().ends_with(&suffix) || name.len() <= suffix.len() {
+        return bad(&format!("The export file name must end in {suffix}."));
     }
     match dest.parent() {
         Some(p) if p.is_dir() => {}

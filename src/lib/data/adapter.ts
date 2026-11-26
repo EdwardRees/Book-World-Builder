@@ -9,6 +9,8 @@ import type {
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
   EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate,
   PinInput, PinUpdate, RegionInput, RegionUpdate,
+  CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
+  PartnershipInput, PartnershipUpdate,
   Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
@@ -169,6 +171,30 @@ export interface DataAdapter {
   deleteMapPath(id: string): Promise<void>;
   /** Maps attached to the entry plus the pins/regions/paths that link to it, each with a location. */
   mapsForEntry(entryId: string): Promise<EntryMaps>;
+
+  // ---- Family lines ----
+  /** Parent and child must be different characters in the same world; rejects duplicates and links that would make someone their own ancestor. */
+  createFamilyLink(input: FamilyLinkInput): Promise<FamilyLink>;
+  updateFamilyLink(id: string, update: FamilyLinkUpdate): Promise<FamilyLink>;
+  deleteFamilyLink(id: string): Promise<void>;
+  /** Every parent link the character is in: parents first, then children (with the other end's name). */
+  listEntryFamilyLinks(entryId: string): Promise<EntryFamilyLink[]>;
+  /** Two different characters; rejects an overlapping partnership of the same kind between the same two. */
+  createPartnership(input: PartnershipInput): Promise<Partnership>;
+  updatePartnership(id: string, update: PartnershipUpdate): Promise<Partnership>;
+  deletePartnership(id: string): Promise<void>;
+  listEntryPartnerships(entryId: string): Promise<EntryPartnership[]>;
+  /**
+   * The people within N generations above and below a character, with the links between them, as of a
+   * chapter (null = whole story). Partners are always included; spouses' own families only on request.
+   */
+  getFamilyGraph(
+    entryId: string, ancestors: number, descendants: number, includeSpouseFamilies: boolean, asOfChapterId?: string | null
+  ): Promise<FamilyGraph>;
+  /** Computed relatives (siblings, half-siblings, grandparents, cousins, in-laws...) for the infobox. */
+  characterRelatives(entryId: string): Promise<CharacterRelatives>;
+  /** Saves an exported tree image to an absolute .svg/.png path from the save dialog. For png, `data` is base64. Returns bytes written. */
+  exportFamilyImage(destPath: string, format: 'svg' | 'png', data: string): Promise<number>;
 
   // ---- Export ----
   /**

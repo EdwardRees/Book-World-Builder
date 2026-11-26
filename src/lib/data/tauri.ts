@@ -110,6 +110,20 @@ export const tauriAdapter: DataAdapter = {
   deleteMapPath: (id) => invoke('delete_map_path_cmd', { id }),
   mapsForEntry: (entryId) => invoke('maps_for_entry_cmd', { entryId }),
 
+  createFamilyLink: (input) => invoke('create_family_link_cmd', { input }),
+  updateFamilyLink: (id, update) => invoke('update_family_link_cmd', { id, update }),
+  deleteFamilyLink: (id) => invoke('delete_family_link_cmd', { id }),
+  listEntryFamilyLinks: (entryId) => invoke('list_entry_family_links_cmd', { entryId }),
+  createPartnership: (input) => invoke('create_partnership_cmd', { input }),
+  updatePartnership: (id, update) => invoke('update_partnership_cmd', { id, update }),
+  deletePartnership: (id) => invoke('delete_partnership_cmd', { id }),
+  listEntryPartnerships: (entryId) => invoke('list_entry_partnerships_cmd', { entryId }),
+  getFamilyGraph: (entryId, ancestors, descendants, includeSpouseFamilies, asOfChapterId = null) =>
+    invoke('get_family_graph_cmd', { entryId, ancestors, descendants, includeSpouseFamilies, asOfChapterId }),
+  characterRelatives: (entryId) => invoke('character_relatives_cmd', { entryId }),
+  exportFamilyImage: (destPath, format, data) => invoke('export_family_image_cmd', { destPath, format, data }),
+
+
   exportDocx: (bookId, destPath, options) => invoke('export_docx_cmd', { bookId, destPath, options }),
 
   backupStatus: () => invoke('backup_status_cmd'),

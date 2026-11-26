@@ -33,6 +33,7 @@
       <a href="/atlas" aria-current={page.url.pathname.startsWith('/atlas') ? 'page' : undefined}>Atlas</a>
       <a href="/glossary" aria-current={page.url.pathname.startsWith('/glossary') ? 'page' : undefined}>Glossary</a>
       <a href="/graph" aria-current={page.url.pathname.startsWith('/graph') ? 'page' : undefined}>Graph</a>
+      <a href="/family" aria-current={page.url.pathname.startsWith('/family') ? 'page' : undefined}>Family</a>
       <a href="/progress" aria-current={page.url.pathname.startsWith('/progress') ? 'page' : undefined}>Progress</a>
       <a href="/import" aria-current={page.url.pathname.startsWith('/import') ? 'page' : undefined}>Import</a>
       <a href="/export" aria-current={page.url.pathname.startsWith('/export') ? 'page' : undefined}>Export</a>

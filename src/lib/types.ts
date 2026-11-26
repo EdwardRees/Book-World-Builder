@@ -375,3 +375,43 @@ export interface ChapterHit {
 export interface SearchResults { entries: EntryHit[]; chapters: ChapterHit[] }
 export interface FoundEntry { entry_id: string; name: string; slug: string; type: EntryType; matched: string; terms: string[] }
 export interface ManuscriptFind { entries: FoundEntry[]; chapters: ChapterHit[] }
+
+// ---- Family lines (IDEA.md 4.9.1) ----
+export type FamilyLinkKind = 'biological' | 'adoptive' | 'step' | 'foster' | 'guardian';
+export type PartnershipKind = 'marriage' | 'partnership' | 'betrothal' | 'other';
+export type EndReason = 'divorce' | 'death' | 'separation' | 'annulment' | 'other';
+export interface FamilyLink {
+  id: string; parent_id: string; child_id: string; kind: FamilyLinkKind; child_order: number | null;
+  start_chapter_id: string | null; end_chapter_id: string | null; notes: string | null;
+}
+export interface FamilyLinkInput {
+  parent_id: string; child_id: string; kind?: FamilyLinkKind; child_order?: number | null;
+  start_chapter_id?: string | null; end_chapter_id?: string | null; notes?: string | null;
+}
+/** Omitted keys are unchanged; null clears. */
+export interface FamilyLinkUpdate {
+  kind?: FamilyLinkKind; child_order?: number | null; start_chapter_id?: string | null; end_chapter_id?: string | null; notes?: string | null;
+}
+export interface EntryFamilyLink extends FamilyLink { other_entry_id: string; other_name: string; entry_is_parent: boolean }
+export interface Partnership {
+  id: string; entry_a_id: string; entry_b_id: string; kind: PartnershipKind;
+  start_chapter_id: string | null; end_chapter_id: string | null; end_reason: EndReason | null; notes: string | null;
+}
+export interface PartnershipInput {
+  entry_a_id: string; entry_b_id: string; kind?: PartnershipKind; start_chapter_id?: string | null;
+  end_chapter_id?: string | null; end_reason?: EndReason | null; notes?: string | null;
+}
+export interface PartnershipUpdate {
+  kind?: PartnershipKind; start_chapter_id?: string | null; end_chapter_id?: string | null; end_reason?: EndReason | null; notes?: string | null;
+}
+export interface EntryPartnership extends Partnership { other_entry_id: string; other_name: string }
+export interface FamilyNode { id: string; name: string; slug: string; profile_asset_id: string | null; born: string | null; died: string | null }
+export interface FamilyGraph { focus_id: string; nodes: FamilyNode[]; links: FamilyLink[]; partnerships: Partnership[] }
+export interface Relative { id: string; name: string; slug: string }
+export interface LinkedRelative extends Relative { kind: FamilyLinkKind; link_id: string }
+export interface PartnerRelative extends Relative { kind: PartnershipKind; ended: boolean; end_reason: EndReason | null; partnership_id: string }
+export interface CharacterRelatives {
+  parents: LinkedRelative[]; partners: PartnerRelative[]; children: LinkedRelative[];
+  siblings: Relative[]; half_siblings: Relative[]; step_siblings: Relative[];
+  grandparents: Relative[]; aunts_uncles: Relative[]; cousins: Relative[]; in_laws: Relative[];
+}
