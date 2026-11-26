@@ -335,6 +335,7 @@ Export is the easy direction because the app controls the source structure.
 - UI built on **CSS variables** (colors, fonts, spacing). A theme is a JSON/CSS file in the app's data folder, loaded at startup, so new themes require no code changes.
 - Ship light, dark, and high-contrast first.
 - **Keep two concepts separate:** *app themes* (how the editor looks) and *book styles* (how the finished book looks).
+- Built-in theme editor
 
 ### 4.15 "Where you are" progress view
 
@@ -368,6 +369,7 @@ The goal: one app handles the whole world-building process across multiple books
 - **Per-book entry state:** an `entry_book_states` table (entry, book, role, summary) for how a character looks in a specific book (e.g. status at the start of book 2).
 - **Series-wide reveal points:** `reveal_chapter_id` already works across books.
 - **Shared resources:** glossary and themes apply at world level; back matter can be reused.
+- **Built-in theme editor:** Built-in editor to create themes with color selectors and preview of changes
 
 ---
 
