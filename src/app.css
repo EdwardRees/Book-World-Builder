@@ -1,0 +1,18 @@
+:root, :root[data-theme='light'] {
+  --bg: #fbfaf7; --surface: #f3f1ec; --fg: #1d1b18; --muted: #6b665e; --border: #ddd8cf;
+  --hover: #e9e5dc; --accent: #7a4fd6; --accent-soft: #ece4fb;
+  --font-ui: system-ui, -apple-system, 'Segoe UI', sans-serif; --font-prose: Georgia, 'Times New Roman', serif;
+}
+:root[data-theme='dark'] {
+  --bg: #17161a; --surface: #1f1e24; --fg: #e8e5df; --muted: #9a958c; --border: #34323b;
+  --hover: #2a2931; --accent: #a98bef; --accent-soft: #2d2644;
+}
+:root[data-theme='high-contrast'] {
+  --bg: #000; --surface: #000; --fg: #fff; --muted: #e0e0e0; --border: #fff;
+  --hover: #222; --accent: #ffea00; --accent-soft: #333;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); }
+button, select, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
