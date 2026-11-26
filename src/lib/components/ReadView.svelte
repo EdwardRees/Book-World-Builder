@@ -5,6 +5,10 @@
   import Typography from '@tiptap/extension-typography';
   import { SmallCaps } from '$lib/editor/extensions/smallCaps';
   import { SceneBreak } from '$lib/editor/extensions/sceneBreak';
+  import { Image } from '$lib/editor/extensions/image';
+  import { assetUrl } from '$lib/assets';
+  import { data } from '$lib/data';
+  import { bookStyle } from '$lib/stores/bookStyle.svelte';
   import { Mentions, setMentionConfig, type MentionConfig } from '$lib/editor/extensions/mentions';
 
   let {
@@ -37,13 +41,20 @@
       element: el,
       editable: false,
       content: parse(content),
-      extensions: [StarterKit.configure({ heading: { levels: [1, 2, 3] } }), Typography, SmallCaps, SceneBreak, Mentions],
+      extensions: [StarterKit.configure({ heading: { levels: [1, 2, 3] } }), Typography, SmallCaps,
+        SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl }),
+        Image.configure({ resolveSrc: assetUrl, resolveAlt: async (id) => (await data.getAsset(id)).alt_text }),
+        Mentions],
       editorProps: { attributes: { class: 'prose', 'aria-label': label, 'aria-readonly': 'true' } }
     });
   });
   onDestroy(() => editor?.destroy());
 
   // Highlights follow the alias set / toggle / filter; the document is never touched.
+  $effect(() => {
+    void bookStyle.sceneBreak;
+    editor?.storage.sceneBreak.refresh();
+  });
   $effect(() => {
     if (editor && !editor.isDestroyed) setMentionConfig(editor.view, mentions);
   });
@@ -73,6 +84,12 @@
   .reader :global(.prose) { max-width: 42rem; margin: 0 auto; outline: none; font-family: var(--font-prose); font-size: 1.1rem; line-height: 1.7; }
   .reader :global(.prose p) { margin: 0 0 0.9em; }
   .reader :global(.scene-break) { text-align: center; margin: 1.5em 0; color: var(--muted); letter-spacing: 0.4em; }
+  .reader :global(.scene-break-img) { max-height: 2.5em; max-width: 60%; vertical-align: middle; }
+  .reader :global(.wf-image) { margin: 1.2em 0; text-align: center; }
+  .reader :global(.wf-image img) { max-width: 100%; height: auto; border-radius: 2px; }
+  .reader :global(.wf-image img:not([src])) { display: none; }
+  .reader :global(.wf-image.broken)::before { content: 'Image unavailable'; display: block; padding: 1rem; border: 1px dashed var(--border); color: var(--muted); font-size: 0.85rem; }
+  .reader :global(.wf-image figcaption) { font-size: 0.85rem; color: var(--muted); margin-top: 0.3em; }
   .reader :global(.prose blockquote) { border-left: 3px solid var(--border); margin-left: 0; padding-left: 1rem; color: var(--muted); }
 
   /* Type groups differ by underline style as well as colour. */

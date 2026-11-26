@@ -1,5 +1,6 @@
 <script lang="ts">
   import { manuscript, chapterLabel } from '$lib/stores/manuscript.svelte';
+  import MissingAltWarnings from '$lib/components/MissingAltWarnings.svelte';
 
   let dragId = $state<string | null>(null);
   let overId = $state<string | null>(null);
@@ -50,6 +51,7 @@
     <button onclick={() => manuscript.addChapter('introduction')}>+ Intro</button>
     <button onclick={() => manuscript.addChapter('epilogue')}>+ Epilogue</button>
   </div>
+  <MissingAltWarnings />
   <p class="tip">Drag to reorder, or focus a chapter and press Alt+↑ / Alt+↓.</p>
 </aside>
 

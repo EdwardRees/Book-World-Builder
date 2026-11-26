@@ -4,6 +4,7 @@
   import { page } from '$app/state';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { settings } from '$lib/stores/settings.svelte';
+  import { bookStyle } from '$lib/stores/bookStyle.svelte';
   import SettingsMenu from '$lib/components/SettingsMenu.svelte';
 
   let { children } = $props();
@@ -12,7 +13,7 @@
   onMount(() => {
     try { theme = localStorage.getItem('theme') ?? 'light'; } catch {}
     void settings.load();
-    void manuscript.init();
+    void manuscript.init().then(() => bookStyle.load(manuscript.book?.book_id));
     const onHide = () => void manuscript.flush();
     window.addEventListener('beforeunload', onHide);
     window.addEventListener('blur', onHide);

@@ -18,6 +18,8 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let conn = db::open(&dir.join("worldforge.db"))?;
             app.manage(Db(Mutex::new(conn)));
+            std::fs::create_dir_all(dir.join("assets"))?;
+            app.manage(AppDir(dir.clone()));
             let speller = std::sync::Arc::new(spell::Speller::new());
             app.manage(speller.clone());
             // Warm the default dictionary off the main thread so the first check is instant.
@@ -76,6 +78,17 @@ pub fn run() {
             set_setting_cmd,
             spell_check_cmd,
             spell_suggest_cmd,
+            update_book_cmd,
+            get_book_style_cmd,
+            update_book_style_cmd,
+            import_asset_cmd,
+            get_asset_cmd,
+            list_assets_cmd,
+            update_asset_alt_cmd,
+            asset_data_url_cmd,
+            asset_usage_cmd,
+            delete_asset_cmd,
+            images_missing_alt_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

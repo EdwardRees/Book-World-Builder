@@ -5,12 +5,17 @@ import type {
   GlossaryInput, GlossaryTerm, GlossaryUpdate, SpellCheckResult,
   CharacterMembership, EntryRelationship, Graph, GroupMember, KindSuggestion, Membership, MembershipInput,
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
-  BookInfo, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
+  Asset, AssetUsage, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
 /** The single interface the UI uses for data. Never call invoke() elsewhere. */
 export interface DataAdapter {
   getBook(): Promise<BookInfo>;
+  /** Title, author and trim size ('5x8', '5.5x8.5'; inches). Rejects an invalid trim size. */
+  updateBook(bookId: string, update: BookUpdate): Promise<BookInfo>;
+  getBookStyle(bookId: string): Promise<BookStyle>;
+  /** Merge patch: given keys are replaced, null removes a key, other keys are kept. Returns the new config. */
+  updateBookStyle(bookId: string, patch: Partial<Record<keyof BookStyle, unknown>>): Promise<BookStyle>;
   listChapters(bookId: string): Promise<ChapterSummary[]>;
   getChapter(id: string): Promise<Chapter>;
   createChapter(args: {
@@ -82,4 +87,18 @@ export interface DataAdapter {
   /** Distinct misspelled words among `words` (book language dictionary minus the world's ignore list). */
   spellCheck(bookId: string, words: string[]): Promise<SpellCheckResult>;
   spellSuggest(bookId: string, word: string, limit?: number): Promise<string[]>;
+
+  // ---- Assets (images) ----
+  /** Copies an image file (png/jpeg/gif/webp, 25 MB max) into the app folder. Identical bytes return the existing asset. */
+  importAsset(worldId: string, path: string): Promise<Asset>;
+  getAsset(id: string): Promise<Asset>;
+  listAssets(worldId: string): Promise<Asset[]>;
+  updateAssetAlt(id: string, alt: string): Promise<Asset>;
+  /** The image as a data: URL (no file path ever reaches the webview). */
+  assetDataUrl(id: string): Promise<string>;
+  assetUsage(id: string): Promise<AssetUsage>;
+  /** Refuses (deleted: false) while the asset is referenced, unless force. */
+  deleteAsset(id: string, force?: boolean): Promise<DeleteReport>;
+  /** Inline images lacking alt text (or pointing at a deleted asset); export requires this to be empty. */
+  imagesMissingAlt(bookId: string): Promise<MissingAlt[]>;
 }

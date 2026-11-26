@@ -3,6 +3,9 @@ import type { DataAdapter } from './adapter';
 
 export const tauriAdapter: DataAdapter = {
   getBook: () => invoke('get_book'),
+  updateBook: (bookId, update) => invoke('update_book_cmd', { bookId, update }),
+  getBookStyle: (bookId) => invoke('get_book_style_cmd', { bookId }),
+  updateBookStyle: (bookId, patch) => invoke('update_book_style_cmd', { bookId, patch }),
   listChapters: (bookId) => invoke('list_chapters_cmd', { bookId }),
   getChapter: (id) => invoke('get_chapter_cmd', { id }),
   createChapter: ({ bookId, kind, numberLabel = null, title, afterId = null }) =>
@@ -56,5 +59,14 @@ export const tauriAdapter: DataAdapter = {
   getSetting: (key) => invoke('get_setting_cmd', { key }),
   setSetting: (key, value) => invoke('set_setting_cmd', { key, value }),
   spellCheck: (bookId, words) => invoke('spell_check_cmd', { bookId, words }),
-  spellSuggest: (bookId, word, limit = 5) => invoke('spell_suggest_cmd', { bookId, word, limit })
+  spellSuggest: (bookId, word, limit = 5) => invoke('spell_suggest_cmd', { bookId, word, limit }),
+
+  importAsset: (worldId, path) => invoke('import_asset_cmd', { worldId, path }),
+  getAsset: (id) => invoke('get_asset_cmd', { id }),
+  listAssets: (worldId) => invoke('list_assets_cmd', { worldId }),
+  updateAssetAlt: (id, alt) => invoke('update_asset_alt_cmd', { id, alt }),
+  assetDataUrl: (id) => invoke('asset_data_url_cmd', { id }),
+  assetUsage: (id) => invoke('asset_usage_cmd', { id }),
+  deleteAsset: (id, force = false) => invoke('delete_asset_cmd', { id, force }),
+  imagesMissingAlt: (bookId) => invoke('images_missing_alt_cmd', { bookId })
 };

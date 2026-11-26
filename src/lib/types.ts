@@ -2,7 +2,13 @@ export type ChapterKind =
   | 'front_matter' | 'part' | 'prologue' | 'introduction' | 'chapter' | 'epilogue' | 'back_matter';
 export type ChapterStatus = 'draft' | 'revising' | 'final';
 
-export interface BookInfo { world_id: string; book_id: string; title: string }
+export interface BookInfo {
+  world_id: string; book_id: string; title: string; author: string | null;
+  /** Page size in inches, 'WxH' (e.g. '5x8'). */
+  trim_size: string;
+}
+/** Omitted keys are unchanged; null clears the author. */
+export interface BookUpdate { title?: string; author?: string | null; trim_size?: string }
 
 export interface ChapterSummary {
   id: string;
@@ -88,12 +94,16 @@ export interface Entry extends EntrySummary {
   body: string;
   notes: string;
   aliases: Alias[];
+  /** Profile image (asset id). */
+  profile_asset_id: string | null;
   updated_at: string;
 }
 /** Omitted keys are left unchanged; null clears a nullable field. */
 export interface EntryUpdate {
   name?: string; type?: EntryType; subtype?: string | null; summary?: string | null;
   parent_id?: string | null; fields?: Record<string, unknown>; body?: string; notes?: string;
+  /** An image asset in the same world; null removes the profile image. */
+  profile_asset_id?: string | null;
 }
 export interface AliasUpdate { alias?: string; kind?: AliasKind; case_sensitive?: boolean; ambiguous?: boolean }
 
@@ -180,4 +190,31 @@ export interface SpellCheckResult {
   /** False when no dictionary is bundled for the book's language. */
   supported: boolean;
   misspelled: string[];
+}
+
+// ---- Assets (images), book style ----
+export interface Asset {
+  id: string; world_id: string; file_name: string; mime_type: string; byte_size: number; sha256: string;
+  width: number | null; height: number | null; alt_text: string; created_at: string;
+}
+export interface NameRef { id: string; name: string }
+export interface AssetUsage {
+  profile_entries: NameRef[]; chapters: NameRef[]; entry_texts: NameRef[]; maps: number; book_style: boolean;
+}
+export interface DeleteReport { deleted: boolean; usage: AssetUsage }
+export interface MissingAlt {
+  chapter_id: string; chapter_kind: ChapterKind; chapter_number_label: string | null; chapter_title: string;
+  position: number; asset_id: string;
+  /** Null when the asset record no longer exists. */
+  file_name: string | null;
+  reason: 'missing_alt' | 'missing_asset';
+  count: number;
+}
+export type SceneBreakStyle = '***' | 'fleuron' | 'asset';
+/** How the finished book looks (kept apart from app themes). Unknown keys are preserved. */
+export interface BookStyle {
+  scene_break?: { style: SceneBreakStyle; asset_id?: string | null };
+  /** Overrides the words-per-page estimate for this book. */
+  words_per_page?: number;
+  [key: string]: unknown;
 }

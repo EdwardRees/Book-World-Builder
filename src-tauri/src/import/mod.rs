@@ -171,7 +171,7 @@ pub fn paras_to_doc(paras: &[Para]) -> Value {
         }
         if is_scene_break(&text) && !matches!(p.kind, ParaKind::ListItem) {
             flush(&mut blocks, &mut list);
-            blocks.push(json!({"type":"sceneBreak","attrs":{"style":"***"}}));
+            blocks.push(json!({"type":"sceneBreak","attrs":{"style":"default"}}));
             continue;
         }
         let nodes = run_nodes(&p.runs);

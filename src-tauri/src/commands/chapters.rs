@@ -15,6 +15,9 @@ pub struct BookInfo {
     pub world_id: String,
     pub book_id: String,
     pub title: String,
+    pub author: Option<String>,
+    /// Page-size label like '5x8' (inches); drives page estimates.
+    pub trim_size: String,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -142,10 +145,10 @@ pub fn count_words(plain: &str) -> i64 {
 pub fn ensure_default_book(conn: &Connection) -> DbResult<BookInfo> {
     let existing = conn
         .query_row(
-            "SELECT b.world_id, b.id, b.title FROM books b ORDER BY b.series_order, b.created_at LIMIT 1",
+            "SELECT b.world_id, b.id, b.title, b.author, b.trim_size FROM books b ORDER BY b.series_order, b.created_at LIMIT 1",
             [],
             |r| {
-                Ok(BookInfo { world_id: r.get(0)?, book_id: r.get(1)?, title: r.get(2)? })
+                Ok(BookInfo { world_id: r.get(0)?, book_id: r.get(1)?, title: r.get(2)?, author: r.get(3)?, trim_size: r.get(4)? })
             },
         )
         .optional()?;
@@ -167,7 +170,7 @@ pub fn ensure_default_book(conn: &Connection) -> DbResult<BookInfo> {
         params![bid, ts],
     )?;
     tx.commit()?;
-    Ok(BookInfo { world_id: wid, book_id: bid, title: "Untitled Book".into() })
+    Ok(BookInfo { world_id: wid, book_id: bid, title: "Untitled Book".into(), author: None, trim_size: "5x8".into() })
 }
 
 fn row_summary(r: &rusqlite::Row) -> rusqlite::Result<ChapterSummary> {

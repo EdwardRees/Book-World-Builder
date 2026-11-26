@@ -3,7 +3,12 @@
   import { Editor } from '@tiptap/core';
   import StarterKit from '@tiptap/starter-kit';
   import { SmallCaps } from '$lib/editor/extensions/smallCaps';
+  import { NodeSelection } from '@tiptap/pm/state';
   import { SceneBreak } from '$lib/editor/extensions/sceneBreak';
+  import { Image } from '$lib/editor/extensions/image';
+  import { assetUrl, pickAndImport } from '$lib/assets';
+  import { bookStyle } from '$lib/stores/bookStyle.svelte';
+  import type { SceneBreakStyle } from '$lib/types';
   import { Indent, moveBlock } from '$lib/editor/extensions/indent';
   import { ProtectedTypography } from '$lib/editor/extensions/protectedTypography';
   import { BlockHandles } from '$lib/editor/extensions/blockHandles';
@@ -33,6 +38,16 @@
   let editor: Editor | undefined;
   let tick = $state(0);
   let menu = $state<SpellMenuInfo | null>(null);
+  let notice = $state<string | null>(null);
+  let altInput = $state<HTMLInputElement>();
+  /** The image or scene break currently selected as a node, for the options bar. */
+  const selected = $derived.by(() => {
+    void tick;
+    const sel = editor?.state.selection;
+    if (!(sel instanceof NodeSelection)) return null;
+    const t = sel.node.type.name;
+    return t === 'image' || t === 'sceneBreak' ? { type: t, attrs: sel.node.attrs as Record<string, unknown> } : null;
+  });
   const active = (name: string, attrs?: object) => {
     void tick; // re-evaluate on every transaction
     return editor?.isActive(name, attrs) ?? false;
@@ -55,7 +70,8 @@
         StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
         ProtectedTypography.configure({ getProtectedTerms: () => dictionary.protectedTerms }),
         SmallCaps,
-        SceneBreak,
+        SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl }),
+        Image.configure({ resolveSrc: assetUrl, resolveAlt: assetAlt }),
         Indent.configure({ enabled: () => tabIndent ?? settings.tabIndent }),
         ...(compact ? [] : [BlockHandles]),
         Spellcheck.configure({
@@ -85,6 +101,67 @@
   $effect(() => {
     void settings.spellcheck; void manuscript.book?.book_id;
     if (editor) editor.storage.spellcheck.api?.reset(editor.view);
+  });
+
+  async function assetAlt(id: string) {
+    return (await data.getAsset(id)).alt_text;
+  }
+
+  async function insertImage() {
+    const worldId = manuscript.book?.world_id;
+    if (!worldId || !editor) return;
+    notice = null;
+    try {
+      const asset = await pickAndImport(worldId);
+      if (!asset) return;
+      editor.chain().focus().insertImage({ assetId: asset.id }).run();
+      // select the new image so its alt-text field appears, and move focus there
+      const { doc, selection } = editor.state;
+      let best = -1;
+      doc.descendants((n, pos) => {
+        if (n.type.name === 'image' && n.attrs.assetId === asset.id && (best < 0 || Math.abs(pos - selection.from) < Math.abs(best - selection.from))) best = pos;
+      });
+      if (best >= 0) {
+        editor.commands.setNodeSelection(best);
+        requestAnimationFrame(() => altInput?.focus());
+      }
+    } catch (e) {
+      notice = String(e);
+    }
+  }
+
+  function setImageAttr(name: 'alt' | 'caption', value: string) {
+    editor?.chain().updateAttributes('image', { [name]: value.trim() }).run();
+  }
+
+  function setBreakStyle(style: SceneBreakStyle | 'default') {
+    editor?.chain().focus().setSceneBreakStyle({ style, assetId: style === 'asset' ? (selected?.attrs.assetId as string | null) ?? null : null }).run();
+  }
+
+  async function chooseBreakImage(forBookDefault: boolean) {
+    const worldId = manuscript.book?.world_id;
+    if (!worldId || !editor) return;
+    notice = null;
+    try {
+      const asset = await pickAndImport(worldId);
+      if (!asset) return;
+      if (forBookDefault) await bookStyle.setSceneBreak('asset', asset.id);
+      else editor.chain().focus().setSceneBreakStyle({ style: 'asset', assetId: asset.id }).run();
+    } catch (e) {
+      notice = String(e);
+    }
+  }
+
+  async function setBookDefault(style: SceneBreakStyle) {
+    notice = null;
+    try { await bookStyle.setSceneBreak(style, style === 'asset' ? bookStyle.sceneBreak.assetId : null); }
+    catch (e) { notice = String(e); }
+  }
+
+  // Scene breaks showing the book default re-render when it changes.
+  $effect(() => {
+    void bookStyle.sceneBreak;
+    editor?.storage.sceneBreak.refresh();
   });
 
   function closeMenu(restoreFocus: boolean) {
@@ -121,12 +198,51 @@
   <button class:on={active('blockquote')} onclick={() => editor?.chain().focus().toggleBlockquote().run()} aria-label="Quote">❝</button>
   <button onclick={() => editor?.chain().focus().insertSceneBreak().run()} aria-label="Scene break">* * *</button>
   {#if !compact}
+    <button onclick={insertImage} aria-label="Insert image">Image</button>
     <span class="sep"></span>
     <button onclick={() => { if (editor) { moveBlock(editor, -1); editor.commands.focus(); } }} aria-label="Move block up (Alt+Up)">↑</button>
     <button onclick={() => { if (editor) { moveBlock(editor, 1); editor.commands.focus(); } }} aria-label="Move block down (Alt+Down)">↓</button>
   {/if}
   <span class="hint">Esc, then Tab to leave the editor{compact ? '' : ' · Alt+↑/↓ moves a block, or drag its handle'}{spell && settings.spellcheck ? ' · Ctrl/Cmd+. for spelling' : ''}</span>
 </div>
+{#if selected?.type === 'image'}
+  <div class="options" role="group" aria-label="Image options">
+    <label>Alt text (required for export)
+      <input bind:this={altInput} value={(selected.attrs.alt as string) ?? ''} placeholder="Describe the image"
+             onchange={(e) => setImageAttr('alt', e.currentTarget.value)} />
+    </label>
+    <label>Caption (optional)
+      <input value={(selected.attrs.caption as string) ?? ''} onchange={(e) => setImageAttr('caption', e.currentTarget.value)} />
+    </label>
+    <button type="button" onclick={() => editor?.chain().focus().deleteSelection().run()}>Remove image</button>
+  </div>
+{:else if selected?.type === 'sceneBreak'}
+  <div class="options" role="group" aria-label="Scene break options">
+    <label>This scene break
+      <select value={selected.attrs.style as string} onchange={(e) => setBreakStyle(e.currentTarget.value as SceneBreakStyle | 'default')}>
+        <option value="default">Book default</option>
+        <option value="***">* * *</option>
+        <option value="fleuron">Fleuron ❦</option>
+        <option value="asset">Image</option>
+      </select>
+    </label>
+    {#if selected.attrs.style === 'asset'}
+      <button type="button" onclick={() => chooseBreakImage(false)}>{selected.attrs.assetId ? 'Change image…' : 'Choose image…'}</button>
+    {/if}
+    <span class="sep"></span>
+    <label>Book default
+      <select value={bookStyle.sceneBreak.style} onchange={(e) => setBookDefault(e.currentTarget.value as SceneBreakStyle)}>
+        <option value="***">* * *</option>
+        <option value="fleuron">Fleuron ❦</option>
+        <option value="asset">Image</option>
+      </select>
+    </label>
+    {#if bookStyle.sceneBreak.style === 'asset'}
+      <button type="button" onclick={() => chooseBreakImage(true)}>{bookStyle.sceneBreak.assetId ? 'Change default image…' : 'Choose default image…'}</button>
+    {/if}
+  </div>
+{/if}
+{#if notice}<div class="notice" role="alert">{notice}</div>{/if}
 <div class="editor" class:compact bind:this={el}></div>
 {#if menu}
   <SpellMenu info={menu} bookId={manuscript.book?.book_id ?? null} onreplace={replaceWord}
@@ -138,12 +254,26 @@
   .toolbar button { min-width: 2rem; height: 2rem; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--fg); cursor: pointer; }
   .toolbar button:hover { background: var(--hover); }
   .toolbar button.on { background: var(--accent-soft); border-color: var(--accent); }
+  .options { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--border); background: var(--accent-soft); font-size: 0.8rem; }
+  .options label { display: flex; flex-direction: column; gap: 0.15rem; }
+  .options input, .options select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.25rem 0.4rem; min-width: 12rem; }
+  .options select { min-width: 0; }
+  .options button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.6rem; cursor: pointer; }
+  .notice { padding: 0.4rem 0.75rem; background: #b3261e; color: #fff; font-size: 0.85rem; }
   .sep { width: 1px; height: 1.2rem; background: var(--border); margin: 0 0.35rem; }
   .hint { margin-left: auto; font-size: 0.75rem; color: var(--muted); }
   .editor { flex: 1; overflow: auto; padding: 2rem 2.5rem; }
   .editor :global(.prose) { max-width: 42rem; margin: 0 auto; outline: none; font-family: var(--font-prose); font-size: 1.1rem; line-height: 1.7; min-height: 60vh; }
   .editor :global(.prose p) { margin: 0 0 0.9em; }
   .editor :global(.scene-break) { text-align: center; margin: 1.5em 0; color: var(--muted); letter-spacing: 0.4em; }
+  .editor :global(.scene-break-img) { max-height: 2.5em; max-width: 60%; vertical-align: middle; }
+  .editor :global(.wf-image) { margin: 1.2em 0; text-align: center; }
+  .editor :global(.wf-image img) { max-width: 100%; height: auto; border-radius: 2px; }
+  .editor :global(.wf-image img:not([src])) { display: none; }
+  .editor :global(.wf-image.broken)::before { content: 'Image unavailable'; display: block; padding: 1rem; border: 1px dashed var(--border); color: var(--muted); font-size: 0.85rem; }
+  .editor :global(.wf-image.no-alt) { outline: 2px dashed var(--accent); outline-offset: 4px; }
+  .editor :global(.wf-image.no-alt)::after { content: 'Alt text missing'; display: block; font-size: 0.75rem; color: var(--muted); }
+  .editor :global(.wf-image figcaption) { font-size: 0.85rem; color: var(--muted); margin-top: 0.3em; }
   .editor :global(.prose blockquote) { border-left: 3px solid var(--border); margin-left: 0; padding-left: 1rem; color: var(--muted); }
   /* Spelling: wavy underline (shape, not just colour). */
   .editor :global(.spell-error) { text-decoration: underline wavy var(--spell, #c0392b); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }

@@ -57,6 +57,8 @@ pub struct Entry {
     pub body: String,
     pub notes: String,
     pub aliases: Vec<Alias>,
+    /// Profile image (an asset id), if any.
+    pub profile_asset_id: Option<String>,
     pub updated_at: String,
 }
 
@@ -74,6 +76,9 @@ pub struct EntryUpdate {
     pub fields: Option<Value>,
     pub body: Option<String>,
     pub notes: Option<String>,
+    /// An image asset in the same world; null removes the profile image.
+    #[serde(default, deserialize_with = "double_option")]
+    pub profile_asset_id: Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -308,11 +313,11 @@ pub fn create_entry(conn: &Connection, world_id: &str, entry_type: &str, name: &
 }
 
 pub fn get_entry(conn: &Connection, id: &str) -> DbResult<Entry> {
-    let (mut summary, world_id, fields, body, notes, updated_at) = conn
+    let (mut summary, world_id, fields, body, notes, updated_at, profile_asset_id) = conn
         .query_row(
-            &format!("SELECT {SUMMARY_COLS}, world_id, fields, body, notes, updated_at FROM entries WHERE id=?1"),
+            &format!("SELECT {SUMMARY_COLS}, world_id, fields, body, notes, updated_at, profile_asset_id FROM entries WHERE id=?1"),
             [id],
-            |r| Ok((row_summary(r)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?, r.get(9)?, r.get(10)?, r.get(11)?)),
+            |r| Ok((row_summary(r)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?)),
         )
         .optional()?
         .ok_or_else(|| DbError::NotFound(format!("entry {id}")))?;
@@ -333,7 +338,7 @@ pub fn get_entry(conn: &Connection, id: &str) -> DbResult<Entry> {
         .collect();
     summary.collision_count = aliases.iter().filter(|a| !a.collisions.is_empty()).count() as i64;
     let fields = serde_json::from_str(&fields).unwrap_or(Value::Object(Default::default()));
-    Ok(Entry { summary, world_id, fields, body, notes, aliases, updated_at })
+    Ok(Entry { summary, world_id, fields, body, notes, aliases, profile_asset_id, updated_at })
 }
 
 /// Summary rows only, ordered by name.
@@ -434,10 +439,25 @@ pub fn update_entry(conn: &Connection, id: &str, u: EntryUpdate) -> DbResult<Ent
         }
         None => cur.notes.clone(),
     };
+    let profile_asset_id = match u.profile_asset_id {
+        Some(Some(a)) => {
+            let ok: i64 = tx.query_row(
+                "SELECT count(*) FROM assets WHERE id=?1 AND world_id=?2 AND mime_type LIKE 'image/%'",
+                params![a, world_id],
+                |r| r.get(0),
+            )?;
+            if ok == 0 {
+                return Err(DbError::Invalid("That image is not available in this world".into()));
+            }
+            Some(a)
+        }
+        Some(None) => None,
+        None => cur.profile_asset_id.clone(),
+    };
     tx.execute(
         "UPDATE entries SET name=?1, slug=?2, type=?3, subtype=?4, summary=?5, parent_id=?6, fields=?7, body=?8,
-                notes=?9, updated_at=?10 WHERE id=?11",
-        params![name, slug, entry_type, subtype, summary, parent_id, fields.to_string(), body, notes, now(), id],
+                notes=?9, profile_asset_id=?10, updated_at=?11 WHERE id=?12",
+        params![name, slug, entry_type, subtype, summary, parent_id, fields.to_string(), body, notes, profile_asset_id, now(), id],
     )?;
     if renamed {
         mentions::rescan_world(&tx, &world_id)?;

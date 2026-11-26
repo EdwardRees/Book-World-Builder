@@ -1,3 +1,5 @@
+pub mod assets;
+pub mod books;
 pub mod chapters;
 pub mod entries;
 pub mod glossary;
@@ -5,6 +7,8 @@ pub mod relationships;
 pub mod settings;
 
 use crate::db::{DbError, DbResult};
+use assets::{Asset, AssetUsage, DeleteReport, MissingAlt};
+use books::BookUpdate;
 use chapters::*;
 use entries::*;
 use glossary::*;
@@ -14,6 +18,9 @@ use std::sync::Mutex;
 use tauri::State;
 
 pub struct Db(pub Mutex<Connection>);
+
+/// The app data folder: holds the database, `assets/` and `themes/`.
+pub struct AppDir(pub std::path::PathBuf);
 
 impl Db {
     fn with<T>(&self, f: impl FnOnce(&Connection) -> DbResult<T>) -> DbResult<T> {
@@ -343,4 +350,67 @@ pub fn spell_suggest_cmd(
         Some(dict) => crate::spell::suggest(&dict, &word, limit.unwrap_or(5).min(10)),
         None => vec![],
     })
+}
+
+// ---------------------------------------------------------------
+// Books and book styles
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn update_book_cmd(db: State<Db>, book_id: String, update: BookUpdate) -> DbResult<BookInfo> {
+    db.with(|c| books::update_book(c, &book_id, update))
+}
+
+#[tauri::command]
+pub fn get_book_style_cmd(db: State<Db>, book_id: String) -> DbResult<serde_json::Value> {
+    db.with(|c| books::get_book_style(c, &book_id))
+}
+
+#[tauri::command]
+pub fn update_book_style_cmd(db: State<Db>, book_id: String, patch: serde_json::Value) -> DbResult<serde_json::Value> {
+    db.with(|c| books::update_book_style(c, &book_id, &patch))
+}
+
+// ---------------------------------------------------------------
+// Assets
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn import_asset_cmd(db: State<Db>, dir: State<AppDir>, world_id: String, path: String) -> DbResult<Asset> {
+    db.with(|c| assets::import_asset(c, &dir.0, &world_id, std::path::Path::new(&path)))
+}
+
+#[tauri::command]
+pub fn get_asset_cmd(db: State<Db>, id: String) -> DbResult<Asset> {
+    db.with(|c| assets::get_asset(c, &id))
+}
+
+#[tauri::command]
+pub fn list_assets_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<Asset>> {
+    db.with(|c| assets::list_assets(c, &world_id))
+}
+
+#[tauri::command]
+pub fn update_asset_alt_cmd(db: State<Db>, id: String, alt: String) -> DbResult<Asset> {
+    db.with(|c| assets::update_asset_alt(c, &id, &alt))
+}
+
+#[tauri::command]
+pub fn asset_data_url_cmd(db: State<Db>, dir: State<AppDir>, id: String) -> DbResult<String> {
+    db.with(|c| assets::asset_data_url(c, &dir.0, &id))
+}
+
+#[tauri::command]
+pub fn asset_usage_cmd(db: State<Db>, id: String) -> DbResult<AssetUsage> {
+    db.with(|c| assets::asset_usage(c, &id))
+}
+
+#[tauri::command]
+pub fn delete_asset_cmd(db: State<Db>, dir: State<AppDir>, id: String, force: bool) -> DbResult<DeleteReport> {
+    db.with(|c| assets::delete_asset(c, &dir.0, &id, force))
+}
+
+#[tauri::command]
+pub fn images_missing_alt_cmd(db: State<Db>, book_id: String) -> DbResult<Vec<MissingAlt>> {
+    db.with(|c| assets::images_missing_alt(c, &book_id))
 }

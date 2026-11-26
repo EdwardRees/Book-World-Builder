@@ -1,0 +1,36 @@
+import { open } from '@tauri-apps/plugin-dialog';
+import { data } from '$lib/data';
+import type { Asset } from '$lib/types';
+
+const urls = new Map<string, Promise<string>>();
+
+/** Display URL (a data: URL) for an asset id, fetched once and cached. Failures are not cached. */
+export function assetUrl(id: string): Promise<string> {
+  let p = urls.get(id);
+  if (!p) {
+    p = data.assetDataUrl(id);
+    urls.set(id, p);
+    p.catch(() => urls.delete(id));
+  }
+  return p;
+}
+
+export function forgetAsset(id: string) {
+  urls.delete(id);
+}
+
+/** Native file picker for one image; null when cancelled. */
+export async function pickImagePath(): Promise<string | null> {
+  const picked = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }]
+  });
+  return typeof picked === 'string' ? picked : null;
+}
+
+/** Picks an image and imports it into the world's assets; null when cancelled. */
+export async function pickAndImport(worldId: string): Promise<Asset | null> {
+  const path = await pickImagePath();
+  return path ? data.importAsset(worldId, path) : null;
+}

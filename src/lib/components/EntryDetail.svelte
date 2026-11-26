@@ -2,12 +2,13 @@
   import { onDestroy, onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { data } from '$lib/data';
+  import { assetUrl, pickAndImport } from '$lib/assets';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import Editor from '$lib/components/Editor.svelte';
   import Connections from '$lib/components/Connections.svelte';
   import { templateFor, fieldText, withField } from '$lib/templates';
   import { ENTRY_TYPES, chapterRefLabel, collisionMessage } from '$lib/world';
-  import type { AliasKind, AliasUpdate, Appearance, Entry, EntrySummary, EntryType, EntryUpdate } from '$lib/types';
+  import type { AliasKind, AliasUpdate, Appearance, Asset, Entry, EntrySummary, EntryType, EntryUpdate } from '$lib/types';
 
   let {
     entryId,
@@ -29,6 +30,8 @@
   let error = $state<string | null>(null);
   let tab = $state<'notes' | 'body'>('notes');
   let confirmDelete = $state(false);
+  let profile = $state<{ asset: Asset; url: string | null } | null>(null);
+  let imageBusy = $state(false);
 
   let newAlias = $state('');
   let newKind = $state<AliasKind>('alias');
@@ -50,6 +53,56 @@
     }
   }
   onMount(load);
+
+  // Profile image: metadata plus a display URL, refetched when the entry's image changes.
+  $effect(() => {
+    const id = entry?.profile_asset_id ?? null;
+    if (!id) { profile = null; return; }
+    let live = true;
+    (async () => {
+      try {
+        const asset = await data.getAsset(id);
+        const url = await assetUrl(id).catch(() => null);
+        if (live) profile = { asset, url };
+      } catch {
+        if (live) profile = null;
+      }
+    })();
+    return () => { live = false; };
+  });
+
+  /** Sets (or clears, with null) the profile image; an image nothing else uses is then deleted. */
+  async function setProfile(pick: boolean) {
+    if (!entry) return;
+    imageBusy = true;
+    error = null;
+    const old = entry.profile_asset_id;
+    try {
+      let next: string | null = null;
+      if (pick) {
+        const asset = await pickAndImport(entry.world_id);
+        if (!asset) return;
+        next = asset.id;
+      }
+      if (next === old) return;
+      await apply(() => data.updateEntry(entryId, { profile_asset_id: next }));
+      if (old && !error) await data.deleteAsset(old, false).catch(() => {});
+    } catch (e) {
+      error = String(e);
+    } finally {
+      imageBusy = false;
+    }
+  }
+
+  async function saveAlt(e: Event) {
+    if (!profile) return;
+    const v = (e.currentTarget as HTMLInputElement).value;
+    try {
+      profile = { ...profile, asset: await data.updateAssetAlt(profile.asset.id, v) };
+    } catch (err) {
+      error = String(err);
+    }
+  }
 
   async function flush() {
     if (timer) clearTimeout(timer);
@@ -156,6 +209,31 @@
       <textarea rows="2" value={entry.summary ?? ''} onchange={(e) => textInput('summary', e)}
                 placeholder="One or two sentences for lists and the wiki."></textarea>
     </label>
+
+    <section class="profile" aria-labelledby="img-h">
+      <h3 id="img-h">Image</h3>
+      <div class="prow">
+        {#if profile?.url}
+          <img src={profile.url} alt={profile.asset.alt_text} class="thumb" />
+        {:else if profile}
+          <div class="thumb ph" role="img" aria-label="Image unavailable">?</div>
+        {/if}
+        <div class="pctl">
+          {#if profile}
+            <label>Alt text (required for export)
+              <input value={profile.asset.alt_text} onchange={saveAlt} placeholder="Describe the image for screen readers" />
+            </label>
+            {#if !profile.asset.alt_text.trim()}
+              <p class="warn" role="status"><span aria-hidden="true">⚠</span> Add alt text so this image can be exported accessibly.</p>
+            {/if}
+          {/if}
+          <div class="prow">
+            <button type="button" disabled={imageBusy} onclick={() => setProfile(true)}>{profile ? 'Replace image…' : 'Choose image…'}</button>
+            {#if profile}<button type="button" disabled={imageBusy} onclick={() => setProfile(false)}>Remove image</button>{/if}
+          </div>
+        </div>
+      </div>
+    </section>
 
     <label class="block">Parent
       <select value={entry.parent_id ?? ''}
@@ -301,6 +379,10 @@
   .chk { flex-direction: row; align-items: center; gap: 0.3rem; color: var(--fg); }
   .badge { font-size: 0.75rem; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--accent-soft); border: 1px solid var(--accent); }
   .warn { margin: 0.25rem 0 0; padding: 0.35rem 0.6rem; border-left: 3px solid var(--accent); background: var(--accent-soft); font-size: 0.85rem; }
+  .prow { display: flex; gap: 0.75rem; align-items: flex-start; flex-wrap: wrap; }
+  .pctl { display: flex; flex-direction: column; gap: 0.4rem; flex: 1; min-width: 12rem; }
+  .thumb { width: 7rem; height: 7rem; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); }
+  .thumb.ph { display: flex; align-items: center; justify-content: center; color: var(--muted); }
   .appears li { display: flex; gap: 0.75rem; align-items: baseline; padding: 0.15rem 0; }
   .link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; text-align: left; }
   .count { color: var(--muted); font-size: 0.8rem; }
