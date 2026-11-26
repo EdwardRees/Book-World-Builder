@@ -1,0 +1,944 @@
+use super::chapters::double_option;
+use crate::db::{new_id, now, DbError, DbResult};
+use crate::mentions;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+
+pub const ENTRY_TYPES: &[&str] =
+    &["character", "faction", "family", "place", "item", "event", "concept", "system", "other"];
+const ALIAS_KINDS: &[&str] = &["primary", "alias", "nickname", "title", "former"];
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct AliasCollision {
+    pub entry_id: String,
+    pub entry_name: String,
+    pub alias_id: String,
+    pub alias: String,
+    /// Whether the other entry's alias is already marked ambiguous.
+    pub ambiguous: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct Alias {
+    pub id: String,
+    pub entry_id: String,
+    pub alias: String,
+    pub kind: String,
+    pub case_sensitive: bool,
+    pub ambiguous: bool,
+    /// Other entries in the world with the same alias (case-insensitive).
+    pub collisions: Vec<AliasCollision>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct EntrySummary {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub entry_type: String,
+    pub name: String,
+    pub slug: String,
+    pub subtype: Option<String>,
+    pub summary: Option<String>,
+    pub parent_id: Option<String>,
+    /// Number of this entry's aliases that collide with another entry's.
+    pub collision_count: i64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct Entry {
+    #[serde(flatten)]
+    pub summary: EntrySummary,
+    pub world_id: String,
+    /// Infobox fields (JSON object).
+    pub fields: Value,
+    /// TipTap JSON, serialized.
+    pub body: String,
+    pub notes: String,
+    pub aliases: Vec<Alias>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct EntryUpdate {
+    pub name: Option<String>,
+    #[serde(rename = "type")]
+    pub entry_type: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub subtype: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub summary: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub parent_id: Option<Option<String>>,
+    pub fields: Option<Value>,
+    pub body: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct AliasUpdate {
+    pub alias: Option<String>,
+    pub kind: Option<String>,
+    pub case_sensitive: Option<bool>,
+    pub ambiguous: Option<bool>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct Appearance {
+    pub chapter_id: String,
+    pub book_id: String,
+    pub book_title: String,
+    pub kind: String,
+    pub number_label: Option<String>,
+    pub title: String,
+    pub position: i64,
+    pub mention_count: i64,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct ChapterEntryMention {
+    pub entry_id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub entry_type: String,
+    pub slug: String,
+    pub mention_count: i64,
+    pub first_offset: Option<i64>,
+}
+
+// ---------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------
+
+fn check_type(t: &str) -> DbResult<()> {
+    if ENTRY_TYPES.contains(&t) { Ok(()) } else { Err(DbError::Invalid(format!("unknown entry type '{t}'"))) }
+}
+
+fn check_alias_kind(k: &str) -> DbResult<()> {
+    if ALIAS_KINDS.contains(&k) { Ok(()) } else { Err(DbError::Invalid(format!("unknown alias kind '{k}'"))) }
+}
+
+fn clean_name(s: &str, what: &str) -> DbResult<String> {
+    let t = s.trim();
+    if t.is_empty() {
+        return Err(DbError::Invalid(format!("{what} can't be empty")));
+    }
+    Ok(t.to_string())
+}
+
+fn clean_opt(s: Option<String>) -> Option<String> {
+    s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+pub fn slugify(name: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for c in name.chars() {
+        if c.is_alphanumeric() {
+            out.extend(c.to_lowercase());
+            dash = false;
+        } else if !out.is_empty() && !dash && !matches!(c, '\'' | '\u{2019}') {
+            out.push('-');
+            dash = true;
+        }
+    }
+    let out = out.trim_end_matches('-').to_string();
+    if out.is_empty() { "entry".to_string() } else { out }
+}
+
+/// A slug is taken if another entry uses it, or another entry once did.
+fn slug_taken(conn: &Connection, world_id: &str, slug: &str, exclude: Option<&str>) -> DbResult<bool> {
+    let ex = exclude.unwrap_or("");
+    let a: i64 = conn.query_row(
+        "SELECT count(*) FROM entries WHERE world_id=?1 AND slug=?2 AND id<>?3",
+        params![world_id, slug, ex],
+        |r| r.get(0),
+    )?;
+    let b: i64 = conn.query_row(
+        "SELECT count(*) FROM slug_redirects WHERE world_id=?1 AND old_slug=?2 AND entry_id<>?3",
+        params![world_id, slug, ex],
+        |r| r.get(0),
+    )?;
+    Ok(a + b > 0)
+}
+
+pub fn unique_slug(conn: &Connection, world_id: &str, name: &str, exclude: Option<&str>) -> DbResult<String> {
+    let base = slugify(name);
+    let mut candidate = base.clone();
+    let mut n = 2;
+    while slug_taken(conn, world_id, &candidate, exclude)? {
+        candidate = format!("{base}-{n}");
+        n += 1;
+    }
+    Ok(candidate)
+}
+
+fn entry_world(conn: &Connection, entry_id: &str) -> DbResult<String> {
+    conn.query_row("SELECT world_id FROM entries WHERE id=?1", [entry_id], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("entry {entry_id}")))
+}
+
+fn validate_doc_string(s: &str, what: &str) -> DbResult<()> {
+    let v: Value = serde_json::from_str(s)?;
+    let ok = v.as_object().is_some_and(|o| o.is_empty()) || v.get("type").and_then(Value::as_str) == Some("doc");
+    if ok { Ok(()) } else { Err(DbError::Invalid(format!("{what} must be a TipTap 'doc' node"))) }
+}
+
+fn check_parent(conn: &Connection, id: &str, world_id: &str, parent: &str) -> DbResult<()> {
+    if parent == id {
+        return Err(DbError::Invalid("An entry can't be its own parent.".into()));
+    }
+    let pw = entry_world(conn, parent)?;
+    if pw != world_id {
+        return Err(DbError::Invalid("Parent must be in the same world.".into()));
+    }
+    let mut cur = parent.to_string();
+    for _ in 0..10_000 {
+        let next: Option<String> =
+            conn.query_row("SELECT parent_id FROM entries WHERE id=?1", [&cur], |r| r.get(0)).optional()?.flatten();
+        match next {
+            Some(n) if n == id => {
+                return Err(DbError::Invalid("That would make the hierarchy a loop.".into()));
+            }
+            Some(n) => cur = n,
+            None => return Ok(()),
+        }
+    }
+    Err(DbError::Invalid("Parent chain is too deep.".into()))
+}
+
+struct AliasRow {
+    id: String,
+    entry_id: String,
+    entry_name: String,
+    alias: String,
+    kind: String,
+    case_sensitive: bool,
+    ambiguous: bool,
+}
+
+fn world_alias_rows(conn: &Connection, world_id: &str) -> DbResult<Vec<AliasRow>> {
+    let mut st = conn.prepare(
+        "SELECT a.id, a.entry_id, e.name, a.alias, a.kind, a.case_sensitive, a.ambiguous
+         FROM aliases a JOIN entries e ON e.id = a.entry_id WHERE e.world_id = ?1
+         ORDER BY (a.kind='primary') DESC, a.alias COLLATE NOCASE",
+    )?;
+    let rows = st.query_map([world_id], |r| {
+        Ok(AliasRow {
+            id: r.get(0)?,
+            entry_id: r.get(1)?,
+            entry_name: r.get(2)?,
+            alias: r.get(3)?,
+            kind: r.get(4)?,
+            case_sensitive: r.get::<_, i64>(5)? != 0,
+            ambiguous: r.get::<_, i64>(6)? != 0,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// lowercased alias -> every alias row in the world with that text
+fn collision_index(rows: &[AliasRow]) -> HashMap<String, Vec<&AliasRow>> {
+    let mut m: HashMap<String, Vec<&AliasRow>> = HashMap::new();
+    for r in rows {
+        m.entry(r.alias.trim().to_lowercase()).or_default().push(r);
+    }
+    m
+}
+
+fn collisions_for(idx: &HashMap<String, Vec<&AliasRow>>, a: &AliasRow) -> Vec<AliasCollision> {
+    idx.get(&a.alias.trim().to_lowercase())
+        .map(|v| {
+            v.iter()
+                .filter(|o| o.entry_id != a.entry_id)
+                .map(|o| AliasCollision {
+                    entry_id: o.entry_id.clone(),
+                    entry_name: o.entry_name.clone(),
+                    alias_id: o.id.clone(),
+                    alias: o.alias.clone(),
+                    ambiguous: o.ambiguous,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+const SUMMARY_COLS: &str = "id, type, name, slug, subtype, summary, parent_id";
+
+fn row_summary(r: &rusqlite::Row) -> rusqlite::Result<EntrySummary> {
+    Ok(EntrySummary {
+        id: r.get(0)?,
+        entry_type: r.get(1)?,
+        name: r.get(2)?,
+        slug: r.get(3)?,
+        subtype: r.get(4)?,
+        summary: r.get(5)?,
+        parent_id: r.get(6)?,
+        collision_count: 0,
+    })
+}
+
+// ---------------------------------------------------------------
+// Entries
+// ---------------------------------------------------------------
+
+pub fn create_entry(conn: &Connection, world_id: &str, entry_type: &str, name: &str) -> DbResult<Entry> {
+    check_type(entry_type)?;
+    let name = clean_name(name, "Name")?;
+    let exists: i64 = conn.query_row("SELECT count(*) FROM worlds WHERE id=?1", [world_id], |r| r.get(0))?;
+    if exists == 0 {
+        return Err(DbError::NotFound(format!("world {world_id}")));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let (id, ts) = (new_id(), now());
+    let slug = unique_slug(&tx, world_id, &name, None)?;
+    tx.execute(
+        "INSERT INTO entries (id, world_id, type, name, slug, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?6)",
+        params![id, world_id, entry_type, name, slug, ts],
+    )?;
+    tx.execute(
+        "INSERT INTO aliases (id, entry_id, alias, kind) VALUES (?1,?2,?3,'primary')",
+        params![new_id(), id, name],
+    )?;
+    mentions::rescan_world(&tx, world_id)?;
+    tx.commit()?;
+    get_entry(conn, &id)
+}
+
+pub fn get_entry(conn: &Connection, id: &str) -> DbResult<Entry> {
+    let (mut summary, world_id, fields, body, notes, updated_at) = conn
+        .query_row(
+            &format!("SELECT {SUMMARY_COLS}, world_id, fields, body, notes, updated_at FROM entries WHERE id=?1"),
+            [id],
+            |r| Ok((row_summary(r)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?, r.get(9)?, r.get(10)?, r.get(11)?)),
+        )
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("entry {id}")))?;
+    let rows = world_alias_rows(conn, &world_id)?;
+    let idx = collision_index(&rows);
+    let aliases: Vec<Alias> = rows
+        .iter()
+        .filter(|a| a.entry_id == id)
+        .map(|a| Alias {
+            id: a.id.clone(),
+            entry_id: a.entry_id.clone(),
+            alias: a.alias.clone(),
+            kind: a.kind.clone(),
+            case_sensitive: a.case_sensitive,
+            ambiguous: a.ambiguous,
+            collisions: collisions_for(&idx, a),
+        })
+        .collect();
+    summary.collision_count = aliases.iter().filter(|a| !a.collisions.is_empty()).count() as i64;
+    let fields = serde_json::from_str(&fields).unwrap_or(Value::Object(Default::default()));
+    Ok(Entry { summary, world_id, fields, body, notes, aliases, updated_at })
+}
+
+/// Summary rows only, ordered by name.
+pub fn list_entries(conn: &Connection, world_id: &str, entry_type: Option<&str>) -> DbResult<Vec<EntrySummary>> {
+    if let Some(t) = entry_type {
+        check_type(t)?;
+    }
+    let mut st = conn.prepare(&format!(
+        "SELECT {SUMMARY_COLS} FROM entries WHERE world_id=?1 AND (?2 IS NULL OR type=?2) ORDER BY name COLLATE NOCASE, id"
+    ))?;
+    let mut out: Vec<EntrySummary> = st.query_map(params![world_id, entry_type], row_summary)?.collect::<Result<_, _>>()?;
+    let rows = world_alias_rows(conn, world_id)?;
+    let idx = collision_index(&rows);
+    let mut per_entry: HashMap<&str, i64> = HashMap::new();
+    for a in &rows {
+        if idx.get(&a.alias.trim().to_lowercase()).is_some_and(|v| v.iter().any(|o| o.entry_id != a.entry_id)) {
+            *per_entry.entry(a.entry_id.as_str()).or_insert(0) += 1;
+        }
+    }
+    for e in &mut out {
+        e.collision_count = per_entry.get(e.id.as_str()).copied().unwrap_or(0);
+    }
+    Ok(out)
+}
+
+pub fn update_entry(conn: &Connection, id: &str, u: EntryUpdate) -> DbResult<Entry> {
+    let cur = get_entry(conn, id)?;
+    let world_id = cur.world_id.clone();
+    let tx = conn.unchecked_transaction()?;
+
+    let name = match &u.name {
+        Some(n) => clean_name(n, "Name")?,
+        None => cur.summary.name.clone(),
+    };
+    let renamed = name != cur.summary.name;
+    let mut slug = cur.summary.slug.clone();
+    if renamed {
+        let new_slug = unique_slug(&tx, &world_id, &name, Some(id))?;
+        if new_slug != slug {
+            tx.execute(
+                "INSERT OR REPLACE INTO slug_redirects (world_id, old_slug, entry_id) VALUES (?1,?2,?3)",
+                params![world_id, slug, id],
+            )?;
+            // a live slug always wins over a redirect of our own
+            tx.execute("DELETE FROM slug_redirects WHERE world_id=?1 AND old_slug=?2", params![world_id, new_slug])?;
+            slug = new_slug;
+        }
+        // keep the primary alias in step with the name
+        tx.execute("DELETE FROM aliases WHERE entry_id=?1 AND alias=?2 AND kind<>'primary'", params![id, name])?;
+        let n = tx.execute("UPDATE aliases SET alias=?1 WHERE entry_id=?2 AND kind='primary'", params![name, id])?;
+        if n == 0 {
+            tx.execute("INSERT INTO aliases (id, entry_id, alias, kind) VALUES (?1,?2,?3,'primary')", params![new_id(), id, name])?;
+        }
+    }
+    let entry_type = match &u.entry_type {
+        Some(t) => {
+            check_type(t)?;
+            t.clone()
+        }
+        None => cur.summary.entry_type.clone(),
+    };
+    let subtype = match u.subtype {
+        Some(v) => clean_opt(v),
+        None => cur.summary.subtype.clone(),
+    };
+    let summary = match u.summary {
+        Some(v) => clean_opt(v),
+        None => cur.summary.summary.clone(),
+    };
+    let parent_id = match u.parent_id {
+        Some(Some(p)) => {
+            check_parent(&tx, id, &world_id, &p)?;
+            Some(p)
+        }
+        Some(None) => None,
+        None => cur.summary.parent_id.clone(),
+    };
+    let fields = match u.fields {
+        Some(f) => {
+            if !f.is_object() {
+                return Err(DbError::Invalid("fields must be a JSON object".into()));
+            }
+            f
+        }
+        None => cur.fields.clone(),
+    };
+    let body = match u.body {
+        Some(b) => {
+            validate_doc_string(&b, "body")?;
+            b
+        }
+        None => cur.body.clone(),
+    };
+    let notes = match u.notes {
+        Some(n) => {
+            validate_doc_string(&n, "notes")?;
+            n
+        }
+        None => cur.notes.clone(),
+    };
+    tx.execute(
+        "UPDATE entries SET name=?1, slug=?2, type=?3, subtype=?4, summary=?5, parent_id=?6, fields=?7, body=?8,
+                notes=?9, updated_at=?10 WHERE id=?11",
+        params![name, slug, entry_type, subtype, summary, parent_id, fields.to_string(), body, notes, now(), id],
+    )?;
+    if renamed {
+        mentions::rescan_world(&tx, &world_id)?;
+    }
+    tx.commit()?;
+    get_entry(conn, id)
+}
+
+/// Deletes an entry; its aliases, mentions and redirects cascade, and children
+/// lose their parent.
+pub fn delete_entry(conn: &Connection, id: &str) -> DbResult<()> {
+    let world_id = entry_world(conn, id)?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM entries WHERE id=?1", [id])?;
+    mentions::rescan_world(&tx, &world_id)?;
+    tx.commit()?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------
+// Aliases
+// ---------------------------------------------------------------
+
+fn alias_entry(conn: &Connection, alias_id: &str) -> DbResult<(String, String, String)> {
+    conn.query_row("SELECT entry_id, kind, alias FROM aliases WHERE id=?1", [alias_id], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    })
+    .optional()?
+    .ok_or_else(|| DbError::NotFound(format!("alias {alias_id}")))
+}
+
+fn alias_has_word(s: &str) -> bool {
+    s.chars().any(char::is_alphanumeric)
+}
+
+fn alias_exists(conn: &Connection, entry_id: &str, alias: &str, except: Option<&str>) -> DbResult<bool> {
+    let n: i64 = conn.query_row(
+        "SELECT count(*) FROM aliases WHERE entry_id=?1 AND alias=?2 AND id<>?3",
+        params![entry_id, alias, except.unwrap_or("")],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
+}
+
+pub fn add_alias(
+    conn: &Connection,
+    entry_id: &str,
+    alias: &str,
+    kind: &str,
+    case_sensitive: bool,
+    ambiguous: bool,
+) -> DbResult<Entry> {
+    check_alias_kind(kind)?;
+    if kind == "primary" {
+        return Err(DbError::Invalid("An entry has exactly one primary alias: its name.".into()));
+    }
+    let alias = clean_name(alias, "Alias")?;
+    if !alias_has_word(&alias) {
+        return Err(DbError::Invalid("An alias needs at least one letter or digit.".into()));
+    }
+    let world_id = entry_world(conn, entry_id)?;
+    if alias_exists(conn, entry_id, &alias, None)? {
+        return Err(DbError::Invalid(format!("This entry already has the alias '{alias}'.")));
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "INSERT INTO aliases (id, entry_id, alias, kind, case_sensitive, ambiguous) VALUES (?1,?2,?3,?4,?5,?6)",
+        params![new_id(), entry_id, alias, kind, case_sensitive as i64, ambiguous as i64],
+    )?;
+    mentions::rescan_world(&tx, &world_id)?;
+    tx.commit()?;
+    get_entry(conn, entry_id)
+}
+
+/// The primary alias is the entry's name: only its flags can change here.
+pub fn update_alias(conn: &Connection, alias_id: &str, u: AliasUpdate) -> DbResult<Entry> {
+    let (entry_id, cur_kind, cur_alias) = alias_entry(conn, alias_id)?;
+    let world_id = entry_world(conn, &entry_id)?;
+    let primary = cur_kind == "primary";
+    let kind = match &u.kind {
+        Some(k) => {
+            check_alias_kind(k)?;
+            if primary && k != "primary" || !primary && k == "primary" {
+                return Err(DbError::Invalid("The primary alias can't be changed to or from another kind.".into()));
+            }
+            k.clone()
+        }
+        None => cur_kind,
+    };
+    let alias = match &u.alias {
+        Some(a) => {
+            let a = clean_name(a, "Alias")?;
+            if primary && a != cur_alias {
+                return Err(DbError::Invalid("Rename the entry to change its primary alias.".into()));
+            }
+            if !alias_has_word(&a) {
+                return Err(DbError::Invalid("An alias needs at least one letter or digit.".into()));
+            }
+            if alias_exists(conn, &entry_id, &a, Some(alias_id))? {
+                return Err(DbError::Invalid(format!("This entry already has the alias '{a}'.")));
+            }
+            a
+        }
+        None => cur_alias,
+    };
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE aliases SET alias=?1, kind=?2,
+             case_sensitive=COALESCE(?3, case_sensitive), ambiguous=COALESCE(?4, ambiguous) WHERE id=?5",
+        params![alias, kind, u.case_sensitive.map(i64::from), u.ambiguous.map(i64::from), alias_id],
+    )?;
+    mentions::rescan_world(&tx, &world_id)?;
+    tx.commit()?;
+    get_entry(conn, &entry_id)
+}
+
+pub fn delete_alias(conn: &Connection, alias_id: &str) -> DbResult<Entry> {
+    let (entry_id, kind, _) = alias_entry(conn, alias_id)?;
+    if kind == "primary" {
+        return Err(DbError::Invalid("The primary alias can't be deleted.".into()));
+    }
+    let world_id = entry_world(conn, &entry_id)?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM aliases WHERE id=?1", [alias_id])?;
+    mentions::rescan_world(&tx, &world_id)?;
+    tx.commit()?;
+    get_entry(conn, &entry_id)
+}
+
+// ---------------------------------------------------------------
+// Mention queries
+// ---------------------------------------------------------------
+
+/// Chapters an entry appears in, in reading order (book order, then position).
+pub fn entry_appearances(conn: &Connection, entry_id: &str) -> DbResult<Vec<Appearance>> {
+    entry_world(conn, entry_id)?;
+    let mut st = conn.prepare(
+        "SELECT c.id, b.id, b.title, c.kind, c.number_label, c.title, c.position, m.mention_count
+         FROM mentions m JOIN chapters c ON c.id = m.chapter_id JOIN books b ON b.id = c.book_id
+         WHERE m.entry_id = ?1 ORDER BY b.series_order, b.created_at, c.position",
+    )?;
+    let rows = st.query_map([entry_id], |r| {
+        Ok(Appearance {
+            chapter_id: r.get(0)?,
+            book_id: r.get(1)?,
+            book_title: r.get(2)?,
+            kind: r.get(3)?,
+            number_label: r.get(4)?,
+            title: r.get(5)?,
+            position: r.get(6)?,
+            mention_count: r.get(7)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Entries present in a chapter (every entry type; filter by `type` in the UI),
+/// in order of first appearance.
+pub fn chapter_characters(conn: &Connection, chapter_id: &str) -> DbResult<Vec<ChapterEntryMention>> {
+    let mut st = conn.prepare(
+        "SELECT e.id, e.name, e.type, e.slug, m.mention_count, m.first_offset
+         FROM mentions m JOIN entries e ON e.id = m.entry_id WHERE m.chapter_id = ?1
+         ORDER BY m.first_offset, e.name COLLATE NOCASE",
+    )?;
+    let rows = st.query_map([chapter_id], |r| {
+        Ok(ChapterEntryMention {
+            entry_id: r.get(0)?,
+            name: r.get(1)?,
+            entry_type: r.get(2)?,
+            slug: r.get(3)?,
+            mention_count: r.get(4)?,
+            first_offset: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+// ---------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::chapters::*;
+    use crate::db::open_in_memory;
+    use serde_json::json;
+
+    fn doc(text: &str) -> String {
+        json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]}).to_string()
+    }
+
+    fn setup() -> (Connection, BookInfo) {
+        let conn = open_in_memory().unwrap();
+        let b = ensure_default_book(&conn).unwrap();
+        (conn, b)
+    }
+
+    fn chapter(conn: &Connection, b: &BookInfo, title: &str, text: &str) -> String {
+        let ch = create_chapter(conn, &b.book_id, "chapter", None, title, None).unwrap();
+        save_chapter_content(conn, &ch.id, &doc(text), 300).unwrap();
+        ch.id
+    }
+
+    fn count_for(conn: &Connection, chapter: &str, entry: &str) -> Option<i64> {
+        conn.query_row(
+            "SELECT mention_count FROM mentions WHERE chapter_id=?1 AND entry_id=?2",
+            [chapter, entry],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap()
+    }
+
+    #[test]
+    fn create_makes_primary_alias_and_unique_slugs() {
+        let (conn, b) = setup();
+        let a = create_entry(&conn, &b.world_id, "character", "Mira Cole").unwrap();
+        assert_eq!(a.summary.slug, "mira-cole");
+        assert_eq!(a.aliases.len(), 1);
+        assert_eq!((a.aliases[0].kind.as_str(), a.aliases[0].alias.as_str()), ("primary", "Mira Cole"));
+        let b2 = create_entry(&conn, &b.world_id, "place", "Mira  Cole!").unwrap();
+        assert_eq!(b2.summary.slug, "mira-cole-2");
+        let b3 = create_entry(&conn, &b.world_id, "item", "mira cole").unwrap();
+        assert_eq!(b3.summary.slug, "mira-cole-3");
+        assert_eq!(create_entry(&conn, &b.world_id, "item", "???").unwrap().summary.slug, "entry");
+        assert_eq!(slugify("Zoë's  Home"), "zoës-home");
+    }
+
+    #[test]
+    fn rejects_bad_type_and_blank_name() {
+        let (conn, b) = setup();
+        assert!(create_entry(&conn, &b.world_id, "monster", "X").is_err());
+        assert!(create_entry(&conn, &b.world_id, "character", "   ").is_err());
+        assert!(create_entry(&conn, "nope", "character", "X").is_err());
+        let e = create_entry(&conn, &b.world_id, "character", "X").unwrap();
+        assert!(update_entry(&conn, &e.summary.id, EntryUpdate { entry_type: Some("zzz".into()), ..Default::default() }).is_err());
+        assert!(update_entry(&conn, &e.summary.id, EntryUpdate { fields: Some(json!([1])), ..Default::default() }).is_err());
+        assert!(update_entry(&conn, &e.summary.id, EntryUpdate { body: Some("{\"type\":\"p\"}".into()), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn list_filters_by_type_and_returns_summaries() {
+        let (conn, b) = setup();
+        create_entry(&conn, &b.world_id, "place", "Zed").unwrap();
+        create_entry(&conn, &b.world_id, "character", "bob").unwrap();
+        create_entry(&conn, &b.world_id, "character", "Alice").unwrap();
+        let all: Vec<_> = list_entries(&conn, &b.world_id, None).unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(all, ["Alice", "bob", "Zed"]);
+        assert_eq!(list_entries(&conn, &b.world_id, Some("character")).unwrap().len(), 2);
+        assert!(list_entries(&conn, &b.world_id, Some("bogus")).is_err());
+    }
+
+    #[test]
+    fn update_fields_and_clearing() {
+        let (conn, b) = setup();
+        let e = create_entry(&conn, &b.world_id, "character", "Mira").unwrap();
+        let u = update_entry(&conn, &e.summary.id, EntryUpdate {
+            subtype: Some(Some(" hero ".into())),
+            summary: Some(Some("A ferrier.".into())),
+            fields: Some(json!({"role":"protagonist"})),
+            notes: Some(doc("secret")),
+            ..Default::default()
+        }).unwrap();
+        assert_eq!(u.summary.subtype.as_deref(), Some("hero"));
+        assert_eq!(u.fields["role"], "protagonist");
+        assert!(u.notes.contains("secret"));
+        let u = update_entry(&conn, &e.summary.id, EntryUpdate { subtype: Some(None), ..Default::default() }).unwrap();
+        assert_eq!(u.summary.subtype, None);
+        assert_eq!(u.summary.summary.as_deref(), Some("A ferrier.")); // untouched
+    }
+
+    #[test]
+    fn rename_syncs_primary_alias_and_writes_redirect() {
+        let (conn, b) = setup();
+        let e = create_entry(&conn, &b.world_id, "character", "Mira").unwrap();
+        add_alias(&conn, &e.summary.id, "Mir", "nickname", false, false).unwrap();
+        let u = update_entry(&conn, &e.summary.id, EntryUpdate { name: Some("Mira Cole".into()), ..Default::default() }).unwrap();
+        assert_eq!(u.summary.slug, "mira-cole");
+        let primary: Vec<_> = u.aliases.iter().filter(|a| a.kind == "primary").collect();
+        assert_eq!(primary.len(), 1);
+        assert_eq!(primary[0].alias, "Mira Cole");
+        assert_eq!(u.aliases.len(), 2);
+        let target: String = conn
+            .query_row("SELECT entry_id FROM slug_redirects WHERE world_id=?1 AND old_slug='mira'", [&b.world_id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(target, e.summary.id);
+        // old slug is reserved: a new "Mira" doesn't take it
+        let other = create_entry(&conn, &b.world_id, "character", "Mira").unwrap();
+        assert_eq!(other.summary.slug, "mira-2");
+        // case-only rename keeps the slug and writes no redirect
+        let n_before: i64 = conn.query_row("SELECT count(*) FROM slug_redirects", [], |r| r.get(0)).unwrap();
+        update_entry(&conn, &e.summary.id, EntryUpdate { name: Some("MIRA COLE".into()), ..Default::default() }).unwrap();
+        let n_after: i64 = conn.query_row("SELECT count(*) FROM slug_redirects", [], |r| r.get(0)).unwrap();
+        assert_eq!(n_before, n_after);
+    }
+
+    #[test]
+    fn rename_onto_existing_secondary_alias_text_is_deduped() {
+        let (conn, b) = setup();
+        let e = create_entry(&conn, &b.world_id, "character", "Mira").unwrap();
+        add_alias(&conn, &e.summary.id, "Lady Cole", "title", false, false).unwrap();
+        let u = update_entry(&conn, &e.summary.id, EntryUpdate { name: Some("Lady Cole".into()), ..Default::default() }).unwrap();
+        assert_eq!(u.aliases.len(), 1);
+        assert_eq!(u.aliases[0].kind, "primary");
+    }
+
+    #[test]
+    fn rename_back_reclaims_old_slug() {
+        let (conn, b) = setup();
+        let e = create_entry(&conn, &b.world_id, "character", "Mira").unwrap();
+        update_entry(&conn, &e.summary.id, EntryUpdate { name: Some("Kay".into()), ..Default::default() }).unwrap();
+        let u = update_entry(&conn, &e.summary.id, EntryUpdate { name: Some("Mira".into()), ..Default::default() }).unwrap();
+        assert_eq!(u.summary.slug, "mira");
+        let n: i64 = conn.query_row("SELECT count(*) FROM slug_redirects WHERE old_slug='mira'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn parent_cycles_are_rejected() {
+        let (conn, b) = setup();
+        let a = create_entry(&conn, &b.world_id, "place", "Region").unwrap().summary.id;
+        let c = create_entry(&conn, &b.world_id, "place", "City").unwrap().summary.id;
+        let d = create_entry(&conn, &b.world_id, "place", "District").unwrap().summary.id;
+        let set = |id: &str, p: Option<&str>| {
+            update_entry(&conn, id, EntryUpdate { parent_id: Some(p.map(String::from)), ..Default::default() })
+        };
+        set(&c, Some(&a)).unwrap();
+        set(&d, Some(&c)).unwrap();
+        assert!(set(&a, Some(&a)).is_err());
+        assert!(set(&a, Some(&c)).is_err());
+        assert!(set(&a, Some(&d)).is_err());
+        assert_eq!(get_entry(&conn, &a).unwrap().summary.parent_id, None);
+        assert!(set(&d, Some("missing")).is_err());
+        set(&d, None).unwrap();
+        set(&a, Some(&d)).unwrap(); // fine now
+        // deleting a parent orphans children
+        delete_entry(&conn, &d).unwrap();
+        assert_eq!(get_entry(&conn, &a).unwrap().summary.parent_id, None);
+    }
+
+    #[test]
+    fn alias_crud_and_primary_protection() {
+        let (conn, b) = setup();
+        let e = create_entry(&conn, &b.world_id, "character", "Mira").unwrap();
+        let id = &e.summary.id;
+        let primary = e.aliases[0].id.clone();
+        assert!(delete_alias(&conn, &primary).is_err());
+        assert!(add_alias(&conn, id, "X", "primary", false, false).is_err());
+        assert!(add_alias(&conn, id, "X", "bogus", false, false).is_err());
+        assert!(add_alias(&conn, id, "  ", "alias", false, false).is_err());
+        assert!(add_alias(&conn, id, "!!", "alias", false, false).is_err());
+        let e = add_alias(&conn, id, "Miri", "nickname", false, false).unwrap();
+        assert!(add_alias(&conn, id, "Miri", "alias", false, false).is_err());
+        let miri = e.aliases.iter().find(|a| a.alias == "Miri").unwrap().id.clone();
+        let e = update_alias(&conn, &miri, AliasUpdate { case_sensitive: Some(true), ambiguous: Some(true), kind: Some("title".into()), ..Default::default() }).unwrap();
+        let a = e.aliases.iter().find(|a| a.id == miri).unwrap();
+        assert!((a.case_sensitive, a.ambiguous, a.kind.as_str()) == (true, true, "title"));
+        // primary: flags only
+        assert!(update_alias(&conn, &primary, AliasUpdate { alias: Some("Other".into()), ..Default::default() }).is_err());
+        assert!(update_alias(&conn, &primary, AliasUpdate { kind: Some("alias".into()), ..Default::default() }).is_err());
+        assert!(update_alias(&conn, &miri, AliasUpdate { kind: Some("primary".into()), ..Default::default() }).is_err());
+        update_alias(&conn, &primary, AliasUpdate { case_sensitive: Some(true), ..Default::default() }).unwrap();
+        // duplicate text via edit
+        add_alias(&conn, id, "Mi", "alias", false, false).unwrap();
+        assert!(update_alias(&conn, &miri, AliasUpdate { alias: Some("Mi".into()), ..Default::default() }).is_err());
+        let e = delete_alias(&conn, &miri).unwrap();
+        assert!(e.aliases.iter().all(|a| a.id != miri));
+        assert_eq!(delete_alias(&conn, "nope").is_err(), true);
+    }
+
+    #[test]
+    fn alias_collisions_are_flagged_case_insensitively_and_not_auto_ambiguous() {
+        let (conn, b) = setup();
+        let a = create_entry(&conn, &b.world_id, "character", "Mara").unwrap();
+        let c = create_entry(&conn, &b.world_id, "character", "Marcus").unwrap();
+        assert_eq!(get_entry(&conn, &a.summary.id).unwrap().summary.collision_count, 0);
+        let c = add_alias(&conn, &c.summary.id, "mara", "nickname", false, false).unwrap();
+        assert_eq!(c.summary.collision_count, 1);
+        let nick = c.aliases.iter().find(|x| x.alias == "mara").unwrap();
+        assert_eq!(nick.collisions.len(), 1);
+        assert_eq!(nick.collisions[0].entry_name, "Mara");
+        assert!(!nick.ambiguous && !nick.collisions[0].ambiguous); // author's choice
+        let a = get_entry(&conn, &a.summary.id).unwrap();
+        assert_eq!(a.aliases[0].collisions[0].entry_name, "Marcus");
+        let list = list_entries(&conn, &b.world_id, None).unwrap();
+        assert!(list.iter().all(|e| e.collision_count == 1));
+        // same entry twice is not a collision
+        let a = add_alias(&conn, &a.summary.id, "MARA", "alias", false, false).unwrap();
+        assert_eq!(a.aliases.iter().find(|x| x.alias == "MARA").unwrap().collisions.len(), 1);
+        // resolving: delete the nickname
+        let c = delete_alias(&conn, &nick.id).unwrap();
+        assert_eq!(c.summary.collision_count, 0);
+    }
+
+    #[test]
+    fn saving_a_chapter_updates_mentions() {
+        let (conn, b) = setup();
+        let mira = create_entry(&conn, &b.world_id, "character", "Mira").unwrap().summary.id;
+        let ch = create_chapter(&conn, &b.book_id, "chapter", None, "One", None).unwrap().id;
+        assert_eq!(count_for(&conn, &ch, &mira), None);
+        save_chapter_content(&conn, &ch, &doc("Mira ran. Mira's boat sank."), 300).unwrap();
+        assert_eq!(count_for(&conn, &ch, &mira), Some(2));
+        save_chapter_content(&conn, &ch, &doc("Nobody here."), 300).unwrap();
+        assert_eq!(count_for(&conn, &ch, &mira), None);
+        save_chapter_content(&conn, &ch, &doc("Hi Mira"), 300).unwrap();
+        let first: i64 = conn.query_row("SELECT first_offset FROM mentions WHERE chapter_id=?1", [&ch], |r| r.get(0)).unwrap();
+        assert_eq!(first, 3);
+    }
+
+    #[test]
+    fn alias_and_entry_changes_rescan_all_chapters() {
+        let (conn, b) = setup();
+        let c1 = chapter(&conn, &b, "One", "The Ferrywoman waited. Mira came.");
+        let c2 = chapter(&conn, &b, "Two", "Ferry. The Ferrywoman left.");
+        let mira = create_entry(&conn, &b.world_id, "character", "Mira").unwrap();
+        assert_eq!(count_for(&conn, &c1, &mira.summary.id), Some(1)); // creation rescans
+        assert_eq!(count_for(&conn, &c2, &mira.summary.id), None);
+        let e = add_alias(&conn, &mira.summary.id, "the Ferrywoman", "title", false, false).unwrap();
+        assert_eq!(count_for(&conn, &c1, &mira.summary.id), Some(2));
+        assert_eq!(count_for(&conn, &c2, &mira.summary.id), Some(1));
+        // appearances: reading order with counts
+        let ap = entry_appearances(&conn, &mira.summary.id).unwrap();
+        assert_eq!(ap.iter().map(|a| (a.title.as_str(), a.mention_count)).collect::<Vec<_>>(), [("One", 2), ("Two", 1)]);
+        let ch = chapter_characters(&conn, &c1).unwrap();
+        assert_eq!((ch[0].name.as_str(), ch[0].mention_count), ("Mira", 2));
+        // edit alias to case-sensitive: "The" at start no longer matches lowercase "the"
+        let al = e.aliases.iter().find(|a| a.alias == "the Ferrywoman").unwrap().id.clone();
+        update_alias(&conn, &al, AliasUpdate { case_sensitive: Some(true), ..Default::default() }).unwrap();
+        assert_eq!(count_for(&conn, &c1, &mira.summary.id), Some(1));
+        // ambiguous: not counted any more
+        update_alias(&conn, &al, AliasUpdate { case_sensitive: Some(false), ambiguous: Some(true), ..Default::default() }).unwrap();
+        assert_eq!(count_for(&conn, &c1, &mira.summary.id), Some(1));
+        assert_eq!(count_for(&conn, &c2, &mira.summary.id), None);
+        // delete alias
+        delete_alias(&conn, &al).unwrap();
+        assert_eq!(count_for(&conn, &c1, &mira.summary.id), Some(1));
+        // rename entry: old name stops matching, new one does
+        update_entry(&conn, &mira.summary.id, EntryUpdate { name: Some("Ferry".into()), ..Default::default() }).unwrap();
+        assert_eq!(count_for(&conn, &c1, &mira.summary.id), None);
+        assert_eq!(count_for(&conn, &c2, &mira.summary.id), Some(1));
+        // delete entry cascades
+        delete_entry(&conn, &mira.summary.id).unwrap();
+        let n: i64 = conn.query_row("SELECT count(*) FROM mentions", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn appearances_follow_book_then_chapter_order() {
+        let (conn, b) = setup();
+        let c1 = chapter(&conn, &b, "One", "Mira");
+        let c2 = chapter(&conn, &b, "Two", "Mira Mira");
+        let mira = create_entry(&conn, &b.world_id, "character", "Mira").unwrap().summary.id;
+        reorder_chapters(&conn, &b.book_id, &[c2.clone(), c1.clone()]).unwrap();
+        // second book earlier in the series than the first
+        conn.execute(
+            "INSERT INTO books (id, world_id, title, series_order, created_at, updated_at) VALUES ('b0', ?1, 'Prequel', 0, 'x', 'x')",
+            [&b.world_id],
+        ).unwrap();
+        let p = create_chapter(&conn, "b0", "prologue", None, "Pro", None).unwrap().id;
+        save_chapter_content(&conn, &p, &doc("Mira"), 300).unwrap();
+        let ap = entry_appearances(&conn, &mira).unwrap();
+        assert_eq!(ap.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), ["Pro", "Two", "One"]);
+        assert_eq!(ap[0].book_title, "Prequel");
+        assert!(entry_appearances(&conn, "missing").is_err());
+    }
+
+    #[test]
+    fn ambiguous_review_list_reports_candidates_and_chapters() {
+        let (conn, b) = setup();
+        let c1 = chapter(&conn, &b, "One", "Mara spoke. Mara left.");
+        let c2 = chapter(&conn, &b, "Two", "Then Mara's hat. Nothing else.");
+        let a = create_entry(&conn, &b.world_id, "character", "Mara Vey").unwrap();
+        let x = create_entry(&conn, &b.world_id, "character", "Mara Holt").unwrap();
+        add_alias(&conn, &a.summary.id, "Mara", "nickname", false, true).unwrap();
+        add_alias(&conn, &x.summary.id, "Mara", "nickname", false, true).unwrap();
+        // not counted
+        assert_eq!(count_for(&conn, &c1, &a.summary.id), None);
+        let list = mentions::ambiguous_review_list(&conn, &b.world_id).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].alias.as_str(), list[0].total_count), ("mara", 3));
+        let names: Vec<_> = list[0].candidates.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Mara Holt", "Mara Vey"]);
+        assert_eq!(list[0].chapters.iter().map(|c| (c.title.as_str(), c.count)).collect::<Vec<_>>(), [("One", 2), ("Two", 1)]);
+        let per = mentions::chapter_ambiguous(&conn, &c2).unwrap();
+        assert_eq!((per[0].alias.as_str(), per[0].count), ("mara", 1));
+        // resolve by un-flagging one: it then counts, and the list shrinks accordingly
+        let al = get_entry(&conn, &a.summary.id).unwrap().aliases.into_iter().find(|a| a.alias == "Mara").unwrap();
+        update_alias(&conn, &al.id, AliasUpdate { ambiguous: Some(false), ..Default::default() }).unwrap();
+        assert_eq!(count_for(&conn, &c1, &a.summary.id), Some(2));
+    }
+
+    #[test]
+    fn import_commit_scans_new_chapters() {
+        use crate::import::commit::{commit_import, ImportChapter};
+        let (conn, b) = setup();
+        let mira = create_entry(&conn, &b.world_id, "character", "Mira").unwrap().summary.id;
+        commit_import(&conn, &b.book_id, "m.docx", "docx", false, vec![ImportChapter {
+            kind: "chapter".into(), number_label: Some("1".into()), title: "A".into(), confidence: None,
+            content: serde_json::from_str(&doc("Mira, Mira, Mira")).unwrap(),
+        }]).unwrap();
+        let n: i64 = conn.query_row("SELECT mention_count FROM mentions WHERE entry_id=?1", [&mira], |r| r.get(0)).unwrap();
+        assert_eq!(n, 3);
+    }
+}

@@ -1,0 +1,310 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { data } from '$lib/data';
+  import { manuscript } from '$lib/stores/manuscript.svelte';
+  import Editor from '$lib/components/Editor.svelte';
+  import { templateFor, fieldText, withField } from '$lib/templates';
+  import { ENTRY_TYPES, chapterRefLabel, collisionMessage } from '$lib/world';
+  import type { AliasKind, AliasUpdate, Appearance, Entry, EntrySummary, EntryType, EntryUpdate } from '$lib/types';
+
+  let {
+    entryId,
+    allEntries,
+    onchanged,
+    ondeleted
+  }: {
+    entryId: string;
+    allEntries: EntrySummary[];
+    /** Called after any change that may affect the list (name, type, collisions). */
+    onchanged: () => void;
+    ondeleted: () => void;
+  } = $props();
+
+  const KINDS: AliasKind[] = ['alias', 'nickname', 'title', 'former'];
+
+  let entry = $state<Entry | null>(null);
+  let appearances = $state<Appearance[]>([]);
+  let error = $state<string | null>(null);
+  let tab = $state<'notes' | 'body'>('notes');
+  let confirmDelete = $state(false);
+
+  let newAlias = $state('');
+  let newKind = $state<AliasKind>('alias');
+  let newCase = $state(false);
+  let newAmbiguous = $state(false);
+
+  let pending: { field: 'notes' | 'body'; json: string } | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const template = $derived(entry ? templateFor(entry.type) : null);
+  const parentOptions = $derived(allEntries.filter((e) => e.id !== entryId));
+
+  async function load() {
+    try {
+      entry = await data.getEntry(entryId);
+      appearances = await data.entryAppearances(entryId);
+    } catch (e) {
+      error = String(e);
+    }
+  }
+  onMount(load);
+
+  async function flush() {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    const p = pending;
+    pending = null;
+    if (!p) return;
+    try {
+      const e = await data.updateEntry(entryId, { [p.field]: p.json });
+      if (entry) entry[p.field] = e[p.field];
+    } catch (err) {
+      error = String(err);
+    }
+  }
+  onDestroy(() => void flush());
+
+  function queue(field: 'notes' | 'body', json: string) {
+    pending = { field, json };
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => void flush(), 800);
+  }
+
+  async function switchTab(t: 'notes' | 'body') {
+    await flush();
+    tab = t;
+  }
+
+  /** Runs an update and refreshes derived views. */
+  async function apply(fn: () => Promise<Entry>, refreshAppearances = false) {
+    error = null;
+    try {
+      entry = await fn();
+      if (refreshAppearances) appearances = await data.entryAppearances(entryId);
+      onchanged();
+    } catch (e) {
+      error = String(e);
+      // resync so inputs don't show a rejected value
+      try { entry = await data.getEntry(entryId); } catch {}
+    }
+  }
+
+  const update = (u: EntryUpdate, refresh = false) => apply(() => data.updateEntry(entryId, u), refresh);
+
+  function textInput(field: 'name' | 'subtype' | 'summary', e: Event) {
+    const v = (e.currentTarget as HTMLInputElement | HTMLTextAreaElement).value;
+    if (field === 'name') {
+      if (v.trim() === entry?.name) return;
+      void update({ name: v }, true);
+    } else {
+      void update({ [field]: v.trim() === '' ? null : v });
+    }
+  }
+
+  function fieldInput(key: string, e: Event) {
+    if (!entry) return;
+    const v = (e.currentTarget as HTMLInputElement | HTMLTextAreaElement).value;
+    void update({ fields: withField(entry.fields, key, v) });
+  }
+
+  const alias = (id: string, u: AliasUpdate) => apply(() => data.updateAlias(id, u), true);
+
+  async function addAlias(e: SubmitEvent) {
+    e.preventDefault();
+    if (!newAlias.trim()) return;
+    await apply(() => data.addAlias(entryId, newAlias, newKind, newCase, newAmbiguous), true);
+    if (!error) { newAlias = ''; newCase = false; newAmbiguous = false; newKind = 'alias'; }
+  }
+
+  async function remove() {
+    try {
+      await flush();
+      await data.deleteEntry(entryId);
+      ondeleted();
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  async function openChapter(id: string) {
+    await manuscript.open(id);
+    await goto('/write');
+  }
+</script>
+
+{#if entry}
+  <article aria-label="Entry: {entry.name}">
+    {#if error}<div class="err" role="alert">{error}</div>{/if}
+
+    <div class="row">
+      <label class="grow">Name
+        <input value={entry.name} onchange={(e) => textInput('name', e)} required />
+      </label>
+      <label>Type
+        <select value={entry.type} onchange={(e) => update({ type: e.currentTarget.value as EntryType })}>
+          {#each ENTRY_TYPES as t}<option value={t.type}>{t.label}</option>{/each}
+        </select>
+      </label>
+      <label>Subtype
+        <input value={entry.subtype ?? ''} onchange={(e) => textInput('subtype', e)} placeholder="e.g. city, house" />
+      </label>
+    </div>
+
+    <label class="block">Summary
+      <textarea rows="2" value={entry.summary ?? ''} onchange={(e) => textInput('summary', e)}
+                placeholder="One or two sentences for lists and the wiki."></textarea>
+    </label>
+
+    <label class="block">Parent
+      <select value={entry.parent_id ?? ''}
+              onchange={(e) => update({ parent_id: e.currentTarget.value || null })}>
+        <option value="">None</option>
+        {#each parentOptions as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+      </select>
+    </label>
+
+    {#if template}
+      <fieldset class="infobox">
+        <legend>{template.name} details</legend>
+        {#each template.fields as f (f.key)}
+          <label class="block">{f.label}
+            {#if f.kind === 'longtext'}
+              <textarea rows="2" value={fieldText(entry.fields, f.key)} placeholder={f.placeholder}
+                        onchange={(e) => fieldInput(f.key, e)}></textarea>
+            {:else}
+              <input value={fieldText(entry.fields, f.key)} placeholder={f.placeholder}
+                     onchange={(e) => fieldInput(f.key, e)} />
+            {/if}
+          </label>
+        {/each}
+      </fieldset>
+    {/if}
+
+    <section aria-labelledby="aliases-h">
+      <h3 id="aliases-h">Names and aliases</h3>
+      <p class="hint">The scanner counts these in your chapters. Mark an alias ambiguous if more than one character uses it; ambiguous aliases are left out of counts and listed for review.</p>
+      <ul class="aliases">
+        {#each entry.aliases as a (a.id)}
+          <li>
+            <div class="arow">
+              <input aria-label="Alias text" value={a.alias} readonly={a.kind === 'primary'}
+                     title={a.kind === 'primary' ? 'Rename the entry to change its primary alias' : undefined}
+                     onchange={(e) => alias(a.id, { alias: e.currentTarget.value })} />
+              {#if a.kind === 'primary'}
+                <span class="badge">primary</span>
+              {:else}
+                <select aria-label="Alias kind" value={a.kind}
+                        onchange={(e) => alias(a.id, { kind: e.currentTarget.value as AliasKind })}>
+                  {#each KINDS as k}<option value={k}>{k}</option>{/each}
+                </select>
+              {/if}
+              <label class="chk"><input type="checkbox" checked={a.case_sensitive}
+                     onchange={(e) => alias(a.id, { case_sensitive: e.currentTarget.checked })} /> Case-sensitive</label>
+              <label class="chk"><input type="checkbox" checked={a.ambiguous}
+                     onchange={(e) => alias(a.id, { ambiguous: e.currentTarget.checked })} /> Ambiguous</label>
+              <button type="button" disabled={a.kind === 'primary'}
+                      aria-label="Delete alias {a.alias}"
+                      onclick={() => apply(() => data.deleteAlias(a.id), true)}>Delete</button>
+            </div>
+            {#if a.collisions.length}
+              <p class="warn" role="status">
+                <span aria-hidden="true">⚠</span> {collisionMessage([...new Set(a.collisions.map((c) => c.entry_name))])}
+              </p>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+      <form class="arow add" onsubmit={addAlias}>
+        <input aria-label="New alias" bind:value={newAlias} placeholder="Add an alias, e.g. the Ferrywoman" />
+        <select aria-label="New alias kind" bind:value={newKind}>
+          {#each KINDS as k}<option value={k}>{k}</option>{/each}
+        </select>
+        <label class="chk"><input type="checkbox" bind:checked={newCase} /> Case-sensitive</label>
+        <label class="chk"><input type="checkbox" bind:checked={newAmbiguous} /> Ambiguous</label>
+        <button type="submit">Add alias</button>
+      </form>
+    </section>
+
+    <section aria-labelledby="app-h">
+      <h3 id="app-h">Appears in chapters</h3>
+      {#if appearances.length === 0}
+        <p class="hint">Not mentioned yet. Mentions update when you save a chapter.</p>
+      {:else}
+        <ul class="appears">
+          {#each appearances as a (a.chapter_id)}
+            <li>
+              <button type="button" class="link" onclick={() => openChapter(a.chapter_id)}>{chapterRefLabel(a)}</button>
+              <span class="count">{a.mention_count} {a.mention_count === 1 ? 'mention' : 'mentions'}</span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+
+    <section aria-label="Notes and body">
+      <div class="tabs" role="group" aria-label="Rich text">
+        <button type="button" aria-pressed={tab === 'notes'} onclick={() => switchTab('notes')}>Private notes</button>
+        <button type="button" aria-pressed={tab === 'body'} onclick={() => switchTab('body')}>Wiki body</button>
+      </div>
+      {#key tab}
+        <div class="ed">
+          <Editor compact
+                  label={tab === 'notes' ? 'Private notes' : 'Wiki body'}
+                  content={tab === 'notes' ? entry.notes : entry.body}
+                  onchange={(json) => queue(tab, json)} />
+        </div>
+      {/key}
+    </section>
+
+    <section class="danger">
+      {#if confirmDelete}
+        <span>Delete “{entry.name}” and its aliases? This can't be undone.</span>
+        <button type="button" onclick={remove}>Yes, delete</button>
+        <button type="button" onclick={() => (confirmDelete = false)}>Cancel</button>
+      {:else}
+        <button type="button" onclick={() => (confirmDelete = true)}>Delete entry…</button>
+      {/if}
+    </section>
+  </article>
+{:else if error}
+  <div class="err" role="alert">{error}</div>
+{:else}
+  <p class="hint pad">Loading…</p>
+{/if}
+
+<style>
+  article { display: flex; flex-direction: column; gap: 0.9rem; padding: 1rem 1.25rem 3rem; max-width: 52rem; }
+  .row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: end; }
+  .grow { flex: 1; min-width: 10rem; }
+  label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
+  label.block { display: flex; }
+  input:not([type='checkbox']), select, textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
+  textarea { resize: vertical; font-family: inherit; }
+  input[readonly] { color: var(--muted); }
+  button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
+  button:hover:not(:disabled) { background: var(--hover); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  h3 { margin: 0.5rem 0 0.25rem; font-size: 1rem; }
+  .hint { color: var(--muted); font-size: 0.85rem; margin: 0.15rem 0 0.5rem; }
+  .pad { padding: 1rem; }
+  fieldset.infobox { border: 1px solid var(--border); border-radius: 6px; display: flex; flex-direction: column; gap: 0.6rem; }
+  legend { font-size: 0.85rem; padding: 0 0.4rem; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  .aliases li { margin-bottom: 0.5rem; }
+  .arow { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+  .arow > input:not([type='checkbox']) { flex: 1; min-width: 9rem; }
+  .arow.add { margin-top: 0.5rem; }
+  .chk { flex-direction: row; align-items: center; gap: 0.3rem; color: var(--fg); }
+  .badge { font-size: 0.75rem; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--accent-soft); border: 1px solid var(--accent); }
+  .warn { margin: 0.25rem 0 0; padding: 0.35rem 0.6rem; border-left: 3px solid var(--accent); background: var(--accent-soft); font-size: 0.85rem; }
+  .appears li { display: flex; gap: 0.75rem; align-items: baseline; padding: 0.15rem 0; }
+  .link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; text-align: left; }
+  .count { color: var(--muted); font-size: 0.8rem; }
+  .tabs { display: flex; gap: 0.25rem; margin-bottom: 0.4rem; }
+  .tabs button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
+  .ed { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; display: flex; flex-direction: column; }
+  .ed :global(.editor) { border-bottom: none; }
+  .danger { display: flex; gap: 0.5rem; align-items: center; margin-top: 1rem; }
+  .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: 4px; }
+</style>

@@ -1,0 +1,10 @@
+{
+  "type": "character",
+  "name": "Character",
+  "fields": [
+    { "key": "role", "label": "Role", "kind": "text", "placeholder": "Protagonist, mentor, rival…" },
+    { "key": "age", "label": "Age", "kind": "text", "placeholder": "e.g. 34, or “ageless”" },
+    { "key": "goals", "label": "Goals", "kind": "longtext", "placeholder": "What do they want?" },
+    { "key": "first_appearance", "label": "First appearance", "kind": "text", "placeholder": "Chapter or scene" }
+  ]
+}

@@ -1,7 +1,9 @@
 pub mod chapters;
+pub mod entries;
 
 use crate::db::{DbError, DbResult};
 use chapters::*;
+use entries::*;
 use rusqlite::Connection;
 use std::sync::Mutex;
 use tauri::State;
@@ -98,4 +100,75 @@ pub fn commit_import_cmd(
         crate::import::commit::commit_import(c, &book_id, &source_name, &format, tracked_changes_found, chapters)?;
         list_chapters(c, &book_id)
     })
+}
+
+// ---------------------------------------------------------------
+// Entries, aliases, mentions
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn create_entry_cmd(db: State<Db>, world_id: String, entry_type: String, name: String) -> DbResult<Entry> {
+    db.with(|c| create_entry(c, &world_id, &entry_type, &name))
+}
+
+#[tauri::command]
+pub fn get_entry_cmd(db: State<Db>, id: String) -> DbResult<Entry> {
+    db.with(|c| get_entry(c, &id))
+}
+
+#[tauri::command]
+pub fn list_entries_cmd(db: State<Db>, world_id: String, entry_type: Option<String>) -> DbResult<Vec<EntrySummary>> {
+    db.with(|c| list_entries(c, &world_id, entry_type.as_deref()))
+}
+
+#[tauri::command]
+pub fn update_entry_cmd(db: State<Db>, id: String, update: EntryUpdate) -> DbResult<Entry> {
+    db.with(|c| update_entry(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_entry_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| delete_entry(c, &id))
+}
+
+#[tauri::command]
+pub fn add_alias_cmd(
+    db: State<Db>,
+    entry_id: String,
+    alias: String,
+    kind: String,
+    case_sensitive: bool,
+    ambiguous: bool,
+) -> DbResult<Entry> {
+    db.with(|c| add_alias(c, &entry_id, &alias, &kind, case_sensitive, ambiguous))
+}
+
+#[tauri::command]
+pub fn update_alias_cmd(db: State<Db>, id: String, update: AliasUpdate) -> DbResult<Entry> {
+    db.with(|c| update_alias(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_alias_cmd(db: State<Db>, id: String) -> DbResult<Entry> {
+    db.with(|c| delete_alias(c, &id))
+}
+
+#[tauri::command]
+pub fn entry_appearances_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<Appearance>> {
+    db.with(|c| entry_appearances(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn chapter_characters_cmd(db: State<Db>, chapter_id: String) -> DbResult<Vec<ChapterEntryMention>> {
+    db.with(|c| chapter_characters(c, &chapter_id))
+}
+
+#[tauri::command]
+pub fn ambiguous_review_list_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<crate::mentions::AmbiguousReviewItem>> {
+    db.with(|c| crate::mentions::ambiguous_review_list(c, &world_id))
+}
+
+#[tauri::command]
+pub fn chapter_ambiguous_cmd(db: State<Db>, chapter_id: String) -> DbResult<Vec<crate::mentions::ChapterAmbiguous>> {
+    db.with(|c| crate::mentions::chapter_ambiguous(c, &chapter_id))
 }

@@ -1,4 +1,6 @@
 import type {
+  AliasKind, AliasUpdate, AmbiguousReviewItem, Appearance, ChapterAmbiguous, ChapterEntryMention,
+  Entry, EntrySummary, EntryType, EntryUpdate,
   BookInfo, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
@@ -22,4 +24,19 @@ export interface DataAdapter {
   commitImport(args: {
     bookId: string; sourceName: string; format: 'docx' | 'odt'; trackedChangesFound: boolean; chapters: ImportChapterInput[];
   }): Promise<ChapterSummary[]>;
+
+  // ---- Entries, aliases, mentions ----
+  createEntry(worldId: string, type: EntryType, name: string): Promise<Entry>;
+  getEntry(id: string): Promise<Entry>;
+  listEntries(worldId: string, type?: EntryType | null): Promise<EntrySummary[]>;
+  updateEntry(id: string, update: EntryUpdate): Promise<Entry>;
+  deleteEntry(id: string): Promise<void>;
+  /** Alias operations return the refreshed entry (including collision info). */
+  addAlias(entryId: string, alias: string, kind: AliasKind, caseSensitive: boolean, ambiguous: boolean): Promise<Entry>;
+  updateAlias(id: string, update: AliasUpdate): Promise<Entry>;
+  deleteAlias(id: string): Promise<Entry>;
+  entryAppearances(entryId: string): Promise<Appearance[]>;
+  chapterCharacters(chapterId: string): Promise<ChapterEntryMention[]>;
+  ambiguousReviewList(worldId: string): Promise<AmbiguousReviewItem[]>;
+  chapterAmbiguous(chapterId: string): Promise<ChapterAmbiguous[]>;
 }

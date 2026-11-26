@@ -10,8 +10,10 @@
   let {
     content,
     onchange,
-    tabIndent = true
-  }: { content: string; onchange: (json: string) => void; tabIndent?: boolean } = $props();
+    tabIndent = true,
+    label = 'Chapter text',
+    compact = false
+  }: { content: string; onchange: (json: string) => void; tabIndent?: boolean; label?: string; compact?: boolean } = $props();
 
   let el: HTMLDivElement;
   let editor: Editor | undefined;
@@ -42,7 +44,7 @@
         Indent.configure({ enabled: () => tabIndent })
       ],
       editorProps: {
-        attributes: { class: 'prose', 'aria-label': 'Chapter text', spellcheck: 'true' }
+        attributes: { class: 'prose', 'aria-label': label, spellcheck: 'true' }
       },
       onUpdate: ({ editor }) => onchange(JSON.stringify(editor.getJSON())),
       onTransaction: () => tick++
@@ -64,7 +66,7 @@
   <button onclick={() => editor?.chain().focus().insertSceneBreak().run()} aria-label="Scene break">* * *</button>
   <span class="hint">Esc, then Tab to leave the editor</span>
 </div>
-<div class="editor" bind:this={el}></div>
+<div class="editor" class:compact bind:this={el}></div>
 
 <style>
   .toolbar { display: flex; gap: 0.25rem; align-items: center; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--border); background: var(--surface); }
@@ -78,4 +80,6 @@
   .editor :global(.prose p) { margin: 0 0 0.9em; }
   .editor :global(.scene-break) { text-align: center; margin: 1.5em 0; color: var(--muted); letter-spacing: 0.4em; }
   .editor :global(.prose blockquote) { border-left: 3px solid var(--border); margin-left: 0; padding-left: 1rem; color: var(--muted); }
+  .editor.compact { flex: none; padding: 0.75rem; border-bottom: 1px solid var(--border); }
+  .editor.compact :global(.prose) { max-width: none; margin: 0; min-height: 9rem; font-size: 1rem; }
 </style>

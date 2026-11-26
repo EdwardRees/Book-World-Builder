@@ -1,6 +1,7 @@
 mod commands;
 mod db;
 mod import;
+mod mentions;
 
 use commands::*;
 use std::sync::Mutex;
@@ -32,6 +33,18 @@ pub fn run() {
             restore_revision_cmd,
             preview_import_cmd,
             commit_import_cmd,
+            create_entry_cmd,
+            get_entry_cmd,
+            list_entries_cmd,
+            update_entry_cmd,
+            delete_entry_cmd,
+            add_alias_cmd,
+            update_alias_cmd,
+            delete_alias_cmd,
+            entry_appearances_cmd,
+            chapter_characters_cmd,
+            ambiguous_review_list_cmd,
+            chapter_ambiguous_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

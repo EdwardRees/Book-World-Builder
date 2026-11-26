@@ -25,6 +25,7 @@
   <header>
     <strong>{manuscript.book?.title ?? 'WorldForge'}</strong>
     <nav aria-label="Main"><a href="/write" aria-current={page.url.pathname.startsWith('/write') ? 'page' : undefined}>Write</a>
+      <a href="/world" aria-current={page.url.pathname.startsWith('/world') ? 'page' : undefined}>World</a>
       <a href="/import" aria-current={page.url.pathname.startsWith('/import') ? 'page' : undefined}>Import</a></nav>
     <span class="grow"></span>
     <span class="status" aria-live="polite">

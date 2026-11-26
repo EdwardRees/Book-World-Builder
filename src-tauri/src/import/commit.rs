@@ -63,17 +63,22 @@ pub fn commit_import(
     )?;
     let mut pos: i64 = tx.query_row("SELECT COALESCE(MAX(position),0) FROM chapters WHERE book_id=?1", [book_id], |r| r.get(0))?;
     let n = chapters.len();
+    let mut new_ids = Vec::with_capacity(n);
     for c in chapters {
         pos += 1;
+        let cid = new_id();
+        new_ids.push(cid.clone());
         let plain = extract_plain_text(&c.content);
         tx.execute(
             "INSERT INTO chapters (id, book_id, position, kind, number_label, title, content, plain_text, word_count,
                                    import_id, import_confidence, created_at, updated_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)",
-            params![new_id(), book_id, pos, c.kind, c.number_label, c.title, c.content.to_string(), plain,
+            params![cid, book_id, pos, c.kind, c.number_label, c.title, c.content.to_string(), plain,
                     count_words(&plain), import_id, c.confidence, ts],
         )?;
     }
+    let world_id = crate::mentions::world_of_book(&tx, book_id)?;
+    crate::mentions::rescan_chapters(&tx, &world_id, &new_ids)?;
     tx.commit()?;
     Ok(n)
 }

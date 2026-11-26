@@ -62,7 +62,7 @@ pub struct ChapterMeta {
 }
 
 /// Distinguishes a missing field (None) from an explicit null (Some(None)).
-fn double_option<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+pub(crate) fn double_option<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
     Option::<String>::deserialize(d).map(Some)
 }
 
@@ -294,6 +294,7 @@ pub fn save_chapter_content(
         "UPDATE chapters SET content=?1, plain_text=?2, word_count=?3, updated_at=?4 WHERE id=?5",
         params![content_json, plain, words, ts, id],
     )?;
+    crate::mentions::rescan_chapter(&tx, id)?;
     tx.commit()?;
     Ok(SaveResult { word_count: words, updated_at: ts, revision_created })
 }
