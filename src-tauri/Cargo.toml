@@ -30,6 +30,7 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 quick-xml = "0.42.0"
 tauri-plugin-dialog = "2.8.4"
 unicode-segmentation = "1.13.3"
+spellbook = "0.4.2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

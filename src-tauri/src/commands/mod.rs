@@ -1,10 +1,13 @@
 pub mod chapters;
 pub mod entries;
+pub mod glossary;
 pub mod relationships;
+pub mod settings;
 
 use crate::db::{DbError, DbResult};
 use chapters::*;
 use entries::*;
+use glossary::*;
 use relationships::*;
 use rusqlite::Connection;
 use std::sync::Mutex;
@@ -256,4 +259,88 @@ pub fn list_group_members_cmd(
 #[tauri::command]
 pub fn get_graph_cmd(db: State<Db>, world_id: String, as_of_chapter_id: Option<String>) -> DbResult<Graph> {
     db.with(|c| get_graph(c, &world_id, as_of_chapter_id.as_deref()))
+}
+
+// ---------------------------------------------------------------
+// Glossary, settings, spell-check
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn list_glossary_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<GlossaryTerm>> {
+    db.with(|c| list_glossary(c, &world_id))
+}
+
+#[tauri::command]
+pub fn create_glossary_term_cmd(db: State<Db>, world_id: String, input: GlossaryInput) -> DbResult<GlossaryTerm> {
+    db.with(|c| create_glossary_term(c, &world_id, input))
+}
+
+#[tauri::command]
+pub fn update_glossary_term_cmd(db: State<Db>, id: String, update: GlossaryUpdate) -> DbResult<GlossaryTerm> {
+    db.with(|c| update_glossary_term(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_glossary_term_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| delete_glossary_term(c, &id))
+}
+
+#[tauri::command]
+pub fn list_settings_cmd(db: State<Db>) -> DbResult<std::collections::HashMap<String, String>> {
+    db.with(settings::list_settings)
+}
+
+#[tauri::command]
+pub fn get_setting_cmd(db: State<Db>, key: String) -> DbResult<Option<String>> {
+    db.with(|c| settings::get_setting(c, &key))
+}
+
+#[tauri::command]
+pub fn set_setting_cmd(db: State<Db>, key: String, value: String) -> DbResult<()> {
+    db.with(|c| settings::set_setting(c, &key, &value))
+}
+
+#[derive(serde::Serialize)]
+pub struct SpellCheckResult {
+    /// False when no dictionary is bundled for the book's language (nothing is flagged then).
+    pub supported: bool,
+    pub misspelled: Vec<String>,
+}
+
+fn book_context(c: &Connection, book_id: &str) -> DbResult<(String, String)> {
+    use rusqlite::OptionalExtension;
+    c.query_row("SELECT world_id, language FROM books WHERE id=?1", [book_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("book {book_id}")))
+}
+
+/// Batch check of distinct words against the book language's dictionary and the world's ignore list.
+#[tauri::command]
+pub fn spell_check_cmd(
+    db: State<Db>,
+    speller: State<std::sync::Arc<crate::spell::Speller>>,
+    book_id: String,
+    words: Vec<String>,
+) -> DbResult<SpellCheckResult> {
+    let (world_id, language) = db.with(|c| book_context(c, &book_id))?;
+    let Some(dict) = speller.for_language(&language) else {
+        return Ok(SpellCheckResult { supported: false, misspelled: vec![] });
+    };
+    let ignore = db.with(|c| crate::spell::world_ignore_words(c, &world_id))?;
+    Ok(SpellCheckResult { supported: true, misspelled: crate::spell::check_words(&dict, &words, &ignore) })
+}
+
+#[tauri::command]
+pub fn spell_suggest_cmd(
+    db: State<Db>,
+    speller: State<std::sync::Arc<crate::spell::Speller>>,
+    book_id: String,
+    word: String,
+    limit: Option<usize>,
+) -> DbResult<Vec<String>> {
+    let (_, language) = db.with(|c| book_context(c, &book_id))?;
+    Ok(match speller.for_language(&language) {
+        Some(dict) => crate::spell::suggest(&dict, &word, limit.unwrap_or(5).min(10)),
+        None => vec![],
+    })
 }

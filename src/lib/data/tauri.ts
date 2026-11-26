@@ -46,5 +46,15 @@ export const tauriAdapter: DataAdapter = {
   deleteMembership: (id) => invoke('delete_membership_cmd', { id }),
   listCharacterMemberships: (characterId) => invoke('list_character_memberships_cmd', { characterId }),
   listGroupMembers: (groupId, asOfChapterId = null) => invoke('list_group_members_cmd', { groupId, asOfChapterId }),
-  getGraph: (worldId, asOfChapterId = null) => invoke('get_graph_cmd', { worldId, asOfChapterId })
+  getGraph: (worldId, asOfChapterId = null) => invoke('get_graph_cmd', { worldId, asOfChapterId }),
+
+  listGlossary: (worldId) => invoke('list_glossary_cmd', { worldId }),
+  createGlossaryTerm: (worldId, input) => invoke('create_glossary_term_cmd', { worldId, input }),
+  updateGlossaryTerm: (id, update) => invoke('update_glossary_term_cmd', { id, update }),
+  deleteGlossaryTerm: (id) => invoke('delete_glossary_term_cmd', { id }),
+  listSettings: () => invoke('list_settings_cmd'),
+  getSetting: (key) => invoke('get_setting_cmd', { key }),
+  setSetting: (key, value) => invoke('set_setting_cmd', { key, value }),
+  spellCheck: (bookId, words) => invoke('spell_check_cmd', { bookId, words }),
+  spellSuggest: (bookId, word, limit = 5) => invoke('spell_suggest_cmd', { bookId, word, limit })
 };

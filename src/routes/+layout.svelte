@@ -3,12 +3,15 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { manuscript } from '$lib/stores/manuscript.svelte';
+  import { settings } from '$lib/stores/settings.svelte';
+  import SettingsMenu from '$lib/components/SettingsMenu.svelte';
 
   let { children } = $props();
   let theme = $state('light');
 
   onMount(() => {
     try { theme = localStorage.getItem('theme') ?? 'light'; } catch {}
+    void settings.load();
     void manuscript.init();
     const onHide = () => void manuscript.flush();
     window.addEventListener('beforeunload', onHide);
@@ -27,6 +30,7 @@
     <nav aria-label="Main"><a href="/write" aria-current={page.url.pathname.startsWith('/write') ? 'page' : undefined}>Write</a>
       <a href="/read" aria-current={page.url.pathname.startsWith('/read') ? 'page' : undefined}>Read</a>
       <a href="/world" aria-current={page.url.pathname.startsWith('/world') ? 'page' : undefined}>World</a>
+      <a href="/glossary" aria-current={page.url.pathname.startsWith('/glossary') ? 'page' : undefined}>Glossary</a>
       <a href="/graph" aria-current={page.url.pathname.startsWith('/graph') ? 'page' : undefined}>Graph</a>
       <a href="/import" aria-current={page.url.pathname.startsWith('/import') ? 'page' : undefined}>Import</a></nav>
     <span class="grow"></span>
@@ -38,6 +42,7 @@
         <option value="light">Light</option><option value="dark">Dark</option><option value="high-contrast">High contrast</option>
       </select>
     </label>
+    <SettingsMenu />
   </header>
   {#if manuscript.error}<div class="err" role="alert">{manuscript.error}</div>{/if}
   <div class="body">{@render children()}</div>

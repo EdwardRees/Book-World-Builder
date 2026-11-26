@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Editor } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import { Spellcheck, docWords, findWords, spellKey } from './extensions/spellcheck';
+
+describe('findWords', () => {
+  it('finds words, keeps inner apostrophes (straight or curly), splits hyphens', () => {
+    expect(findWords("Don't stop, Al-Mira's d’Arcy").map((w) => w.word)).toEqual(["Don't", 'stop', 'Al', "Mira's", "d'Arcy"]);
+  });
+  it('skips single letters and words touching digits', () => {
+    expect(findWords('a I 3rd 4x b2 ok').map((w) => w.word)).toEqual(['ok']);
+  });
+  it('reports offsets into the original string', () => {
+    const [w] = findWords('  café ');
+    expect([w.start, w.end]).toEqual([2, 6]);
+  });
+});
+
+beforeAll(() => {
+  const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON() {} };
+  Range.prototype.getBoundingClientRect = () => rect as DOMRect;
+  Range.prototype.getClientRects = () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
+});
+let editor: Editor | undefined;
+afterEach(() => { editor?.destroy(); vi.useRealTimers(); });
+
+describe('spell-check plugin', () => {
+  const doc = { type: 'doc', content: [
+    { type: 'paragraph', content: [{ type: 'text', text: 'The wrold is big.' }] },
+    { type: 'paragraph', content: [{ type: 'text', text: 'Zharok said wrold again' }] }
+  ] };
+
+  it('docWords positions match the document', () => {
+    editor = new Editor({ element: document.createElement('div'), content: doc, extensions: [StarterKit] });
+    for (const w of docWords(editor.state.doc)) expect(editor.state.doc.textBetween(w.from, w.to)).toBe(w.word);
+  });
+
+  it('underlines misspelled words via decorations, batches unique words, and never edits text', async () => {
+    vi.useFakeTimers();
+    const check = vi.fn(async (words: string[]) => ({ supported: true, misspelled: words.filter((w) => w === 'wrold' || w === 'Zharok') }));
+    editor = new Editor({
+      element: document.createElement('div'), content: doc,
+      extensions: [StarterKit, Spellcheck.configure({ check, enabled: () => true, onMenu: () => {} })]
+    });
+    const before = editor.getJSON();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(check).toHaveBeenCalledTimes(1);
+    const sent = check.mock.calls[0][0];
+    expect(sent.filter((w) => w === 'wrold')).toHaveLength(1); // distinct words only
+    const decos = spellKey.getState(editor.state)!.decos.find();
+    expect(decos.map((d) => editor!.state.doc.textBetween(d.from, d.to))).toEqual(['wrold', 'Zharok', 'wrold']);
+    expect(editor.getHTML()).not.toContain('spell-error'); // decorations are not document content
+    expect(editor.getJSON()).toEqual(before);
+    // a later edit only sends the new word
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, ' newwurd');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(check.mock.calls[1][0]).toEqual(['newwurd']);
+  });
+
+  it('shows nothing when disabled or when the language has no dictionary', async () => {
+    vi.useFakeTimers();
+    let on = false;
+    const support = vi.fn();
+    const check = vi.fn(async () => ({ supported: false, misspelled: [] as string[] }));
+    editor = new Editor({
+      element: document.createElement('div'), content: doc,
+      extensions: [StarterKit, Spellcheck.configure({ check, enabled: () => on, onMenu: () => {}, onSupport: support })]
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(check).not.toHaveBeenCalled();
+    on = true;
+    editor.storage.spellcheck.api!.reset(editor.view);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(support).toHaveBeenCalledWith(false);
+    expect(spellKey.getState(editor.state)!.decos.find()).toHaveLength(0);
+  });
+
+  it('ignore() removes a word for the session', async () => {
+    vi.useFakeTimers();
+    const check = async (words: string[]) => ({ supported: true, misspelled: words.filter((w) => w === 'wrold') });
+    editor = new Editor({
+      element: document.createElement('div'), content: doc,
+      extensions: [StarterKit, Spellcheck.configure({ check, enabled: () => true, onMenu: () => {} })]
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(spellKey.getState(editor.state)!.decos.find()).toHaveLength(2);
+    editor.storage.spellcheck.api!.ignore(editor.view, 'Wrold');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(spellKey.getState(editor.state)!.decos.find()).toHaveLength(0);
+  });
+});

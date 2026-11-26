@@ -40,7 +40,7 @@ export const Indent = Extension.create<{ enabled: () => boolean }>({
           return false;
         }
         if (inList()) return this.editor.commands.liftListItem('listItem') || true;
-        return true;
+        return outdent(this.editor);
       },
       'Alt-ArrowUp': () => moveBlock(this.editor, -1),
       'Alt-ArrowDown': () => moveBlock(this.editor, 1)
@@ -51,7 +51,7 @@ export const Indent = Extension.create<{ enabled: () => boolean }>({
 import type { Editor } from '@tiptap/core';
 
 /** Swap the top-level block holding the selection with its neighbour. */
-function moveBlock(editor: Editor, dir: -1 | 1): boolean {
+export function moveBlock(editor: Editor, dir: -1 | 1): boolean {
   const { state, view } = editor;
   const $from = state.selection.$from;
   if ($from.depth < 1) return false;
@@ -68,4 +68,17 @@ function moveBlock(editor: Editor, dir: -1 | 1): boolean {
   const sel = (state.selection.constructor as any).near(tr.doc.resolve(offsetOfTarget + 1));
   view.dispatch(tr.setSelection(sel).scrollIntoView());
   return true;
+}
+
+const INDENT_CHAR = '\u2003';
+
+/** Shift-Tab outside lists: remove one indent (em-space) from the start of the current paragraph, if any. */
+function outdent(editor: Editor): boolean {
+  const { $from } = editor.state.selection;
+  const block = $from.parent;
+  if (block.isTextblock && block.textContent.startsWith(INDENT_CHAR)) {
+    const start = $from.start();
+    editor.view.dispatch(editor.state.tr.delete(start, start + 1));
+  }
+  return true; // always handled: Shift-Tab never inserts anything
 }

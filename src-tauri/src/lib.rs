@@ -2,6 +2,7 @@ mod commands;
 mod db;
 mod import;
 mod mentions;
+mod spell;
 
 use commands::*;
 use std::sync::Mutex;
@@ -17,6 +18,12 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let conn = db::open(&dir.join("worldforge.db"))?;
             app.manage(Db(Mutex::new(conn)));
+            let speller = std::sync::Arc::new(spell::Speller::new());
+            app.manage(speller.clone());
+            // Warm the default dictionary off the main thread so the first check is instant.
+            std::thread::spawn(move || {
+                speller.load("en_US");
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -60,6 +67,15 @@ pub fn run() {
             list_character_memberships_cmd,
             list_group_members_cmd,
             get_graph_cmd,
+            list_glossary_cmd,
+            create_glossary_term_cmd,
+            update_glossary_term_cmd,
+            delete_glossary_term_cmd,
+            list_settings_cmd,
+            get_setting_cmd,
+            set_setting_cmd,
+            spell_check_cmd,
+            spell_suggest_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

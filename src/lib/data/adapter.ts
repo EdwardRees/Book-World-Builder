@@ -2,6 +2,7 @@ import type {
   BreakdownUpdate,
   AliasKind, AliasUpdate, AmbiguousReviewItem, Appearance, ChapterAmbiguous, ChapterEntryMention,
   Entry, EntrySummary, EntryType, EntryUpdate, WorldAlias,
+  GlossaryInput, GlossaryTerm, GlossaryUpdate, SpellCheckResult,
   CharacterMembership, EntryRelationship, Graph, GroupMember, KindSuggestion, Membership, MembershipInput,
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
   BookInfo, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
@@ -67,4 +68,18 @@ export interface DataAdapter {
   listGroupMembers(groupId: string, asOfChapterId?: string | null): Promise<GroupMember[]>;
   /** Relationships and memberships active as of the chapter (null = whole story). */
   getGraph(worldId: string, asOfChapterId?: string | null): Promise<Graph>;
+
+  // ---- Glossary, settings, spell-check ----
+  listGlossary(worldId: string): Promise<GlossaryTerm[]>;
+  /** Rejects with a readable message when the term already exists (ignoring case). */
+  createGlossaryTerm(worldId: string, input: GlossaryInput): Promise<GlossaryTerm>;
+  updateGlossaryTerm(id: string, update: GlossaryUpdate): Promise<GlossaryTerm>;
+  deleteGlossaryTerm(id: string): Promise<void>;
+  /** Key/value app settings (values are strings). */
+  listSettings(): Promise<Record<string, string>>;
+  getSetting(key: string): Promise<string | null>;
+  setSetting(key: string, value: string): Promise<void>;
+  /** Distinct misspelled words among `words` (book language dictionary minus the world's ignore list). */
+  spellCheck(bookId: string, words: string[]): Promise<SpellCheckResult>;
+  spellSuggest(bookId: string, word: string, limit?: number): Promise<string[]>;
 }

@@ -163,3 +163,21 @@ export interface GraphEdge {
   directional: boolean; start_chapter_id: string | null; end_chapter_id: string | null;
 }
 export interface Graph { nodes: GraphNode[]; edges: GraphEdge[] }
+
+// ---- Glossary, settings, spell-check ----
+export interface GlossaryTerm {
+  id: string; world_id: string; term: string; definition: string | null;
+  ignore_spellcheck: boolean; protect_from_autocorrect: boolean; created_at: string;
+}
+export interface GlossaryInput {
+  term: string; definition?: string | null; ignore_spellcheck?: boolean; protect_from_autocorrect?: boolean;
+}
+/** Omitted keys are unchanged; null clears the definition. */
+export interface GlossaryUpdate {
+  term?: string; definition?: string | null; ignore_spellcheck?: boolean; protect_from_autocorrect?: boolean;
+}
+export interface SpellCheckResult {
+  /** False when no dictionary is bundled for the book's language. */
+  supported: boolean;
+  misspelled: string[];
+}
