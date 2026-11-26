@@ -123,6 +123,10 @@ export const tauriAdapter: DataAdapter = {
   characterRelatives: (entryId) => invoke('character_relatives_cmd', { entryId }),
   exportFamilyImage: (destPath, format, data) => invoke('export_family_image_cmd', { destPath, format, data }),
 
+  placeBreadcrumb: (entryId) => invoke('place_breadcrumb_cmd', { entryId }),
+  placeChildren: (entryId) => invoke('place_children_cmd', { entryId }),
+  placeTree: (worldId) => invoke('place_tree_cmd', { worldId }),
+  placeConnections: (entryId) => invoke('place_connections_cmd', { entryId }),
 
   exportDocx: (bookId, destPath, options) => invoke('export_docx_cmd', { bookId, destPath, options }),
 

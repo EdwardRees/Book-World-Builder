@@ -7,7 +7,8 @@
    *  - `lead`: right under the title block.
    *  - `aside`: in the side column under the infobox.
    *  - `sections`: after relationships, before appearances.
-   * The built-in family sections (characters, step 14) are rendered from `page.relatives`; the snippets remain for hosts that want to add more.
+   * The built-in family (characters, step 14) and place (step 15) sections are rendered from `page.relatives`
+   * and `page.place`; the snippets remain for hosts that want to add more.
    */
   import type { Snippet } from 'svelte';
   import Infobox from './Infobox.svelte';
@@ -18,6 +19,8 @@
   import TagList from './TagList.svelte';
   import FamilyAside from './FamilyAside.svelte';
   import FamilySection from './FamilySection.svelte';
+  import PlaceBreadcrumb from './PlaceBreadcrumb.svelte';
+  import PlaceSections from './PlaceSections.svelte';
   import { normalizeTarget, type ResolvedLink } from './links';
   import { typeLabel } from '$lib/world';
   import type { WikiPageData } from './page';
@@ -31,6 +34,7 @@
     onopenchapter,
     resolveImage,
     familyHref = null,
+    atlasHref = null,
     lead,
     aside,
     sections
@@ -45,6 +49,8 @@
     resolveImage?: (assetId: string) => Promise<{ src: string; alt: string }>;
     /** Where this character's family tree lives (null hides the link). */
     familyHref?: string | null;
+    /** URL of the atlas at a map and optionally an item on it (null hides the "Open in atlas" links). */
+    atlasHref?: ((mapId: string, itemId?: string) => string) | null;
     lead?: Snippet;
     aside?: Snippet;
     sections?: Snippet;
@@ -69,6 +75,7 @@
     <TagList tags={page.tags} href={tagHref} />
   </header>
 
+  {#if page.place}<PlaceBreadcrumb trail={page.place.breadcrumb} {href} />{/if}
   {#if lead}{@render lead()}{/if}
 
   <div class="cols">
@@ -80,6 +87,7 @@
 
       <Relations relationships={page.relationships} memberships={page.memberships} members={page.members} {href} />
 
+      {#if page.place}<PlaceSections place={page.place} {href} {atlasHref} />{/if}
       {#if page.relatives}<FamilySection relatives={page.relatives} name={page.name} {href} {familyHref} />{/if}
       {#if sections}{@render sections()}{/if}
 

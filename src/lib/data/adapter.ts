@@ -10,7 +10,7 @@ import type {
   EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate,
   PinInput, PinUpdate, RegionInput, RegionUpdate,
   CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
-  PartnershipInput, PartnershipUpdate,
+  PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
@@ -195,6 +195,16 @@ export interface DataAdapter {
   characterRelatives(entryId: string): Promise<CharacterRelatives>;
   /** Saves an exported tree image to an absolute .svg/.png path from the save dialog. For png, `data` is base64. Returns bytes written. */
   exportFamilyImage(destPath: string, format: 'svg' | 'png', data: string): Promise<number>;
+
+  // ---- Place hierarchy ----
+  /** Outermost container first, the entry last. */
+  placeBreadcrumb(entryId: string): Promise<PlaceRef[]>;
+  /** The places directly inside a place, A-Z. */
+  placeChildren(entryId: string): Promise<PlaceChild[]>;
+  /** Every place in the world nested by containment. */
+  placeTree(worldId: string): Promise<PlaceTreeNode[]>;
+  /** Residents, rulers and who is based here, from resident_of / ruler_of / based_in relationships. */
+  placeConnections(entryId: string): Promise<PlaceConnections>;
 
   // ---- Export ----
   /**

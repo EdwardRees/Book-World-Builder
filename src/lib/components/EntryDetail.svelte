@@ -7,13 +7,15 @@
   import Editor from '$lib/components/Editor.svelte';
   import Connections from '$lib/components/Connections.svelte';
   import FamilyEditor from '$lib/components/FamilyEditor.svelte';
+  import EntryPicker from '$lib/components/EntryPicker.svelte';
+  import { wikiHref } from '$lib/wiki';
   import InfoboxForm from '$lib/components/InfoboxForm.svelte';
   import TagEditor from '$lib/components/TagEditor.svelte';
   import { resolveTemplate, templatesForType, allTemplates, templateFor } from '$lib/templates';
   import type { WikiTarget } from '$lib/wiki/suggest';
   import { ENTRY_TYPES, chapterRefLabel, collisionMessage } from '$lib/world';
   import type {
-    AliasKind, AliasUpdate, Appearance, Asset, Entry, EntryMaps, EntrySummary, EntryType, EntryUpdate, TemplateRecord
+    AliasKind, AliasUpdate, Appearance, Asset, Entry, EntryMaps, EntrySummary, EntryType, EntryUpdate, PlaceRef, TemplateRecord
   } from '$lib/types';
 
   let {
@@ -60,6 +62,24 @@
   const ownTemplates = $derived(entry ? templatesForType(entry.type, customTemplates) : []);
   const otherTemplates = $derived(entry ? allTemplates(customTemplates).filter((t) => t.type !== entry!.type) : []);
   const parentOptions = $derived(allEntries.filter((e) => e.id !== entryId));
+  /** A place can only sit inside another place, and never inside itself or anything it contains. */
+  const placeParentOptions = $derived.by(() => {
+    const parentOf = new Map(allEntries.map((e) => [e.id, e.parent_id]));
+    const inside = (id: string) => {
+      for (let cur = parentOf.get(id) ?? null, n = 0; cur && n < 1000; cur = parentOf.get(cur) ?? null, n++) if (cur === entryId) return true;
+      return false;
+    };
+    return allEntries.filter((e) => e.type === 'place' && e.id !== entryId && !inside(e.id));
+  });
+  /** Outermost place first, ending with this entry. */
+  let crumbs = $state<PlaceRef[]>([]);
+  $effect(() => {
+    void entry?.parent_id; void entry?.type;
+    if (!entry || entry.type !== 'place') { crumbs = []; return; }
+    let live = true;
+    data.placeBreadcrumb(entryId).then((c) => { if (live) crumbs = c; }, () => { if (live) crumbs = []; });
+    return () => { live = false; };
+  });
 
   async function load() {
     try {
@@ -275,13 +295,30 @@
       </div>
     </section>
 
-    <label class="block">Parent
-      <select value={entry.parent_id ?? ''}
-              onchange={(e) => update({ parent_id: e.currentTarget.value || null })}>
-        <option value="">None</option>
-        {#each parentOptions as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-      </select>
-    </label>
+    {#if entry.type === 'place'}
+      <div class="block parentplace">
+        <EntryPicker label="Inside (parent place)" entries={placeParentOptions} value={entry.parent_id}
+                     onchange={(id) => update({ parent_id: id })} placeholder="None (a top-level place)" />
+        {#if crumbs.length > 1}
+          <nav aria-label="Location of {entry.name}" class="crumbs">
+            {#each crumbs as c, i (c.id)}
+              {#if i > 0}<span aria-hidden="true"> › </span>{/if}
+              {#if i < crumbs.length - 1}<a href={wikiHref(c.slug)}>{c.name}</a>{:else}<span aria-current="location">{c.name}</span>{/if}
+            {/each}
+          </nav>
+        {:else}
+          <p class="hint">A top-level place: not inside any other place.</p>
+        {/if}
+      </div>
+    {:else}
+      <label class="block">Parent
+        <select value={entry.parent_id ?? ''}
+                onchange={(e) => update({ parent_id: e.currentTarget.value || null })}>
+          <option value="">None</option>
+          {#each parentOptions as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+        </select>
+      </label>
+    {/if}
 
     <section aria-labelledby="tpl-h">
       <h3 id="tpl-h">Details</h3>
@@ -458,6 +495,9 @@
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   h3 { margin: 0.5rem 0 0.25rem; font-size: 1rem; }
   .hint { color: var(--muted); font-size: 0.85rem; margin: 0.15rem 0 0.5rem; }
+  .parentplace { display: flex; flex-direction: column; gap: 0.3rem; max-width: 24rem; }
+  .crumbs { font-size: 0.9rem; color: var(--muted); }
+  .crumbs a { color: var(--accent); }
   .pad { padding: 1rem; }
   .prompts { font-size: 0.9rem; }
   .prompts ul { margin: 0.4rem 0; padding-left: 1.2rem; list-style: disc; }

@@ -50,6 +50,8 @@
     const target = s ?? slugs[id];
     return target ? wikiHref(target) : `/world?entry=${encodeURIComponent(id)}`;
   };
+  const atlasHref = (mapId: string, itemId?: string) =>
+    `/atlas?map=${encodeURIComponent(mapId)}${itemId ? `&item=${encodeURIComponent(itemId)}` : ''}`;
   const tagHref = (t: Tag) => `/wiki?tag=${encodeURIComponent(t.name)}`;
 
   async function openChapter(id: string) {
@@ -71,7 +73,7 @@
 {:else if entry}
   <EntryPage page={entry} {href} {tagHref} editHref={`/world?entry=${encodeURIComponent(entry.id)}`}
              onopenchapter={openChapter} resolveImage={resolveBodyImage}
-             familyHref={`/family?entry=${encodeURIComponent(entry.id)}`} />
+             familyHref={`/family?entry=${encodeURIComponent(entry.id)}`} {atlasHref} />
 {:else}
   <p class="muted" role="status">Loading…</p>
 {/if}

@@ -462,6 +462,13 @@ pub fn update_entry(conn: &Connection, id: &str, u: EntryUpdate) -> DbResult<Ent
     let parent_id = match u.parent_id {
         Some(Some(p)) => {
             check_parent(&tx, id, &world_id, &p)?;
+            // Containment is place-in-place: a place can only sit inside another place.
+            if entry_type == "place" {
+                let parent_type: String = tx.query_row("SELECT type FROM entries WHERE id=?1", [&p], |r| r.get(0))?;
+                if parent_type != "place" {
+                    return Err(DbError::Invalid("A place can only be inside another place (a region, a kingdom, a continent...).".into()));
+                }
+            }
             Some(p)
         }
         Some(None) => None,

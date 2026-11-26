@@ -143,3 +143,17 @@ describe('template definitions', () => {
     });
   });
 });
+
+describe('place templates (step 15)', () => {
+  it('regions and cities carry the fields a place page shows, and the ruler links to characters', () => {
+    for (const id of ['builtin:region', 'builtin:city']) {
+      const keys = builtinById(id)!.fields.map((f) => f.key);
+      for (const k of ['ruler', 'population', 'government', 'climate', 'founded']) expect(keys, `${id} has ${k}`).toContain(k);
+      const ruler = builtinById(id)!.fields.find((f) => f.key === 'ruler')!;
+      expect(ruler.kind).toBe('entry-link');
+      expect(ruler.entry_types).toContain('character');
+    }
+    // buildings and landmarks have an owner link instead of a ruler
+    expect(builtinById('builtin:landmark')!.fields.find((f) => f.key === 'owner')!.kind).toBe('entry-link');
+  });
+});

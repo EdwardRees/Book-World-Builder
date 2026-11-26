@@ -415,3 +415,13 @@ export interface CharacterRelatives {
   siblings: Relative[]; half_siblings: Relative[]; step_siblings: Relative[];
   grandparents: Relative[]; aunts_uncles: Relative[]; cousins: Relative[]; in_laws: Relative[];
 }
+
+// ---- Place hierarchy (IDEA.md 4.9.2) ----
+export interface PlaceRef { id: string; name: string; slug: string; subtype: string | null }
+export interface PlaceChild extends PlaceRef { summary: string | null; child_count: number }
+export interface PlaceTreeNode extends PlaceRef { summary: string | null; children: PlaceTreeNode[] }
+export interface PlaceOccupant {
+  entry_id: string; name: string; slug: string; type: EntryType; relationship_id: string; label: string | null;
+  description: string | null; start_chapter_id: string | null; end_chapter_id: string | null;
+}
+export interface PlaceConnections { residents: PlaceOccupant[]; rulers: PlaceOccupant[]; based_here: PlaceOccupant[] }

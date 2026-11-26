@@ -4,6 +4,7 @@ import { resolveTemplate } from '$lib/templates';
 import type { WikiPageData } from '$lib/wiki/page';
 import type { ResolvedLink } from '$lib/wiki/links';
 import type { CharacterMembership, EntryRelationship, GroupMember } from '$lib/types';
+import type { PlacePageData } from '$lib/wiki/page';
 
 /**
  * Loads everything an entry's wiki page shows through the data adapter and shapes it as plain data for the
@@ -26,7 +27,10 @@ export async function loadWikiPage(entryId: string): Promise<WikiPageData> {
       isGroup ? data.listGroupMembers(entryId) : Promise.resolve([] as GroupMember[]),
       loadImage(entry.profile_asset_id)
     ]);
-  const relatives = entry.type === 'character' ? await data.characterRelatives(entryId) : null;
+  const [relatives, place] = await Promise.all([
+    entry.type === 'character' ? data.characterRelatives(entryId) : Promise.resolve(null),
+    entry.type === 'place' ? loadPlace(entryId) : Promise.resolve(null)
+  ]);
   const entries: Record<string, ResolvedLink> = {};
   for (const e of all) entries[e.id] = { id: e.id, name: e.name, slug: e.slug, type: e.type, summary: e.summary };
   return {
@@ -49,8 +53,19 @@ export async function loadWikiPage(entryId: string): Promise<WikiPageData> {
     memberships,
     members,
     entries,
-    relatives
+    relatives,
+    place
   };
+}
+
+async function loadPlace(entryId: string): Promise<PlacePageData> {
+  const [breadcrumb, children, connections, maps] = await Promise.all([
+    data.placeBreadcrumb(entryId),
+    data.placeChildren(entryId),
+    data.placeConnections(entryId),
+    data.mapsForEntry(entryId)
+  ]);
+  return { breadcrumb, children, residents: connections.residents, rulers: connections.rulers, basedHere: connections.based_here, maps };
 }
 
 async function loadImage(assetId: string | null): Promise<{ src: string; alt: string } | null> {

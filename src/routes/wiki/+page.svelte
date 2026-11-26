@@ -4,11 +4,12 @@
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import EntryList from '$lib/wiki/EntryList.svelte';
+  import PlaceTree from '$lib/wiki/PlaceTree.svelte';
   import { azGroups, wikiHref } from '$lib/wiki';
   import { snippetParts } from '$lib/wiki/snippet';
   import { ENTRY_TYPES, chapterRefLabel, typeLabel } from '$lib/world';
   import type {
-    ChapterHit, EntryHit, EntryType, FoundEntry, IndexEntry, Tag
+    ChapterHit, EntryHit, EntryType, FoundEntry, IndexEntry, PlaceTreeNode, Tag
   } from '$lib/types';
 
   /*
@@ -17,6 +18,7 @@
    *   /wiki?view=az            A-Z
    *   /wiki?view=type          grouped by type   (&type=place: just that type)
    *   /wiki?view=tags          all tags          (&tag=main cast: entries with that tag)
+   *   /wiki?view=places        the place hierarchy as a collapsible tree
    *   /wiki?q=mira             search            (&scope=entries|manuscript, &aliases=0 to match text only)
    */
   const params = $derived(page.url.searchParams);
@@ -27,12 +29,13 @@
   const typeParam = $derived(ENTRY_TYPES.some((t) => t.type === params.get('type')) ? (params.get('type') as EntryType) : null);
   const view = $derived(
     q ? 'search' : tagName ? 'tag' : params.get('view') === 'tags' ? 'tags' : typeParam || params.get('view') === 'type' ? 'type'
-      : params.get('view') === 'az' ? 'az' : 'recent'
+      : params.get('view') === 'az' ? 'az' : params.get('view') === 'places' ? 'places' : 'recent'
   );
   const worldId = $derived(manuscript.book?.world_id ?? null);
 
   let entries = $state<IndexEntry[]>([]);
   let tags = $state<Tag[]>([]);
+  let places = $state<PlaceTreeNode[]>([]);
   let entryHits = $state<EntryHit[]>([]);
   let chapterHits = $state<ChapterHit[]>([]);
   let foundEntries = $state<FoundEntry[]>([]);
@@ -63,6 +66,9 @@
           tags = all;
           const tag = tn ? all.find((t) => t.name.toLowerCase() === tn.toLowerCase()) : null;
           entries = tn ? (tag ? await data.wikiIndex(w, { tagId: tag.id, sort: 'name' }) : []) : [];
+        } else if (v === 'places') {
+          const t = await data.placeTree(w);
+          if (live) places = t;
         } else if (v === 'recent') {
           entries = await data.wikiIndex(w, { sort: 'recent', limit: 25 });
         } else {
@@ -100,6 +106,7 @@
     { id: 'recent', label: 'Recently edited', url: '/wiki' },
     { id: 'az', label: 'A–Z', url: '/wiki?view=az' },
     { id: 'type', label: 'By type', url: '/wiki?view=type' },
+    { id: 'places', label: 'Places', url: '/wiki?view=places' },
     { id: 'tags', label: 'By tag', url: '/wiki?view=tags' }
   ];
   const activeView = $derived(view === 'tag' ? 'tags' : view);
@@ -204,6 +211,8 @@
   {:else}
     {#if !loading}<p class="muted">No entries of this type yet.</p>{/if}
   {/each}
+{:else if view === 'places'}
+  <PlaceTree nodes={places} {href} label="All places, nested by what they are inside" />
 {:else if view === 'tags'}
   {#if tags.length === 0 && !loading}
     <p class="muted">No tags yet. Add tags to an entry in <a href="/world">World</a>.</p>

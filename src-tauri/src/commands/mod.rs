@@ -6,6 +6,7 @@ pub mod family;
 pub mod glossary;
 pub mod links;
 pub mod maps;
+pub mod places;
 pub mod relationships;
 pub mod search;
 pub mod settings;
@@ -27,6 +28,7 @@ use maps::{
     EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate, PinInput,
     PinUpdate, RegionInput, RegionUpdate,
 };
+use places::{PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode};
 use links::{Backlink, BrokenLink, EntryLinkRow, SlugResolution};
 use relationships::*;
 use search::{ManuscriptFind, SearchResults, SearchScope};
@@ -686,6 +688,30 @@ pub fn character_relatives_cmd(db: State<Db>, entry_id: String) -> DbResult<Char
 #[tauri::command]
 pub fn export_family_image_cmd(dest_path: String, format: String, data: String) -> DbResult<u64> {
     family::write_family_image(std::path::Path::new(&dest_path), &format, &data)
+}
+
+// ---------------------------------------------------------------
+// Place hierarchy
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn place_breadcrumb_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<PlaceRef>> {
+    db.with(|c| places::place_breadcrumb(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn place_children_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<PlaceChild>> {
+    db.with(|c| places::place_children(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn place_tree_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<PlaceTreeNode>> {
+    db.with(|c| places::place_tree(c, &world_id))
+}
+
+#[tauri::command]
+pub fn place_connections_cmd(db: State<Db>, entry_id: String) -> DbResult<PlaceConnections> {
+    db.with(|c| places::place_connections(c, &entry_id))
 }
 
 // ---------------------------------------------------------------

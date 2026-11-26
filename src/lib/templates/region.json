@@ -36,6 +36,11 @@
       "kind": "text"
     },
     {
+      "key": "founded",
+      "label": "Founded",
+      "kind": "text"
+    },
+    {
       "key": "government",
       "label": "Government",
       "kind": "text"
