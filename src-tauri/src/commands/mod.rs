@@ -1,9 +1,11 @@
 pub mod chapters;
 pub mod entries;
+pub mod relationships;
 
 use crate::db::{DbError, DbResult};
 use chapters::*;
 use entries::*;
+use relationships::*;
 use rusqlite::Connection;
 use std::sync::Mutex;
 use tauri::State;
@@ -181,4 +183,77 @@ pub fn chapter_ambiguous_cmd(db: State<Db>, chapter_id: String) -> DbResult<Vec<
 #[tauri::command]
 pub fn list_world_aliases_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<WorldAlias>> {
     db.with(|c| list_world_aliases(c, &world_id))
+}
+
+// ---------------------------------------------------------------
+// Relationships, memberships, graph
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn relationship_kinds_cmd() -> Vec<KindSuggestion> {
+    relationship_kinds()
+}
+
+#[tauri::command]
+pub fn create_relationship_cmd(db: State<Db>, input: RelationshipInput) -> DbResult<Relationship> {
+    db.with(|c| create_relationship(c, input))
+}
+
+#[tauri::command]
+pub fn update_relationship_cmd(db: State<Db>, id: String, update: RelationshipUpdate) -> DbResult<Relationship> {
+    db.with(|c| update_relationship(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_relationship_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| delete_relationship(c, &id))
+}
+
+#[tauri::command]
+pub fn list_entry_relationships_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<EntryRelationship>> {
+    db.with(|c| list_entry_relationships(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn list_world_relationships_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<Relationship>> {
+    db.with(|c| list_world_relationships(c, &world_id))
+}
+
+#[tauri::command]
+pub fn list_world_chapters_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<WorldChapter>> {
+    db.with(|c| list_world_chapters(c, &world_id))
+}
+
+#[tauri::command]
+pub fn create_membership_cmd(db: State<Db>, input: MembershipInput) -> DbResult<Membership> {
+    db.with(|c| create_membership(c, input))
+}
+
+#[tauri::command]
+pub fn update_membership_cmd(db: State<Db>, id: String, update: MembershipUpdate) -> DbResult<Membership> {
+    db.with(|c| update_membership(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_membership_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| delete_membership(c, &id))
+}
+
+#[tauri::command]
+pub fn list_character_memberships_cmd(db: State<Db>, character_id: String) -> DbResult<Vec<CharacterMembership>> {
+    db.with(|c| list_character_memberships(c, &character_id))
+}
+
+#[tauri::command]
+pub fn list_group_members_cmd(
+    db: State<Db>,
+    group_id: String,
+    as_of_chapter_id: Option<String>,
+) -> DbResult<Vec<GroupMember>> {
+    db.with(|c| list_group_members(c, &group_id, as_of_chapter_id.as_deref()))
+}
+
+#[tauri::command]
+pub fn get_graph_cmd(db: State<Db>, world_id: String, as_of_chapter_id: Option<String>) -> DbResult<Graph> {
+    db.with(|c| get_graph(c, &world_id, as_of_chapter_id.as_deref()))
 }

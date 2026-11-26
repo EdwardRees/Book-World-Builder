@@ -27,6 +27,7 @@
     <nav aria-label="Main"><a href="/write" aria-current={page.url.pathname.startsWith('/write') ? 'page' : undefined}>Write</a>
       <a href="/read" aria-current={page.url.pathname.startsWith('/read') ? 'page' : undefined}>Read</a>
       <a href="/world" aria-current={page.url.pathname.startsWith('/world') ? 'page' : undefined}>World</a>
+      <a href="/graph" aria-current={page.url.pathname.startsWith('/graph') ? 'page' : undefined}>Graph</a>
       <a href="/import" aria-current={page.url.pathname.startsWith('/import') ? 'page' : undefined}>Import</a></nav>
     <span class="grow"></span>
     <span class="status" aria-live="polite">

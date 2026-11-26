@@ -115,3 +115,51 @@ export interface AmbiguousReviewItem {
 export interface WorldAlias {
   entry_id: string; name: string; type: EntryType; alias: string; case_sensitive: boolean; ambiguous: boolean;
 }
+
+// ---- Relationships, memberships, graph ----
+export interface KindSuggestion { kind: string; label: string; directional: boolean }
+export interface Relationship {
+  id: string; world_id: string; from_entry_id: string; to_entry_id: string; kind: string;
+  label: string | null; directional: boolean; description: string | null;
+  start_chapter_id: string | null; end_chapter_id: string | null;
+}
+export interface RelationshipInput {
+  from_entry_id: string; to_entry_id: string; kind: string; label?: string | null; directional: boolean;
+  description?: string | null; start_chapter_id?: string | null; end_chapter_id?: string | null;
+}
+/** Omitted keys are unchanged; null clears. `reverse` swaps from and to. */
+export interface RelationshipUpdate {
+  kind?: string; label?: string | null; directional?: boolean; description?: string | null;
+  start_chapter_id?: string | null; end_chapter_id?: string | null; reverse?: boolean;
+}
+export interface EntryRelationship extends Relationship {
+  other_entry_id: string; other_name: string; other_type: EntryType;
+  /** True when this entry is the `from` end. */
+  outgoing: boolean;
+}
+export interface Membership {
+  id: string; character_id: string; group_id: string; role: string | null; rank: string | null;
+  start_chapter_id: string | null; end_chapter_id: string | null; notes: string | null;
+}
+export interface MembershipInput {
+  character_id: string; group_id: string; role?: string | null; rank?: string | null;
+  start_chapter_id?: string | null; end_chapter_id?: string | null; notes?: string | null;
+}
+export interface MembershipUpdate {
+  role?: string | null; rank?: string | null; start_chapter_id?: string | null;
+  end_chapter_id?: string | null; notes?: string | null;
+}
+export interface CharacterMembership extends Membership { group_name: string; group_type: EntryType }
+export interface GroupMember extends Membership { member_name: string }
+/** A chapter in story order (books by series order, then position). */
+export interface WorldChapter {
+  id: string; book_id: string; book_title: string; kind: ChapterKind; number_label: string | null;
+  title: string; position: number;
+}
+export type EdgeSource = 'relationship' | 'membership';
+export interface GraphNode { id: string; name: string; type: EntryType; degree: number }
+export interface GraphEdge {
+  id: string; source: EdgeSource; from: string; to: string; kind: string; label: string | null;
+  directional: boolean; start_chapter_id: string | null; end_chapter_id: string | null;
+}
+export interface Graph { nodes: GraphNode[]; edges: GraphEdge[] }

@@ -21,13 +21,15 @@
     "@tiptap/core": "^3.35.0",
     "@tiptap/extension-typography": "^3.35.0",
     "@tiptap/pm": "^3.35.0",
-    "@tiptap/starter-kit": "^3.35.0"
+    "@tiptap/starter-kit": "^3.35.0",
+    "d3-force": "^3.0.1"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^3.0.10",
     "@sveltejs/kit": "^2.65.1",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
     "@tauri-apps/cli": "^2",
+    "@types/d3-force": "^3.0.10",
     "svelte": "^5.56.3",
     "svelte-check": "^4.6.0",
     "typescript": "~6.0.3",

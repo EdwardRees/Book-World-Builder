@@ -47,6 +47,19 @@ pub fn run() {
             ambiguous_review_list_cmd,
             chapter_ambiguous_cmd,
             list_world_aliases_cmd,
+            relationship_kinds_cmd,
+            create_relationship_cmd,
+            update_relationship_cmd,
+            delete_relationship_cmd,
+            list_entry_relationships_cmd,
+            list_world_relationships_cmd,
+            list_world_chapters_cmd,
+            create_membership_cmd,
+            update_membership_cmd,
+            delete_membership_cmd,
+            list_character_memberships_cmd,
+            list_group_members_cmd,
+            get_graph_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -32,5 +32,19 @@ export const tauriAdapter: DataAdapter = {
   chapterCharacters: (chapterId) => invoke('chapter_characters_cmd', { chapterId }),
   ambiguousReviewList: (worldId) => invoke('ambiguous_review_list_cmd', { worldId }),
   chapterAmbiguous: (chapterId) => invoke('chapter_ambiguous_cmd', { chapterId }),
-  listWorldAliases: (worldId) => invoke('list_world_aliases_cmd', { worldId })
+  listWorldAliases: (worldId) => invoke('list_world_aliases_cmd', { worldId }),
+
+  relationshipKinds: () => invoke('relationship_kinds_cmd'),
+  createRelationship: (input) => invoke('create_relationship_cmd', { input }),
+  updateRelationship: (id, update) => invoke('update_relationship_cmd', { id, update }),
+  deleteRelationship: (id) => invoke('delete_relationship_cmd', { id }),
+  listEntryRelationships: (entryId) => invoke('list_entry_relationships_cmd', { entryId }),
+  listWorldRelationships: (worldId) => invoke('list_world_relationships_cmd', { worldId }),
+  listWorldChapters: (worldId) => invoke('list_world_chapters_cmd', { worldId }),
+  createMembership: (input) => invoke('create_membership_cmd', { input }),
+  updateMembership: (id, update) => invoke('update_membership_cmd', { id, update }),
+  deleteMembership: (id) => invoke('delete_membership_cmd', { id }),
+  listCharacterMemberships: (characterId) => invoke('list_character_memberships_cmd', { characterId }),
+  listGroupMembers: (groupId, asOfChapterId = null) => invoke('list_group_members_cmd', { groupId, asOfChapterId }),
+  getGraph: (worldId, asOfChapterId = null) => invoke('get_graph_cmd', { worldId, asOfChapterId })
 };

@@ -4,6 +4,7 @@
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import Editor from '$lib/components/Editor.svelte';
+  import Connections from '$lib/components/Connections.svelte';
   import { templateFor, fieldText, withField } from '$lib/templates';
   import { ENTRY_TYPES, chapterRefLabel, collisionMessage } from '$lib/world';
   import type { AliasKind, AliasUpdate, Appearance, Entry, EntrySummary, EntryType, EntryUpdate } from '$lib/types';
@@ -225,6 +226,8 @@
         <button type="submit">Add alias</button>
       </form>
     </section>
+
+    <Connections {entryId} entryType={entry.type} worldId={entry.world_id} {allEntries} />
 
     <section aria-labelledby="app-h">
       <h3 id="app-h">Appears in chapters</h3>

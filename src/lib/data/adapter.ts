@@ -2,6 +2,8 @@ import type {
   BreakdownUpdate,
   AliasKind, AliasUpdate, AmbiguousReviewItem, Appearance, ChapterAmbiguous, ChapterEntryMention,
   Entry, EntrySummary, EntryType, EntryUpdate, WorldAlias,
+  CharacterMembership, EntryRelationship, Graph, GroupMember, KindSuggestion, Membership, MembershipInput,
+  MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
   BookInfo, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
@@ -44,4 +46,25 @@ export interface DataAdapter {
   chapterAmbiguous(chapterId: string): Promise<ChapterAmbiguous[]>;
   /** Every alias in the world with its entry's name/type; feeds the reading view's highlighter. */
   listWorldAliases(worldId: string): Promise<WorldAlias[]>;
+
+  // ---- Relationships, memberships, graph ----
+  relationshipKinds(): Promise<KindSuggestion[]>;
+  /** Both entries must exist in the same world and differ; start may not come after end in story order. */
+  createRelationship(input: RelationshipInput): Promise<Relationship>;
+  updateRelationship(id: string, update: RelationshipUpdate): Promise<Relationship>;
+  deleteRelationship(id: string): Promise<void>;
+  /** Both directions, with the other entry's name and type. */
+  listEntryRelationships(entryId: string): Promise<EntryRelationship[]>;
+  listWorldRelationships(worldId: string): Promise<Relationship[]>;
+  /** Every chapter in the world in story order. */
+  listWorldChapters(worldId: string): Promise<WorldChapter[]>;
+  /** Character must be a character entry and the group a faction or family, in the same world. */
+  createMembership(input: MembershipInput): Promise<Membership>;
+  updateMembership(id: string, update: MembershipUpdate): Promise<Membership>;
+  deleteMembership(id: string): Promise<void>;
+  listCharacterMemberships(characterId: string): Promise<CharacterMembership[]>;
+  /** With asOfChapterId, only members active at that chapter. */
+  listGroupMembers(groupId: string, asOfChapterId?: string | null): Promise<GroupMember[]>;
+  /** Relationships and memberships active as of the chapter (null = whole story). */
+  getGraph(worldId: string, asOfChapterId?: string | null): Promise<Graph>;
 }
