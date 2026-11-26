@@ -2,6 +2,8 @@
 
 *Working draft. Inspired by Alhora's feature set, scoped to what the client actually uses.*
 
+**Working name: Author's Ally**
+
 ---
 
 ## 1. Overview
