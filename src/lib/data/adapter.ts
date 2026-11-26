@@ -11,6 +11,7 @@ import type {
   PinInput, PinUpdate, RegionInput, RegionUpdate,
   CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
+  AuditCheckId, AuditDismissal, AuditReport,
   Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
@@ -205,6 +206,19 @@ export interface DataAdapter {
   placeTree(worldId: string): Promise<PlaceTreeNode[]>;
   /** Residents, rulers and who is based here, from resident_of / ruler_of / based_in relationships. */
   placeConnections(entryId: string): Promise<PlaceConnections>;
+
+  // ---- World audit (lite) ----
+  /**
+   * Runs every audit check on demand (nothing is stored). Dismissed findings are only counted unless
+   * includeDismissed is set, in which case they follow the active ones flagged `dismissed`.
+   */
+  runAudit(worldId: string, includeDismissed: boolean): Promise<AuditReport>;
+  /** Silences a finding until restored; it stays dismissed across runs. */
+  dismissFinding(worldId: string, checkId: AuditCheckId, subjectKey: string): Promise<void>;
+  restoreFinding(worldId: string, checkId: AuditCheckId, subjectKey: string): Promise<void>;
+  listDismissedFindings(worldId: string): Promise<AuditDismissal[]>;
+  /** Forgets dismissals whose problem no longer exists (only on request). Returns how many were removed. */
+  pruneDismissals(worldId: string): Promise<number>;
 
   // ---- Export ----
   /**

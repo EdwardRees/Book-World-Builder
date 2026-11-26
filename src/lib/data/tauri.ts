@@ -128,6 +128,12 @@ export const tauriAdapter: DataAdapter = {
   placeTree: (worldId) => invoke('place_tree_cmd', { worldId }),
   placeConnections: (entryId) => invoke('place_connections_cmd', { entryId }),
 
+  runAudit: (worldId, includeDismissed) => invoke('run_audit_cmd', { worldId, includeDismissed }),
+  dismissFinding: (worldId, checkId, subjectKey) => invoke('dismiss_finding_cmd', { worldId, checkId, subjectKey }),
+  restoreFinding: (worldId, checkId, subjectKey) => invoke('restore_finding_cmd', { worldId, checkId, subjectKey }),
+  listDismissedFindings: (worldId) => invoke('list_dismissed_findings_cmd', { worldId }),
+  pruneDismissals: (worldId) => invoke('prune_dismissals_cmd', { worldId }),
+
   exportDocx: (bookId, destPath, options) => invoke('export_docx_cmd', { bookId, destPath, options }),
 
   backupStatus: () => invoke('backup_status_cmd'),

@@ -1,3 +1,4 @@
+mod audit;
 mod backup;
 mod commands;
 mod db;
@@ -154,6 +155,11 @@ pub fn run() {
             place_children_cmd,
             place_tree_cmd,
             place_connections_cmd,
+            run_audit_cmd,
+            dismiss_finding_cmd,
+            restore_finding_cmd,
+            list_dismissed_findings_cmd,
+            prune_dismissals_cmd,
             list_themes_cmd,
             open_themes_folder_cmd,
             export_docx_cmd,

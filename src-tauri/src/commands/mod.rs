@@ -715,6 +715,36 @@ pub fn place_connections_cmd(db: State<Db>, entry_id: String) -> DbResult<PlaceC
 }
 
 // ---------------------------------------------------------------
+// World audit
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn run_audit_cmd(db: State<Db>, world_id: String, include_dismissed: bool) -> DbResult<crate::audit::AuditReport> {
+    db.with(|c| crate::audit::run_audit(c, &world_id, include_dismissed))
+}
+
+#[tauri::command]
+pub fn dismiss_finding_cmd(db: State<Db>, world_id: String, check_id: String, subject_key: String) -> DbResult<()> {
+    db.with(|c| crate::audit::dismiss_finding(c, &world_id, &check_id, &subject_key))
+}
+
+#[tauri::command]
+pub fn restore_finding_cmd(db: State<Db>, world_id: String, check_id: String, subject_key: String) -> DbResult<()> {
+    db.with(|c| crate::audit::restore_finding(c, &world_id, &check_id, &subject_key))
+}
+
+#[tauri::command]
+pub fn list_dismissed_findings_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<crate::audit::Dismissal>> {
+    db.with(|c| crate::audit::list_dismissed(c, &world_id))
+}
+
+/// Deletes dismissals whose subject no longer produces a finding; returns how many.
+#[tauri::command]
+pub fn prune_dismissals_cmd(db: State<Db>, world_id: String) -> DbResult<i64> {
+    db.with(|c| crate::audit::prune_dismissals(c, &world_id))
+}
+
+// ---------------------------------------------------------------
 // App themes
 // ---------------------------------------------------------------
 

@@ -425,3 +425,49 @@ export interface PlaceOccupant {
   description: string | null; start_chapter_id: string | null; end_chapter_id: string | null;
 }
 export interface PlaceConnections { residents: PlaceOccupant[]; rulers: PlaceOccupant[]; based_here: PlaceOccupant[] }
+
+// ---- World audit (lite) ----
+export type AuditSeverity = 'warning' | 'info';
+export type AuditCheckId =
+  | 'broken_links' | 'date_order' | 'missing_alt' | 'alias_collision' | 'unknown_name_candidate'
+  | 'unmentioned_entry' | 'isolated_entry' | 'ambiguous_aliases';
+/** A chapter with how often a name occurs in it (count is 0 when not applicable). */
+export interface AuditChapterRef {
+  chapter_id: string; kind: ChapterKind; number_label: string | null; title: string; count: number;
+}
+/** Where to jump to see the problem. */
+export type AuditTarget =
+  | { kind: 'entry'; entry_id: string }
+  | { kind: 'wiki_link'; entry_id: string; text: string }
+  | { kind: 'asset'; asset_id: string; entry_id: string | null; chapter_id: string | null }
+  | { kind: 'name_candidate'; name: string; count: number; chapters: AuditChapterRef[] }
+  | { kind: 'ambiguous_review'; count: number };
+export interface AuditFinding {
+  check_id: AuditCheckId;
+  /** Stable id or text the dismissal keys on. */
+  subject_key: string;
+  severity: AuditSeverity;
+  title: string;
+  message: string;
+  target: AuditTarget;
+  dismissed: boolean;
+}
+export interface AuditCheckResult {
+  check_id: AuditCheckId;
+  label: string;
+  /** Active (not dismissed) findings. */
+  count: number;
+  dismissed_count: number;
+  /** Active findings first; dismissed ones follow only when they were asked for. */
+  findings: AuditFinding[];
+}
+export interface AuditReport {
+  world_id: string;
+  ran_at: string;
+  checks: AuditCheckResult[];
+  total_count: number;
+  dismissed_count: number;
+  /** Dismissals whose subject no longer produces a finding. */
+  stale_dismissal_count: number;
+}
+export interface AuditDismissal { check_id: AuditCheckId; subject_key: string; dismissed_at: string }

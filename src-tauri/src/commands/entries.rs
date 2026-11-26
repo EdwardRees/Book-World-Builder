@@ -262,17 +262,17 @@ fn check_parent(conn: &Connection, id: &str, world_id: &str, parent: &str) -> Db
     Err(DbError::Invalid("Parent chain is too deep.".into()))
 }
 
-struct AliasRow {
-    id: String,
-    entry_id: String,
-    entry_name: String,
-    alias: String,
-    kind: String,
-    case_sensitive: bool,
-    ambiguous: bool,
+pub(crate) struct AliasRow {
+    pub(crate) id: String,
+    pub(crate) entry_id: String,
+    pub(crate) entry_name: String,
+    pub(crate) alias: String,
+    pub(crate) kind: String,
+    pub(crate) case_sensitive: bool,
+    pub(crate) ambiguous: bool,
 }
 
-fn world_alias_rows(conn: &Connection, world_id: &str) -> DbResult<Vec<AliasRow>> {
+pub(crate) fn world_alias_rows(conn: &Connection, world_id: &str) -> DbResult<Vec<AliasRow>> {
     let mut st = conn.prepare(
         "SELECT a.id, a.entry_id, e.name, a.alias, a.kind, a.case_sensitive, a.ambiguous
          FROM aliases a JOIN entries e ON e.id = a.entry_id WHERE e.world_id = ?1
@@ -293,7 +293,7 @@ fn world_alias_rows(conn: &Connection, world_id: &str) -> DbResult<Vec<AliasRow>
 }
 
 /// lowercased alias -> every alias row in the world with that text
-fn collision_index(rows: &[AliasRow]) -> HashMap<String, Vec<&AliasRow>> {
+pub(crate) fn collision_index(rows: &[AliasRow]) -> HashMap<String, Vec<&AliasRow>> {
     let mut m: HashMap<String, Vec<&AliasRow>> = HashMap::new();
     for r in rows {
         m.entry(r.alias.trim().to_lowercase()).or_default().push(r);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { page } from '$app/state';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
@@ -47,6 +48,11 @@
   $effect(() => {
     const id = page.url.searchParams.get('entry');
     if (id) select(id);
+  });
+
+  // Deep link from the world audit: /world?review=ambiguous opens the ambiguous-alias review.
+  $effect(() => {
+    if (page.url.searchParams.get('review') === 'ambiguous' && worldId) untrack(() => void showReview());
   });
 
   async function create(e: SubmitEvent) {
