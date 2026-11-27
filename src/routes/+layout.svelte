@@ -43,6 +43,7 @@
       <a href="/boards" aria-current={page.url.pathname.startsWith('/boards') ? 'page' : undefined}>Boards</a>
       <a href="/timeline" aria-current={page.url.pathname.startsWith('/timeline') ? 'page' : undefined}>Timeline</a>
       <a href="/glossary" aria-current={page.url.pathname.startsWith('/glossary') ? 'page' : undefined}>Glossary</a>
+      <a href="/bible" aria-current={page.url.pathname.startsWith('/bible') ? 'page' : undefined}>Bible</a>
       <a href="/graph" aria-current={page.url.pathname.startsWith('/graph') ? 'page' : undefined}>Graph</a>
       <a href="/family" aria-current={page.url.pathname.startsWith('/family') ? 'page' : undefined}>Family</a>
       <a href="/audit" aria-current={page.url.pathname.startsWith('/audit') ? 'page' : undefined}>Audit</a>

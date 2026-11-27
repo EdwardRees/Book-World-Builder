@@ -128,6 +128,11 @@ export const tauriAdapter: DataAdapter = {
   updateBoardLink: (id, label) => invoke('update_board_link_cmd', { id, label }),
   deleteBoardLink: (id) => invoke('delete_board_link_cmd', { id }),
   boardsForEntry: (entryId) => invoke('boards_for_entry_cmd', { entryId }),
+  listEntryBookStates: (entryId) => invoke('list_entry_book_states_cmd', { entryId }),
+  listBookStates: (bookId) => invoke('list_book_states_cmd', { bookId }),
+  upsertBookState: (entryId, bookId, { role, summary, status }) => invoke('upsert_book_state_cmd', { entryId, bookId, role, summary, status }),
+  deleteBookState: (entryId, bookId) => invoke('delete_book_state_cmd', { entryId, bookId }),
+  seriesBible: (worldId) => invoke('series_bible_cmd', { worldId }),
 
   createFamilyLink: (input) => invoke('create_family_link_cmd', { input }),
   updateFamilyLink: (id, update) => invoke('update_family_link_cmd', { id, update }),

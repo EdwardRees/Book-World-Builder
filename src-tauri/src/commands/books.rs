@@ -246,7 +246,15 @@ pub fn delete_book(conn: &Connection, book_id: &str, confirm: bool) -> DbResult<
     let neighbour = before.get(idx + 1).or_else(|| idx.checked_sub(1).and_then(|i| before.get(i))).map(|b| b.book_id.clone());
     let was_active = get_setting(conn, ACTIVE_BOOK_KEY)?.as_deref() == Some(book_id);
     let tx = conn.unchecked_transaction()?;
+    // The book's entry states cascade away, so the search text derived from them must be rebuilt.
+    let stated: Vec<String> = tx
+        .prepare("SELECT DISTINCT entry_id FROM entry_book_states WHERE book_id=?1")?
+        .query_map([book_id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
     tx.execute("DELETE FROM books WHERE id=?1", [book_id])?;
+    for entry_id in &stated {
+        super::entries::reindex_entry(&tx, entry_id)?;
+    }
     let rest: Vec<String> = list_books(&tx, &book.world_id)?.into_iter().map(|b| b.book_id).collect();
     for (i, id) in rest.iter().enumerate() {
         tx.execute("UPDATE books SET series_order=?1 WHERE id=?2", params![(i + 1) as i64, id])?;

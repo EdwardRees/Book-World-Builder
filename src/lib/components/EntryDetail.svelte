@@ -12,11 +12,12 @@
   import InfoboxForm from '$lib/components/InfoboxForm.svelte';
   import LifeDates from '$lib/components/LifeDates.svelte';
   import TagEditor from '$lib/components/TagEditor.svelte';
+  import BookStates from '$lib/components/BookStates.svelte';
   import { resolveTemplate, templatesForType, allTemplates, templateFor } from '$lib/templates';
   import type { WikiTarget } from '$lib/wiki/suggest';
   import { ENTRY_TYPES, chapterRefLabel, collisionMessage, groupByBook } from '$lib/world';
   import type {
-    AliasKind, AliasUpdate, Appearance, Asset, Entry, EntryBoardRef, EntryMaps, EntrySummary, EntryType, EntryUpdate, PlaceRef, TemplateRecord
+    AliasKind, AliasUpdate, Appearance, Asset, BookState, BookSummary, Entry, EntryBoardRef, EntryMaps, EntrySummary, EntryType, EntryUpdate, PlaceRef, TemplateRecord
   } from '$lib/types';
 
   let {
@@ -44,6 +45,13 @@
   let imageBusy = $state(false);
   let mapLinks = $state<EntryMaps>({ maps: [], items: [] });
   let boardRefs = $state<EntryBoardRef[]>([]);
+  let books = $state<BookSummary[]>([]);
+  let bookStates = $state<BookState[]>([]);
+  const mentionCounts = $derived.by(() => {
+    const out: Record<string, number> = {};
+    for (const a of appearances) out[a.book_id] = (out[a.book_id] ?? 0) + a.mention_count;
+    return out;
+  });
   let customTemplates = $state<TemplateRecord[]>([]);
   /** Names and aliases a [[wiki link]] can point at. */
   let targets = $state<WikiTarget[]>([]);
@@ -90,7 +98,9 @@
       appearances = await data.entryAppearances(entryId);
       mapLinks = await data.mapsForEntry(entryId);
       boardRefs = await data.boardsForEntry(entryId);
+      bookStates = await data.listEntryBookStates(entryId);
       customTemplates = await data.listTemplates(entry.world_id);
+      books = await data.listBooks(entry.world_id);
       await loadTargets(entry.world_id);
     } catch (e) {
       error = String(e);
@@ -192,6 +202,15 @@
       // resync so inputs don't show a rejected value
       try { entry = await data.getEntry(entryId); } catch {}
     }
+  }
+
+  async function saveBookState(bookId: string, d: { role: string; status: string; summary: string }) {
+    const saved = await data.upsertBookState(entryId, bookId, { role: d.role || null, status: d.status || null, summary: d.summary || null });
+    bookStates = [...bookStates.filter((s) => s.book_id !== bookId), saved];
+  }
+  async function clearBookState(bookId: string) {
+    await data.deleteBookState(entryId, bookId);
+    bookStates = bookStates.filter((s) => s.book_id !== bookId);
   }
 
   /** Re-reads the entry after something outside the infobox changed its fields (structured life dates). */
@@ -437,6 +456,10 @@
         {/each}
       {/if}
     </section>
+
+    {#if books.length}
+      <BookStates {books} states={bookStates} {mentionCounts} onsave={saveBookState} onclear={clearBookState} />
+    {/if}
 
     {#if entry.type === 'place' || mapLinks.maps.length || mapLinks.items.length}
       <section aria-labelledby="maps-h">

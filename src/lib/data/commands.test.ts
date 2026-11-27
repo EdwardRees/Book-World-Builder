@@ -22,6 +22,9 @@ describe('Tauri command registration', () => {
   it('includes the board commands', () => {
     for (const n of ['list_boards_cmd', 'get_board_cmd', 'move_board_items_cmd', 'create_board_link_cmd', 'boards_for_entry_cmd']) expect(registered.has(n)).toBe(true);
   });
+  it('includes the book state and series bible commands', () => {
+    for (const n of ['list_entry_book_states_cmd', 'list_book_states_cmd', 'upsert_book_state_cmd', 'delete_book_state_cmd', 'series_bible_cmd']) expect(registered.has(n)).toBe(true);
+  });
   it('includes the timeline commands', () => {
     for (const n of ['list_calendars_cmd', 'list_timeline_cmd', 'set_life_dates_cmd', 'entry_age_cmd']) expect(registered.has(n)).toBe(true);
   });

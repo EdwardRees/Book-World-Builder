@@ -27,6 +27,7 @@ pub const CHECKS: &[(&str, &str)] = &[
     (checks::AMBIGUOUS_ALIASES, "Ambiguous aliases"),
     (checks::SYSTEM_NO_LIMITS, "Systems with no limits"),
     (checks::TIMELINE_ORDER, "Timeline dates out of order"),
+    (checks::STATE_NO_MENTIONS, "Book states with no mentions"),
 ];
 
 /// A chapter, for "where it occurs" lists. `count` is the occurrences in that chapter (0 when n/a).
@@ -135,6 +136,7 @@ fn run_check(conn: &Connection, check_id: &str, world_id: &str) -> DbResult<Vec<
         checks::AMBIGUOUS_ALIASES => checks::ambiguous_aliases(conn, world_id),
         checks::SYSTEM_NO_LIMITS => checks::system_no_limits(conn, world_id),
         checks::TIMELINE_ORDER => checks::timeline_order(conn, world_id),
+        checks::STATE_NO_MENTIONS => checks::state_without_mentions(conn, world_id),
         other => Err(DbError::Invalid(format!("unknown audit check '{other}'"))),
     }
 }
@@ -281,6 +283,23 @@ mod tests {
         )
         .unwrap();
         id
+    }
+
+    #[test]
+    fn state_without_mentions_is_info_and_skips_unwritten_books() {
+        let (conn, b) = setup();
+        let b2 = crate::commands::books::create_book(&conn, &b.world_id, "Two", None, None).unwrap();
+        let a = entry(&conn, &b, "character", "Aria");
+        let bram = entry(&conn, &b, "character", "Bram");
+        chapter(&conn, &b, "One", "Aria walked in.");
+        let st = |e: &str, bk: &str| crate::commands::book_states::upsert_book_state(&conn, e, bk, Some("cameo".into()), None, None).unwrap();
+        st(&a, &b.book_id); // mentioned: fine
+        st(&bram, &b.book_id); // book One has text, Bram is not in it
+        st(&a, &b2.book_id); // book Two has no mentions at all: planned, not reported
+        let f = findings(&conn, &b, checks::STATE_NO_MENTIONS);
+        assert_eq!(keys(&f), [format!("{bram}:{}", b.book_id)]);
+        assert_eq!(f[0].severity, SEVERITY_INFO);
+        assert_eq!(f[0].target, Target::Entry { entry_id: bram });
     }
 
     #[test]

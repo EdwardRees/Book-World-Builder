@@ -191,9 +191,22 @@ pub fn fields_search_text(fields: &Value) -> String {
 }
 
 /// What `entries.body_text` (and so the search index) holds: the body's plain text plus list-field items.
-fn index_text(body: &str, fields: &Value) -> String {
-    let (b, f) = (body_plain_text(body), fields_search_text(fields));
-    if f.is_empty() { b } else if b.is_empty() { f } else { format!("{b}\n{f}") }
+fn index_text(body: &str, fields: &Value, states: &str) -> String {
+    [body_plain_text(body), fields_search_text(fields), states.to_string()]
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Recomputes `body_text` (and so the search index, through its trigger) from the entry's body, list fields and
+/// per-book states. Called when a state changes.
+pub(crate) fn reindex_entry(conn: &Connection, id: &str) -> DbResult<()> {
+    let (body, fields): (String, String) = conn.query_row("SELECT body, fields FROM entries WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let fields: Value = serde_json::from_str(&fields).unwrap_or(Value::Null);
+    let text = index_text(&body, &fields, &super::book_states::states_search_text(conn, id)?);
+    conn.execute("UPDATE entries SET body_text=?1 WHERE id=?2 AND body_text<>?1", params![text, id])?;
+    Ok(())
 }
 
 /// Everything derived from names, aliases and the set of entries: mentions in chapters and wiki links.
@@ -596,7 +609,7 @@ pub(crate) fn update_entry_impl(conn: &Connection, id: &str, u: EntryUpdate, kee
         None => tx.query_row("SELECT template_id, builtin_template FROM entries WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?,
     };
     let body_changed = body != cur.body;
-    let body_text = if body_changed || fields != cur.fields { index_text(&body, &fields) } else { tx.query_row("SELECT body_text FROM entries WHERE id=?1", [id], |r| r.get(0))? };
+    let body_text = if body_changed || fields != cur.fields { index_text(&body, &fields, &super::book_states::states_search_text(&tx, id)?) } else { tx.query_row("SELECT body_text FROM entries WHERE id=?1", [id], |r| r.get(0))? };
     tx.execute(
         "UPDATE entries SET name=?1, slug=?2, type=?3, subtype=?4, summary=?5, parent_id=?6, fields=?7, body=?8,
                 notes=?9, profile_asset_id=?10, template_id=?11, builtin_template=?12, body_text=?13, updated_at=?14 WHERE id=?15",

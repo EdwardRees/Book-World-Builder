@@ -6,6 +6,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0002_wiki", include_str!("migrations/0002_wiki.sql")),
     ("0003_timeline", include_str!("migrations/0003_timeline.sql")),
     ("0004_boards", include_str!("migrations/0004_boards.sql")),
+    ("0005_book_states", include_str!("migrations/0005_book_states.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -211,7 +212,7 @@ pub(crate) mod tests {
         let before = snapshot(&conn);
         assert_eq!(before.len(), 5);
 
-        migrate(&conn).unwrap();
+        migrate_to(&conn, 4).unwrap();
         assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
         assert!(has("boards") && has("board_items") && has("board_links"));
         assert_eq!(snapshot(&conn), before, "existing data is untouched");
@@ -231,5 +232,64 @@ pub(crate) mod tests {
         assert_eq!(conn.query_row("SELECT count(*) FROM board_items", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
         conn.execute("DELETE FROM worlds WHERE id='w'", []).unwrap();
         assert_eq!(conn.query_row("SELECT count(*) FROM boards", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    /// A database as the previous release left it (version 4): v3 data plus a second book, a board, and a chapter mention.
+    pub(crate) fn v4_database_with_data() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrate_to(&conn, 4).unwrap();
+        conn.execute_batch(
+            "INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w','My World','t','t');
+             INSERT INTO books (id, world_id, title, series_order, created_at, updated_at) VALUES ('b','w','Book',1,'t','t');
+             INSERT INTO books (id, world_id, title, series_order, created_at, updated_at) VALUES ('b2','w','Book Two',2,'t','t');
+             INSERT INTO chapters (id, book_id, position, title, created_at, updated_at) VALUES ('c','b',1,'One','t','t');
+             INSERT INTO entries (id, world_id, type, name, slug, fields, body_text, created_at, updated_at)
+               VALUES ('e','w','character','Aria','aria','{\"role\":\"Queen\"}','She rules.','t','t');
+             INSERT INTO mentions (chapter_id, entry_id, mention_count) VALUES ('c','e',3);
+             INSERT INTO boards (id, world_id, name, created_at, updated_at) VALUES ('bd','w','Ideas','t','t');",
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn migration_0005_applies_to_a_v4_database_and_keeps_every_row() {
+        let conn = v4_database_with_data();
+        let has = |t: &str| -> bool {
+            conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [t], |r| r.get::<_, i64>(0)).unwrap() == 1
+        };
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
+        assert!(!has("entry_book_states"));
+        let snapshot = |c: &Connection| -> Vec<String> {
+            [
+                "SELECT id||name||slug||fields||body||body_text||created_at FROM entries",
+                "SELECT id||book_id||position||title FROM chapters",
+                "SELECT id||title||series_order FROM books",
+                "SELECT chapter_id||entry_id||mention_count FROM mentions",
+                "SELECT id||name FROM boards",
+            ]
+            .iter()
+            .flat_map(|q| c.prepare(q).unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(|x| x.unwrap()).collect::<Vec<_>>())
+            .collect()
+        };
+        let before = snapshot(&conn);
+        assert_eq!(before.len(), 6);
+
+        migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
+        assert_eq!(MIGRATIONS.len(), 5);
+        assert!(has("entry_book_states"));
+        assert_eq!(snapshot(&conn), before, "existing data is untouched");
+        assert_eq!(conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+        assert_eq!(conn.prepare("PRAGMA foreign_key_check").unwrap().query_map([], |_| Ok(())).unwrap().count(), 0);
+
+        // The new table works with the old data, and running again changes nothing.
+        let s = crate::commands::book_states::upsert_book_state(&conn, "e", "b2", Some("protagonist".into()), Some("Exiled.".into()), None).unwrap();
+        assert_eq!(s.book_title, "Book Two");
+        migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM entry_book_states", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        conn.execute("DELETE FROM worlds WHERE id='w'", []).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM entry_book_states", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 }

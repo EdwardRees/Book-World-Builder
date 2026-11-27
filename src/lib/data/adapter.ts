@@ -10,6 +10,7 @@ import type {
   EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate,
   PinInput, PinUpdate, RegionInput, RegionUpdate,
   BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove,
+  BookEntryState, BookState, SeriesBible,
   CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
@@ -210,6 +211,17 @@ export interface DataAdapter {
   deleteBoardLink(id: string): Promise<void>;
   /** Boards that show the entry as a card. */
   boardsForEntry(entryId: string): Promise<EntryBoardRef[]>;
+
+  // ---- Per-book entry state and the series bible ----
+  /** One entry's states, in story order of the books. */
+  listEntryBookStates(entryId: string): Promise<BookState[]>;
+  /** One book's states, entries by name. */
+  listBookStates(bookId: string): Promise<BookEntryState[]>;
+  /** Creates or replaces the entry's state for the book (blank fields clear). At least one of role, summary, status is required; the entry and book must share a world. */
+  upsertBookState(entryId: string, bookId: string, state: { role: string | null; summary: string | null; status: string | null }): Promise<BookState>;
+  deleteBookState(entryId: string, bookId: string): Promise<void>;
+  /** Every entry against every book (mention counts, role, status) plus first appearances. */
+  seriesBible(worldId: string): Promise<SeriesBible>;
 
   // ---- Family lines ----
   /** Parent and child must be different characters in the same world; rejects duplicates and links that would make someone their own ancestor. */

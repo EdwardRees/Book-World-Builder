@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod book_states;
 pub mod boards;
 pub mod books;
 pub mod chapters;
@@ -18,6 +19,7 @@ pub mod timeline;
 
 use crate::db::{DbError, DbResult};
 use assets::{Asset, AssetUsage, DeleteReport, MissingAlt};
+use book_states::{BookEntryState, BookState, SeriesBible};
 use boards::{BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove};
 use books::{BookSummary, BookUpdate, DeleteBookReport, DeleteImpact};
 use chapters::*;
@@ -974,4 +976,36 @@ pub fn set_life_dates_cmd(
 #[tauri::command]
 pub fn entry_age_cmd(db: State<Db>, entry_id: String, as_of: crate::calendar::Date, calendar_id: Option<String>) -> DbResult<Option<AgeInfo>> {
     db.with(|c| timeline::entry_age(c, &entry_id, &as_of, calendar_id.as_deref()))
+}
+
+#[tauri::command]
+pub fn list_entry_book_states_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<BookState>> {
+    db.with(|c| book_states::list_entry_states(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn list_book_states_cmd(db: State<Db>, book_id: String) -> DbResult<Vec<BookEntryState>> {
+    db.with(|c| book_states::list_book_states(c, &book_id))
+}
+
+#[tauri::command]
+pub fn upsert_book_state_cmd(
+    db: State<Db>,
+    entry_id: String,
+    book_id: String,
+    role: Option<String>,
+    summary: Option<String>,
+    status: Option<String>,
+) -> DbResult<BookState> {
+    db.with(|c| book_states::upsert_book_state(c, &entry_id, &book_id, role, summary, status))
+}
+
+#[tauri::command]
+pub fn delete_book_state_cmd(db: State<Db>, entry_id: String, book_id: String) -> DbResult<()> {
+    db.with(|c| book_states::delete_book_state(c, &entry_id, &book_id))
+}
+
+#[tauri::command]
+pub fn series_bible_cmd(db: State<Db>, world_id: String) -> DbResult<SeriesBible> {
+    db.with(|c| book_states::series_bible(c, &world_id))
 }

@@ -359,6 +359,38 @@ export interface BoardUpdate { name?: string; view_cx?: number; view_cy?: number
 export interface ItemMove { id: string; x: number; y: number }
 export interface EntryBoardRef { id: string; name: string }
 
+// ---- Per-book entry state and the series bible ----
+/** Limits enforced in Rust; mirrored here for maxlength attributes. */
+export const BOOK_STATE_LIMITS = { role: 60, status: 60, summary: 5000 } as const;
+/** An entry's state in one book (how it looks or stands there), in story order of the books. */
+export interface BookState {
+  id: string; entry_id: string; book_id: string; book_title: string; series_order: number;
+  role: string | null; summary: string | null; status: string | null; created_at: string; updated_at: string;
+}
+/** The same state seen from the book's side. */
+export interface BookEntryState {
+  id: string; entry_id: string; entry_name: string; entry_slug: string; entry_type: EntryType; book_id: string;
+  role: string | null; summary: string | null; status: string | null; updated_at: string;
+}
+export interface BibleBook { book_id: string; title: string; series_order: number }
+export interface BibleCell {
+  book_id: string; mention_count: number; chapter_count: number; role: string | null; status: string | null; has_summary: boolean;
+}
+export interface BibleFirst {
+  book_id: string; book_title: string; chapter_id: string; kind: ChapterKind; number_label: string | null; title: string;
+  /** 0-based position of the chapter in the world's story order. */
+  rank: number;
+}
+export interface BibleRow {
+  entry_id: string; name: string; slug: string; type: EntryType;
+  /** Every other name the entry goes by (for alias-aware filtering). */
+  aliases: string[];
+  first: BibleFirst | null;
+  /** Only books with mentions or a state. */
+  cells: BibleCell[];
+}
+export interface SeriesBible { books: BibleBook[]; rows: BibleRow[] }
+
 // ---- Wiki: templates, links, tags, index, search ----
 export type FieldKind = 'text' | 'longtext' | 'number' | 'entry-link' | 'select' | 'list';
 /** One item of a 'list' field: short text and an optional note. Stored as an array in the entry's fields. */
@@ -478,7 +510,7 @@ export interface PlaceConnections { residents: PlaceOccupant[]; rulers: PlaceOcc
 export type AuditSeverity = 'warning' | 'info';
 export type AuditCheckId =
   | 'broken_links' | 'date_order' | 'missing_alt' | 'alias_collision' | 'unknown_name_candidate'
-  | 'unmentioned_entry' | 'isolated_entry' | 'ambiguous_aliases' | 'system_no_limits' | 'timeline_order';
+  | 'unmentioned_entry' | 'isolated_entry' | 'ambiguous_aliases' | 'system_no_limits' | 'timeline_order' | 'state_without_mentions';
 /** A chapter with how often a name occurs in it (count is 0 when not applicable). */
 export interface AuditChapterRef {
   chapter_id: string; kind: ChapterKind; number_label: string | null; title: string; count: number;

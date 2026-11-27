@@ -496,6 +496,32 @@ fn restore_round_trip_includes_boards_items_and_connectors() {
 }
 
 #[test]
+fn restore_round_trip_includes_per_book_entry_states() {
+    use crate::commands::book_states::*;
+    use crate::commands::books::create_book;
+    use crate::commands::entries::create_entry;
+    let mut e = env();
+    let b2 = create_book(&e.conn, &e.world_id, "Book Two", None, None).unwrap();
+    let aria = create_entry(&e.conn, &e.world_id, "character", "Aria").unwrap().summary.id;
+    upsert_book_state(&e.conn, &aria, &e.book_id, Some("protagonist".into()), Some("A scribe\nwith ink-stained hands.".into()), Some("alive".into())).unwrap();
+    upsert_book_state(&e.conn, &aria, &b2.book_id, Some("cameo".into()), None, Some("missing".into())).unwrap();
+    let before = list_entry_states(&e.conn, &aria).unwrap();
+    let zip = e.dest("states.zip");
+    create_backup(&e.conn, &e.data, &zip, "manual").unwrap();
+    let fp = content_fingerprint(&e.conn).unwrap();
+
+    delete_book_state(&e.conn, &aria, &e.book_id).unwrap();
+    upsert_book_state(&e.conn, &aria, &b2.book_id, Some("changed".into()), None, None).unwrap();
+    assert_ne!(content_fingerprint(&e.conn).unwrap(), fp);
+    e.restore(&zip).unwrap();
+
+    assert_eq!(content_fingerprint(&e.conn).unwrap(), fp);
+    assert_eq!(list_entry_states(&e.conn, &aria).unwrap(), before);
+    assert_eq!(series_bible(&e.conn, &e.world_id).unwrap().rows[0].cells.len(), 2);
+    assert_eq!(e.conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+}
+
+#[test]
 fn a_version_2_backup_still_restores_and_is_upgraded() {
     let mut e = env();
     e.chapter("Current", "x");

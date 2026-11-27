@@ -23,6 +23,7 @@ pub const MISSING_ALT: &str = "missing_alt";
 pub const AMBIGUOUS_ALIASES: &str = "ambiguous_aliases";
 pub const SYSTEM_NO_LIMITS: &str = "system_no_limits";
 pub const TIMELINE_ORDER: &str = "timeline_order";
+pub const STATE_NO_MENTIONS: &str = "state_without_mentions";
 
 /// Entry types that are not expected to be named in the prose (ideas, rules, miscellany), so
 /// `unmentioned_entry` does not report them.
@@ -398,3 +399,33 @@ pub fn timeline_order(conn: &Connection, world_id: &str) -> DbResult<Vec<Finding
         .collect())
 }
 
+/// An entry with a recorded state for a book that has text (some mention in it) where the entry itself is never
+/// mentioned. Info only: it may be deliberate ("mentioned only", an alias the scanner does not know). Books with
+/// no mentions at all (not written yet) are skipped, since planning ahead is the point of a state. Subject:
+/// `<entry id>:<book id>`.
+pub fn state_without_mentions(conn: &Connection, world_id: &str) -> DbResult<Vec<Finding>> {
+    let mut st = conn.prepare(
+        "SELECT s.entry_id, s.book_id, e.name, b.title FROM entry_book_states s
+         JOIN entries e ON e.id = s.entry_id JOIN books b ON b.id = s.book_id
+         WHERE e.world_id=?1
+           AND EXISTS (SELECT 1 FROM mentions m JOIN chapters c ON c.id = m.chapter_id WHERE c.book_id = s.book_id)
+           AND NOT EXISTS (SELECT 1 FROM mentions m JOIN chapters c ON c.id = m.chapter_id WHERE c.book_id = s.book_id AND m.entry_id = s.entry_id)
+         ORDER BY b.series_order, b.created_at, b.id, e.name COLLATE NOCASE, e.id",
+    )?;
+    let rows = st
+        .query_map([world_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows
+        .into_iter()
+        .map(|(entry_id, book_id, name, book)| {
+            finding(
+                STATE_NO_MENTIONS,
+                format!("{entry_id}:{book_id}"),
+                SEVERITY_INFO,
+                format!("{name} has a state in {book} but is never mentioned there"),
+                format!("“{name}” has a role or summary recorded for “{book}”, but no chapter of that book mentions them. That is fine for someone only referred to indirectly; otherwise check the aliases."),
+                Target::Entry { entry_id },
+            )
+        })
+        .collect())
+}
