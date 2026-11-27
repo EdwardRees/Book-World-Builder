@@ -34,7 +34,7 @@
   .f { display: grid; gap: 0.25rem; padding: 0.4rem 0; }
   label { font-size: 0.8rem; }
   code { color: var(--muted); font-size: 0.72rem; }
-  select, input { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.25rem 0.4rem; min-width: 0; }
+  select, input { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.25rem 0.4rem; min-width: 0; }
   input { font-family: ui-monospace, Menlo, monospace; }
   input[aria-invalid='true'] { border-color: var(--spell); }
   .err { margin: 0; color: var(--spell); font-size: 0.75rem; }

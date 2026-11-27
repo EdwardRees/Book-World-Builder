@@ -96,13 +96,13 @@
   .hint { color: var(--muted); font-size: 0.85rem; margin: 0.15rem 0 0.4rem; }
   .hint a { color: var(--accent); }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
-  li { border: 1px solid var(--divider); border-radius: 6px; padding: 0.5rem 0.75rem; }
+  li { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); padding: calc(0.5rem * var(--density)) calc(0.75rem * var(--density)); }
   p { margin: 0 0 0.25rem; }
   .fact { white-space: pre-wrap; }
   .meta { color: var(--muted); font-size: 0.85rem; }
   .notes { white-space: pre-wrap; }
   .row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
-  button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); align-self: flex-start; }
+  button { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); align-self: flex-start; }
   button:hover:not(:disabled) { background: var(--hover); }
   .problem { color: var(--danger, #b3261e); font-size: 0.85rem; }
 </style>

@@ -308,14 +308,14 @@
   .crumb { margin: 0 0 0.5rem; }
   .lead, p { margin: 0.3rem 0; }
   .muted { color: var(--muted); font-size: 0.85rem; }
-  fieldset { border: 1px solid var(--divider); border-radius: 6px; margin: 1rem 0; padding: 0.6rem 0.9rem 0.8rem; }
+  fieldset { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); margin: 1rem 0; padding: calc(0.6rem * var(--density)) calc(0.9rem * var(--density)) calc(0.8rem * var(--density)); }
   legend { font-weight: 600; padding: 0 0.3rem; }
   label.inline { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.15rem 0; }
   label.indent { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.1rem 0 0.4rem 1.6rem; }
-  select, input[type='search'] { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 0.25rem 0.4rem; font: inherit; max-width: 100%; }
+  select, input[type='search'] { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.25rem 0.4rem; font: inherit; max-width: 100%; }
   .row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
   .actions { margin-top: 1.2rem; }
-  button { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.7rem; cursor: pointer; font: inherit; }
+  button { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.7rem; cursor: pointer; font: inherit; }
   button:disabled { opacity: 0.55; cursor: not-allowed; }
   button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   .preview, .reveal { margin-top: 1.5rem; }
@@ -323,7 +323,7 @@
   .names { margin: 0.3rem 0; padding-left: 1.2rem; }
   .warn { margin: 0.6rem 0; padding: 0.5rem 0.9rem; border-left: 3px solid var(--accent); background: var(--accent-soft); }
   .warn ul { margin: 0.2rem 0; padding-left: 1.1rem; }
-  .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: 4px; }
+  .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: var(--radius); }
   .ok { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 0.5rem 0.9rem; margin: 0.6rem 0; }
   .ok ul { margin: 0.2rem 0 0; }
   code { word-break: break-all; }

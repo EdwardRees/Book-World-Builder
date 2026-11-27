@@ -7,7 +7,19 @@ export const LABELS: Record<string, string> = {
   '--fg': 'Text', '--muted': 'Muted text', '--accent': 'Accent', '--accent-soft': 'Selection background',
   '--m-character': 'Character mention', '--m-place': 'Place mention', '--m-group': 'Group mention',
   '--m-thing': 'Thing mention', '--m-ambiguous': 'Ambiguous mention', '--spell': 'Spelling mark',
-  '--font-ui': 'Interface font', '--font-prose': 'Writing font'
+  '--font-ui': 'Interface font', '--font-prose': 'Writing font',
+  '--radius': 'Corner radius', '--density': 'Density', '--font-size-base': 'Writing text size',
+  '--font-size-ui': 'Interface text size', '--line-height': 'Writing line height'
+};
+
+/** One-line help under a control (shown for variables that need explaining). */
+export const HINTS: Record<string, string> = {
+  '--divider': 'Decorative lines and card edges. Not contrast-checked, so it can be subtle; control borders use the one above.',
+  '--radius': 'Corners of buttons and inputs, 0 to 24px (0 is square). Cards use 1.5 times this and dialogs 2 times.',
+  '--density': 'Spacing in the navigation, cards and form rows, 0.8 to 1.4. 1 is the default; lower is tighter.',
+  '--font-size-base': 'Text size for writing and reading, 12 to 24px. The editor and Read view show it at 1.1 times this.',
+  '--font-size-ui': 'Size of the interface, 11 to 20px. Everything sized in rem (most of the app) scales with it.',
+  '--line-height': 'Space between lines when writing and reading, 1.2 to 2.2 (a plain number, not px).'
 };
 
 export interface VarGroup { id: string; title: string; vars: string[]; open: boolean }
@@ -18,7 +30,9 @@ export const GROUPS: VarGroup[] = [
   { id: 'accent', title: 'Accent', vars: ['--accent', '--accent-soft'], open: true },
   { id: 'entries', title: 'Entry types (mentions)', vars: ['--m-character', '--m-place', '--m-group', '--m-thing', '--m-ambiguous'], open: false },
   { id: 'feedback', title: 'Feedback', vars: ['--spell'], open: false },
-  { id: 'fonts', title: 'Fonts', vars: ['--font-ui', '--font-prose'], open: false }
+  { id: 'fonts', title: 'Fonts', vars: ['--font-ui', '--font-prose'], open: false },
+  { id: 'shape', title: 'Shape and density', vars: ['--radius', '--density'], open: false },
+  { id: 'sizes', title: 'Typography sizes', vars: ['--font-size-base', '--font-size-ui', '--line-height'], open: false }
 ];
 
 export const FONT_PRESETS: { value: string; label: string }[] = [

@@ -57,11 +57,11 @@
 
 <style>
   .bar { display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem 1rem; border-bottom: 1px solid var(--divider); }
-  .title { flex: 1; font-size: 1.15rem; font-family: var(--font-prose); background: none; border: 1px solid transparent; padding: 0.25rem 0.4rem; border-radius: 4px; }
+  .title { flex: 1; font-size: 1.15rem; font-family: var(--font-prose); background: none; border: 1px solid transparent; padding: 0.25rem 0.4rem; border-radius: var(--radius); }
   .title:hover, .title:focus { border-color: var(--border); }
   .num { display: flex; gap: 0.3rem; align-items: center; font-size: 0.85rem; color: var(--muted); }
-  .num input { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.2rem; }
-  select, .bar button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.25rem 0.5rem; cursor: pointer; }
+  .num input { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.2rem; }
+  select, .bar button { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.25rem 0.5rem; cursor: pointer; }
   .danger { color: #b3261e; }
   .revs { padding: 0.5rem 1rem; border-bottom: 1px solid var(--divider); background: var(--surface); max-height: 12rem; overflow: auto; font-size: 0.85rem; }
   .revs ul { list-style: none; padding: 0; margin: 0.5rem 0 0; } .revs li { padding: 0.2rem 0; }

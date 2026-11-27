@@ -23,7 +23,7 @@
 
 <style>
   .tb { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-  .btn { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; font-size: 0.8rem; }
+  .btn { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; font-size: 0.8rem; }
   .btn:hover:not(:disabled) { background: var(--hover); }
   .btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .pri { background: var(--accent); color: var(--bg); border-color: var(--accent); }

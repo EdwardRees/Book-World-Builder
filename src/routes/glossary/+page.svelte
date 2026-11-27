@@ -151,16 +151,16 @@
   .lead { margin: 0; color: var(--muted); font-size: 0.9rem; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.85rem; color: var(--muted); }
   label.check { flex-direction: row; align-items: center; gap: 0.5rem; color: var(--fg); }
-  input:not([type='checkbox']), textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); font: inherit; }
-  button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
+  input:not([type='checkbox']), textarea { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); font: inherit; }
+  button { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover { background: var(--hover); }
   button.primary { background: var(--accent-soft); border-color: var(--accent); }
-  .form { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.8rem; background: var(--surface); border: 1px solid var(--divider); border-radius: 6px; }
+  .form { display: flex; flex-direction: column; gap: calc(0.6rem * var(--density)); padding: calc(0.8rem * var(--density)); background: var(--surface); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); }
   .actions, .btns { display: flex; gap: 0.4rem; flex-wrap: wrap; }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
-  .row { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; padding: 0.6rem 0.8rem; border: 1px solid var(--divider); border-radius: 6px; }
+  .row { display: flex; justify-content: space-between; gap: calc(1rem * var(--density)); align-items: flex-start; padding: calc(0.6rem * var(--density)) calc(0.8rem * var(--density)); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); }
   .def { margin: 0.2rem 0 0; font-size: 0.9rem; }
   .flags { margin: 0.25rem 0 0; font-size: 0.75rem; color: var(--muted); }
   .empty { color: var(--muted); }
-  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.6rem; border-radius: 4px; font-size: 0.85rem; }
+  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.6rem; border-radius: var(--radius); font-size: 0.85rem; }
 </style>

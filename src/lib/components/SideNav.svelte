@@ -127,20 +127,20 @@
 
 <style>
   .sidenav { display: flex; flex: none; position: relative; z-index: 20; min-height: 0; }
-  .tabs { width: 84px; flex: none; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 0.55rem 0.4rem; gap: 0.2rem; overflow-y: auto; }
-  .tab { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; padding: 0.6rem 0.2rem 0.5rem; border: 0; background: none; border-radius: 8px; font-size: 0.7rem; font-weight: 500; color: var(--muted); cursor: pointer; }
+  .tabs { width: 84px; flex: none; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: calc(0.55rem * var(--density)) 0.4rem; gap: calc(0.2rem * var(--density)); overflow-y: auto; }
+  .tab { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; padding: calc(0.6rem * var(--density)) 0.2rem calc(0.5rem * var(--density)); border: 0; background: none; border-radius: calc(var(--radius) * 2); font-size: 0.7rem; font-weight: 500; color: var(--muted); cursor: pointer; }
   .tab:hover { background: var(--hover); color: var(--fg); }
   .tab[aria-selected='true'] { background: var(--bg); color: var(--fg); font-weight: 700; box-shadow: inset 3px 0 var(--accent); }
   .tab[aria-selected='true'] .ic, .tab.current .ic { color: var(--accent); }
   .spc { flex: 1; }
-  .tgl { border: 1px solid var(--border); background: var(--bg); border-radius: 6px; padding: 0.3rem; display: flex; justify-content: center; cursor: pointer; color: var(--muted); }
+  .tgl { border: 1px solid var(--border); background: var(--bg); border-radius: calc(var(--radius) * 1.5); padding: 0.3rem; display: flex; justify-content: center; cursor: pointer; color: var(--muted); }
   .tgl:hover { background: var(--hover); color: var(--fg); }
-  .pages { width: 216px; flex: none; background: var(--bg); border-right: 1px solid var(--divider); padding: 0.8rem 0.5rem; overflow-y: auto; }
+  .pages { width: 216px; flex: none; background: var(--bg); border-right: 1px solid var(--divider); padding: calc(0.8rem * var(--density)) 0.5rem; overflow-y: auto; }
   .pages[hidden] { display: none; }
   h2 { margin: 0.1rem 0.5rem 0; font: 600 1.05rem var(--font-prose); }
   .d { margin: 0.1rem 0.5rem 0.7rem; font-size: 0.74rem; color: var(--muted); line-height: 1.4; }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
-  .item { display: block; padding: 0.45rem 0.6rem; border-radius: 6px; color: var(--fg); text-decoration: none; font-weight: 500; }
+  .item { display: block; padding: calc(0.45rem * var(--density)) 0.6rem; border-radius: calc(var(--radius) * 1.5); color: var(--fg); text-decoration: none; font-weight: 500; }
   .item:hover { background: var(--hover); }
   .item small { display: block; font-weight: 400; color: var(--muted); font-size: 0.7rem; }
   .item[aria-current='page'] { box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }

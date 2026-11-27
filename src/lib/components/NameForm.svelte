@@ -27,9 +27,9 @@
 <style>
   form { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; padding: 0.5rem 0; }
   label { font-size: 0.8rem; }
-  input { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.25rem 0.4rem; min-width: 10rem; }
+  input { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.25rem 0.4rem; min-width: 10rem; }
   input[aria-invalid='true'] { border-color: var(--spell); }
-  .btn { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; font-size: 0.8rem; }
+  .btn { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; font-size: 0.8rem; }
   .pri { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   small { flex-basis: 100%; color: var(--muted); }
   .err { flex-basis: 100%; margin: 0; color: var(--spell); font-size: 0.75rem; min-height: 0; }

@@ -281,15 +281,15 @@
   .hint a { color: var(--accent); }
   .badge { font-size: 0.75rem; padding: 0.05rem 0.45rem; border-radius: 999px; background: var(--accent-soft); border: 1px solid var(--accent); }
   .badge.dashed { border-style: dashed; }
-  .form { display: flex; flex-direction: column; gap: 0.6rem; border: 1px solid var(--divider); border-radius: 6px; padding: 0.75rem; margin-top: 0.5rem; }
+  .form { display: flex; flex-direction: column; gap: calc(0.6rem * var(--density)); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); padding: calc(0.75rem * var(--density)); margin-top: 0.5rem; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.6rem; align-items: end; }
   .fixed { margin: 0; font-size: 0.9rem; }
   .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.4rem; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
-  input, select, textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
+  input, select, textarea { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
   textarea { resize: vertical; font-family: inherit; }
-  button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
+  button { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover { background: var(--hover); }
   .link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; text-align: left; }
-  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.75rem; border-radius: 4px; margin-bottom: 0.4rem; }
+  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.75rem; border-radius: var(--radius); margin-bottom: 0.4rem; }
 </style>

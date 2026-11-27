@@ -3,7 +3,8 @@
 //! bundle (`src/lib/themes/*.json`, also embedded here so the variable allowlist cannot drift).
 //!
 //! File format: `{ "id": "sepia", "name": "Sepia", "variables": { "--bg": "#f4ecd8", ... } }`.
-//! Variables you leave out fall back to the Light theme. A user file whose id matches a built-in
+//! Variables you leave out fall back to the Light theme (so files written before `--divider`, `--radius`,
+//! `--density`, `--font-size-*` and `--line-height` existed keep loading). A user file whose id matches a built-in
 //! ("light", "dark", "high-contrast") is ignored with a warning, so built-ins cannot be shadowed.
 //! Bad files never stop startup; each produces a warning instead.
 
@@ -77,6 +78,51 @@ pub fn check_value(v: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The non-colour variables with a strict numeric grammar: name, allowed units (empty string = unitless),
+/// and the inclusive range in the canonical unit (px for lengths; `rem` is converted at 16px per rem).
+/// Mirrored by `SCALARS` in `src/lib/themes/validate.ts`; `value-parity.json` keeps the two in step.
+const SCALARS: &[(&str, &[&str], f64, f64)] = &[
+    ("--radius", &["px", "rem"], 0.0, 24.0),
+    ("--density", &[""], 0.8, 1.4),
+    ("--font-size-base", &["px"], 12.0, 24.0),
+    ("--font-size-ui", &["px"], 11.0, 20.0),
+    ("--line-height", &[""], 1.2, 2.2),
+];
+
+/// `digits[.digits]` (at most 3 digits each side) then a unit suffix; nothing else (no sign, exponent, space).
+fn split_number(s: &str) -> Option<(f64, &str)> {
+    let end = s.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(s.len());
+    let (num, unit) = s.split_at(end);
+    let mut parts = num.split('.');
+    let int = parts.next()?;
+    let frac = parts.next();
+    if parts.next().is_some() || int.is_empty() || int.len() > 3 || frac.is_some_and(|f| f.is_empty() || f.len() > 3) {
+        return None;
+    }
+    Some((num.parse::<f64>().ok()?, unit))
+}
+
+/// Validates one variable's value: the general `check_value` rules, plus the strict grammar and bounds for the
+/// non-colour variables (`--radius`, `--density`, `--font-size-*`, `--line-height`).
+pub fn check_variable(name: &str, v: &str) -> Result<(), String> {
+    check_value(v)?;
+    let Some((_, units, lo, hi)) = SCALARS.iter().find(|s| s.0 == name).copied() else { return Ok(()) };
+    let v = v.trim();
+    let bad = || {
+        let u = if units == [""] { "a plain number".to_string() } else { format!("a number with {}", units.join(" or ")) };
+        format!("must be {u} from {lo} to {hi}{}", if units.contains(&"rem") { " (px; or rem at 16px each)" } else { "" })
+    };
+    let (n, unit) = split_number(v).ok_or_else(bad)?;
+    if !units.contains(&unit) {
+        return Err(bad());
+    }
+    let px = if unit == "rem" { n * 16.0 } else { n };
+    if px < lo || px > hi {
+        return Err(bad());
+    }
+    Ok(())
+}
+
 /// Parses and validates one theme file's text.
 pub fn parse_theme(text: &str, allowed: &HashSet<String>) -> Result<Theme, String> {
     let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not valid JSON ({e})"))?;
@@ -99,7 +145,7 @@ pub fn parse_theme(text: &str, allowed: &HashSet<String>) -> Result<Theme, Strin
             return Err(format!("unknown variable \"{k}\""));
         }
         let s = val.as_str().ok_or_else(|| format!("\"{k}\" must be a string"))?;
-        check_value(s).map_err(|e| format!("\"{k}\" {e}"))?;
+        check_variable(k, s).map_err(|e| format!("\"{k}\" {e}"))?;
         variables.insert(k.clone(), s.trim().to_string());
     }
     Ok(Theme { id: id.into(), name: name.into(), variables })
@@ -538,6 +584,84 @@ mod tests {
         for v in f["bad"].as_array().unwrap() {
             assert!(check_value(v.as_str().unwrap()).is_err(), "should reject {v}");
         }
+    }
+
+    #[test]
+    fn scalar_variables_match_the_shared_fixture() {
+        let f: serde_json::Value = serde_json::from_str(include_str!("../../../src/lib/themes/value-parity.json")).unwrap();
+        let scalars = f["scalars"].as_object().unwrap();
+        assert_eq!(scalars.len(), SCALARS.len(), "fixture covers every scalar variable");
+        for (name, cases) in scalars {
+            assert!(allowed_variables().contains(name), "{name} is in light.json");
+            for v in cases["ok"].as_array().unwrap() {
+                assert!(check_variable(name, v.as_str().unwrap()).is_ok(), "{name} should accept {v}");
+            }
+            for v in cases["bad"].as_array().unwrap() {
+                assert!(check_variable(name, v.as_str().unwrap()).is_err(), "{name} should reject {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn scalar_bounds_are_inclusive_and_errors_name_the_range() {
+        for (name, units, lo, hi) in SCALARS {
+            let u = units[0];
+            assert!(check_variable(name, &format!("{lo}{u}")).is_ok(), "{name} min");
+            assert!(check_variable(name, &format!("{hi}{u}")).is_ok(), "{name} max");
+            let e = check_variable(name, &format!("{}{u}", hi + 1.0)).unwrap_err();
+            assert!(e.contains(&format!("{lo}")) && e.contains(&format!("{hi}")), "{name}: {e}");
+        }
+        // other variables keep the plain rules: a colour-looking value is not range-checked
+        assert!(check_variable("--bg", "#fff").is_ok());
+    }
+
+    #[test]
+    fn scalar_values_cannot_smuggle_css() {
+        let a = allowed();
+        for name in ["--radius", "--density", "--font-size-base", "--font-size-ui", "--line-height"] {
+            for bad in ["4px; background: url(x)", "4px;", "url(x)", "calc(4px)", "calc(1px + 1px)", "var(--bg)", "4px } body {", "4px /* c */", "expression(1)", "4px\\"] {
+                let json = serde_json::json!({"id":"x","name":"X","variables":{name:bad}}).to_string();
+                assert!(parse_theme(&json, &a).is_err(), "{name} should reject {bad:?}");
+                assert!(save_theme(Path::new("/nonexistent/never-written"), None, "X", &vars(&[(name, bad)])).is_err(), "save {name} {bad:?}");
+            }
+            let json = serde_json::json!({"id":"x","name":"X","variables":{name:5}}).to_string();
+            assert!(parse_theme(&json, &a).is_err(), "{name} must be a string");
+        }
+    }
+
+    #[test]
+    fn older_themes_without_the_newer_variables_still_load_and_save() {
+        let a = allowed();
+        let all: Vec<&String> = a.iter().collect();
+        assert!(all.len() >= 22, "light.json defines the full set: {all:?}");
+        // a 14-variable theme (colours + fonts only, before --border split and the scalars) and a 16-variable one
+        let v14 = r##"{"--bg":"#f4ecd8","--surface":"#eee","--fg":"#222","--muted":"#555","--border":"#999","--hover":"#ddd","--accent":"#a33","--accent-soft":"#fdd","--font-ui":"system-ui","--font-prose":"Georgia, serif","--m-character":"#a33","--m-place":"#383","--m-group":"#a63","--m-thing":"#36a"}"##;
+        let v16 = format!(r##"{},"--m-ambiguous":"#666","--spell":"#c33"}}"##, &v14[..v14.len() - 1]);
+        for (n, text) in [(14, v14.to_string()), (16, v16)] {
+            let t = parse_theme(&theme("old", &text), &a).unwrap_or_else(|e| panic!("{n} variables: {e}"));
+            assert_eq!(t.variables.len(), n);
+            assert!(!t.variables.contains_key("--divider") && !t.variables.contains_key("--radius"));
+        }
+        // and they are listed and re-saved as-is (missing variables are not invented by the backend)
+        let t = tmp();
+        std::fs::write(t.0.join("old.json"), theme("old", v14)).unwrap();
+        let l = list_themes(&t.0);
+        assert!(l.warnings.is_empty(), "{:?}", l.warnings);
+        assert_eq!(l.themes[0].variables.len(), 14);
+        let saved = save_theme(&t.0, Some("old"), "Old", &l.themes[0].variables).unwrap();
+        assert_eq!(saved.variables.len(), 14);
+    }
+
+    #[test]
+    fn built_ins_set_the_new_variables_to_the_documented_defaults() {
+        for (id, text) in BUILTIN {
+            let t = parse_theme(text, &allowed()).unwrap();
+            for (k, v) in [("--radius", "4px"), ("--density", "1"), ("--font-size-base", "16px"), ("--font-size-ui", "16px"), ("--line-height", "1.7")] {
+                assert_eq!(t.variables[k], v, "{id} {k}");
+            }
+            assert!(check_variable("--divider", &t.variables["--divider"]).is_ok());
+        }
+        assert_eq!(parse_theme(BUILTIN[2].1, &allowed()).unwrap().variables["--divider"], "#fff");
     }
 
     #[test]

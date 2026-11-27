@@ -101,7 +101,7 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.6rem 1rem; align-items: start; }
   .wide { grid-column: 1 / -1; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
-  textarea, input[type='text'] { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.4rem; color: var(--fg); font: inherit; resize: vertical; }
+  textarea, input[type='text'] { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.4rem; color: var(--fg); font: inherit; resize: vertical; }
   .computed { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.9rem; }
   .lbl { font-size: 0.8rem; color: var(--muted); }
   .muted { color: var(--muted); }

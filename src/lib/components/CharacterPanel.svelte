@@ -110,10 +110,10 @@
   .book-h { margin: 0.4rem 0 0.1rem; font-size: 0.8rem; color: var(--muted); }
   ul.plain { list-style: none; margin: 0; padding: 0; } ul.plain li { padding: 0.15rem 0; }
   dl { margin: 0; } dt { font-size: 0.75rem; color: var(--muted); margin-top: 0.4rem; } dd { margin: 0; white-space: pre-wrap; }
-  button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.2rem 0.6rem; cursor: pointer; }
+  button { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.2rem 0.6rem; cursor: pointer; }
   button:hover { background: var(--hover); }
   button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; text-align: left; }
   button.link[aria-current] { font-weight: 600; }
   .open { margin-top: 1rem; } .open a { color: var(--accent); }
-  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.6rem; border-radius: 4px; }
+  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.6rem; border-radius: var(--radius); }
 </style>

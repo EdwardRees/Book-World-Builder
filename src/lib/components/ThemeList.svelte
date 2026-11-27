@@ -21,12 +21,12 @@
 
 <style>
   .list { display: grid; gap: 0.2rem; }
-  .tl { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.5rem; border: 1px solid transparent; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+  .tl { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.5rem; border: 1px solid transparent; border-radius: calc(var(--radius) * 1.5); cursor: pointer; font-size: 0.85rem; }
   .tl:hover { background: var(--hover); }
   .tl.sel { background: var(--accent-soft); border-color: var(--accent); }
   .tl:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
   input { position: absolute; opacity: 0; pointer-events: none; }
-  .sw { display: inline-flex; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+  .sw { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
   .sw i { width: 0.7rem; height: 1.1rem; display: block; }
   .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tg { font-size: 0.7rem; color: var(--muted); }

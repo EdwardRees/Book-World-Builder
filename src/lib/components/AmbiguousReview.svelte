@@ -43,7 +43,7 @@
   h3 { margin: 0; font-size: 1rem; }
   .hint { color: var(--muted); font-size: 0.85rem; }
   ul { list-style: none; padding: 0; margin: 0; }
-  li { border: 1px solid var(--divider); border-radius: 6px; padding: 0.6rem 0.8rem; margin-bottom: 0.6rem; background: var(--surface); }
+  li { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); padding: calc(0.6rem * var(--density)) calc(0.8rem * var(--density)); margin-bottom: 0.6rem; background: var(--surface); }
   p { margin: 0.3rem 0 0; font-size: 0.9rem; }
   .count { font-weight: normal; color: var(--muted); font-size: 0.8rem; }
   .link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }

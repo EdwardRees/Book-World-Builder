@@ -24,14 +24,14 @@
 
 <style>
   label { font-size: 0.8rem; display: flex; gap: 0.4rem; align-items: center; }
-  select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.15rem 0.3rem; }
+  select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.15rem 0.3rem; }
   .themes { position: relative; font-size: 0.8rem; }
   summary { cursor: pointer; color: var(--muted); }
-  .pop { position: absolute; right: 0; top: 1.6rem; z-index: 20; width: 22rem; max-width: 80vw; padding: 0.75rem; background: var(--surface); border: 1px solid var(--divider); border-radius: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / 25%); }
+  .pop { position: absolute; right: 0; top: 1.6rem; z-index: 20; width: 22rem; max-width: 80vw; padding: 0.75rem; background: var(--surface); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); box-shadow: 0 4px 16px rgb(0 0 0 / 25%); }
   .pop p { margin: 0 0 0.5rem; }
   .path { word-break: break-all; }
   .pop ul { margin: 0; padding-left: 1.1rem; }
-  .pop button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.6rem; cursor: pointer; margin-bottom: 0.5rem; }
+  .pop button { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.6rem; cursor: pointer; margin-bottom: 0.5rem; }
   .badge { background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 999px; padding: 0 0.4rem; }
   .bad { color: var(--spell); }
 </style>

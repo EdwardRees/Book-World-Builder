@@ -64,7 +64,7 @@
   .size { min-width: 3rem; text-align: center; }
   .device { width: 22rem; max-width: 100%; height: 36rem; border: 0.6rem solid #222; border-radius: 1.6rem; overflow: hidden; background: #222; }
   iframe { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
-  button { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; font: inherit; }
+  button { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; font: inherit; }
   button[aria-pressed='true'] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   button:disabled { opacity: 0.55; cursor: not-allowed; }
   .hint, .muted { color: var(--muted); font-size: 0.85rem; margin: 0; max-width: 28rem; text-align: center; }

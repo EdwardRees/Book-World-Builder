@@ -61,14 +61,14 @@
   h2 { margin: 0; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
   .total { font-size: 0.8rem; color: var(--muted); }
   ol { list-style: none; margin: 0; padding: 0.25rem 0.5rem; flex: 1; }
-  li { border-radius: 6px; border: 1px solid transparent; }
+  li { border-radius: calc(var(--radius) * 1.5); border: 1px solid transparent; }
   li.over { border-top-color: var(--accent); }
   li.active { background: var(--accent-soft); }
-  li button { width: 100%; text-align: left; background: none; border: 0; padding: 0.5rem; cursor: pointer; display: flex; flex-direction: column; border-radius: 6px; }
+  li button { width: 100%; text-align: left; background: none; border: 0; padding: 0.5rem; cursor: pointer; display: flex; flex-direction: column; border-radius: calc(var(--radius) * 1.5); }
   li button:hover { background: var(--hover); }
   .t { font-size: 0.9rem; }
   .m { font-size: 0.75rem; color: var(--muted); }
   .actions { display: flex; gap: 0.35rem; padding: 0.5rem; flex-wrap: wrap; }
-  .actions button { flex: 1; border: 1px solid var(--border); background: var(--bg); border-radius: 4px; padding: 0.3rem; cursor: pointer; }
+  .actions button { flex: 1; border: 1px solid var(--border); background: var(--bg); border-radius: var(--radius); padding: 0.3rem; cursor: pointer; }
   .tip { font-size: 0.7rem; color: var(--muted); padding: 0 1rem 1rem; margin: 0; }
 </style>

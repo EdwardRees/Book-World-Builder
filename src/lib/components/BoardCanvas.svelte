@@ -202,7 +202,7 @@
   .links { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 0; }
   .link { stroke: var(--fg); stroke-width: 2px; opacity: 0.7; }
   .link-label { fill: var(--fg); paint-order: stroke; stroke: var(--surface); stroke-linejoin: round; }
-  .item { position: absolute; box-sizing: border-box; overflow: hidden; padding: 0.5rem; border-radius: 6px; background: var(--fill, #fff); color: #1b1b1b; border: 1px solid rgb(0 0 0 / 0.25); box-shadow: 0 2px 6px rgb(0 0 0 / 0.2); cursor: move; font-size: 14px; line-height: 1.35; }
+  .item { position: absolute; box-sizing: border-box; overflow: hidden; padding: 0.5rem; border-radius: calc(var(--radius) * 1.5); background: var(--fill, #fff); color: #1b1b1b; border: 1px solid rgb(0 0 0 / 0.25); box-shadow: 0 2px 6px rgb(0 0 0 / 0.2); cursor: move; font-size: 14px; line-height: 1.35; }
   .item.selected { outline: 3px solid var(--accent); outline-offset: 1px; }
   .item:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
   .item.entry { background: var(--fill, #fff); border-left: 5px solid var(--accent); display: flex; flex-direction: column; gap: 0.15rem; }

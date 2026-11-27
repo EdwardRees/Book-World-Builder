@@ -54,6 +54,15 @@ describe('ThemePreview', () => {
     expect(document.documentElement.style.getPropertyValue('--bg')).toBe('');
     expect(document.body.style.getPropertyValue('--bg')).toBe('');
   });
+  it('shows shape, density and size variables, and refuses out-of-range ones', () => {
+    app = mount(ThemePreview, { target: document.body, props: { variables: { ...light.variables, '--radius': '12px', '--density': '1.3', '--font-size-base': '20px', '--line-height': '9' } } });
+    flushSync();
+    const pv = document.querySelector<HTMLElement>('[data-testid=theme-preview]')!;
+    expect(pv.style.getPropertyValue('--radius')).toBe('12px');
+    expect(pv.style.getPropertyValue('--density')).toBe('1.3');
+    expect(pv.style.getPropertyValue('--font-size-base')).toBe('20px');
+    expect(pv.style.getPropertyValue('--line-height')).toBe(''); // 9 is out of range, so it is dropped
+  });
   it('is inert and contains the sections the mockup shows', () => {
     app = mount(ThemePreview, { target: document.body, props: { variables: light.variables } });
     flushSync();

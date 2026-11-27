@@ -718,8 +718,8 @@
   h2 { margin: 0; font-size: 1rem; }
   h3 { margin: 0.5rem 0 0.2rem; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
-  input, select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.4rem; color: var(--fg); min-width: 0; }
-  button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
+  input, select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.4rem; color: var(--fg); min-width: 0; }
+  button { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
@@ -734,20 +734,20 @@
   .muted { color: var(--muted); font-size: 0.85rem; }
   .small { font-size: 0.75rem; }
   .pad { padding: 1rem; }
-  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.6rem; border-radius: 4px; font-size: 0.85rem; }
+  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.6rem; border-radius: var(--radius); font-size: 0.85rem; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .top { display: flex; flex-direction: column; gap: 0.4rem; }
   .crumbs { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; font-size: 1rem; }
   .crumbs a { color: var(--accent); }
-  .settings { border: 1px solid var(--divider); border-radius: 6px; padding: 0.4rem 0.7rem; background: var(--surface); }
+  .settings { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); padding: calc(0.4rem * var(--density)) calc(0.7rem * var(--density)); background: var(--surface); }
   .settings summary { cursor: pointer; font-size: 0.85rem; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.6rem; margin: 0.6rem 0; }
   .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 0.4rem; }
   .grow { flex: 1; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
   .group { display: flex; gap: 0.25rem; flex-wrap: wrap; }
-  .drawbar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 6px; padding: 0.4rem 0.6rem; font-size: 0.9rem; }
-  .stage { height: 62vh; min-height: 20rem; border: 1px solid var(--divider); border-radius: 6px; overflow: hidden; }
+  .drawbar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: calc(var(--radius) * 1.5); padding: 0.4rem 0.6rem; font-size: 0.9rem; }
+  .stage { height: 62vh; min-height: 20rem; border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); overflow: hidden; }
   .hint { color: var(--muted); font-size: 0.85rem; margin: 0; }
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0; margin: 0; font-size: 0.85rem; }
   .legend li { display: flex; align-items: center; gap: 0.3rem; }

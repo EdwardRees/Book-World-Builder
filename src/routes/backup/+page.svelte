@@ -215,7 +215,7 @@
   p { margin: 0.3rem 0; }
   .muted { color: var(--muted); font-size: 0.85rem; }
   .row { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.6rem; }
-  button { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.7rem; cursor: pointer; font: inherit; }
+  button { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.7rem; cursor: pointer; font: inherit; }
   button:disabled { opacity: 0.55; cursor: not-allowed; }
   button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   button.danger { background: #b3261e; color: #fff; border-color: #b3261e; }
@@ -224,10 +224,10 @@
   thead th { font-weight: 600; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .confirm { margin: 1rem 0; padding: 0.6rem 1rem 1rem; border: 2px solid #b3261e; border-radius: 6px; background: var(--surface); }
+  .confirm { margin: 1rem 0; padding: 0.6rem 1rem 1rem; border: 2px solid #b3261e; border-radius: calc(var(--radius) * 1.5); background: var(--surface); }
   .confirm h2 { margin-top: 0.2rem; }
   .confirm h2:focus { outline: 2px solid var(--accent); }
-  .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: 4px; }
+  .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: var(--radius); }
   .ok { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 0.5rem 0.9rem; margin: 0.6rem 0; }
   code { word-break: break-all; }
 </style>

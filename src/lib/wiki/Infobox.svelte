@@ -68,7 +68,7 @@
 {/if}
 
 <style>
-  .infobox { border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); padding: 0.75rem 1rem; }
+  .infobox { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 2); background: var(--surface); padding: calc(0.75rem * var(--density)) calc(1rem * var(--density)); }
   h2 { margin: 0 0 0.5rem; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
   dl { margin: 0; display: grid; gap: 0.5rem; }
   .row { display: grid; gap: 0.1rem; }

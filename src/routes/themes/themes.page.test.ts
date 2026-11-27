@@ -104,6 +104,45 @@ describe('themes page: layout and preview', () => {
     expect(status()).toContain('Unsaved changes');
     expect(btn('Revert').disabled).toBe(false);
   });
+  it('radius, density and size controls update the preview live and are not contrast-checked', async () => {
+    await mountPage();
+    const num = (v: string) => document.querySelector<HTMLInputElement>(`#${CSS.escape(v)}-num`)!;
+    type(num('--radius'), '12');
+    expect(preview().style.getPropertyValue('--radius')).toBe('12px');
+    type(num('--density'), '1.3');
+    expect(preview().style.getPropertyValue('--density')).toBe('1.3');
+    type(num('--font-size-base'), '20');
+    type(num('--line-height'), '2');
+    expect(preview().style.getPropertyValue('--font-size-base')).toBe('20px');
+    expect(preview().style.getPropertyValue('--line-height')).toBe('2');
+    expect(document.documentElement.style.getPropertyValue('--radius')).toBe('4px'); // app untouched
+    expect(listText()).toContain('unsaved');
+    expect(document.querySelectorAll('.badge[data-pair*="--radius"], .badge[data-pair*="--divider"]')).toHaveLength(0);
+  });
+  it('an out-of-range size blocks Save with a message and leaves the preview on the default', async () => {
+    await mountPage();
+    const radius = document.querySelector<HTMLInputElement>('#--radius-num')!;
+    type(radius, '40');
+    expect(document.getElementById('--radius-err')!.textContent).toContain('0 to 24');
+    expect(btn('Save').disabled).toBe(true);
+    expect(preview().style.getPropertyValue('--radius')).toBe('4px');
+    type(radius, '24');
+    expect(document.getElementById('--radius-err')).toBeNull();
+    expect(btn('Save').disabled).toBe(false);
+  });
+  it('saving sends every variable including the new ones, and an older theme is completed with defaults', async () => {
+    await mountPage([{ id: 'sepia', name: 'Sepia', variables: { '--bg': '#f4ecd8', '--border': '#445566' } }]);
+    await pick('Sepia');
+    expect(document.querySelector<HTMLInputElement>('#--density-num')!.value).toBe('1');
+    expect(field('--divider').value).toBe('#445566'); // its old look is kept
+    type(document.querySelector<HTMLInputElement>('#--density-num')!, '1.2');
+    await click('Save');
+    const sent = api.saveTheme.mock.calls.at(-1)![2] as Record<string, string>;
+    expect(sent['--density']).toBe('1.2');
+    expect(sent['--radius']).toBe('4px');
+    expect(sent['--divider']).toBe('#445566');
+    expect(Object.keys(sent).sort()).toEqual([...VARIABLE_NAMES].sort());
+  });
   it('drafts are kept per theme when switching', async () => {
     await mountPage([{ id: 'sepia', name: 'Sepia', variables: sepiaVars }]);
     type(field('--bg'), '#102030');

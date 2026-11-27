@@ -100,11 +100,11 @@
 {/if}
 
 <style>
-  fieldset.life { border: 1px solid var(--divider); border-radius: 6px; display: flex; flex-direction: column; gap: 0.5rem; margin: 0; }
+  fieldset.life { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); display: flex; flex-direction: column; gap: calc(0.5rem * var(--density)); margin: 0; }
   legend { font-size: 0.85rem; padding: 0 0.4rem; }
   .help { margin: 0; font-size: 0.8rem; color: var(--muted); }
   .age { margin: 0; font-size: 0.9rem; }
   .asof { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
-  select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
+  select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
   .problem { margin: 0; font-size: 0.85rem; color: var(--danger, #b3261e); }
 </style>

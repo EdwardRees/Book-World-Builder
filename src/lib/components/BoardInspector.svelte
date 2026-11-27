@@ -136,9 +136,9 @@
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.85rem; }
   label.inline { flex-direction: row; align-items: center; }
-  input, select, textarea { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.4rem; font: inherit; }
+  input, select, textarea { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.4rem; font: inherit; }
   .hint { color: var(--muted); font-size: 0.8rem; margin: 0; }
-  fieldset { border: 1px solid var(--divider); border-radius: 6px; display: flex; flex-direction: column; gap: 0.5rem; }
+  fieldset { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); display: flex; flex-direction: column; gap: calc(0.5rem * var(--density)); }
   ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.5rem; }
   li { display: flex; flex-direction: column; gap: 0.25rem; }
   .connect { display: flex; flex-direction: column; gap: 0.4rem; }

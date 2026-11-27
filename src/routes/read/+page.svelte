@@ -148,10 +148,10 @@
 <style>
   main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .bar { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; padding: 0.5rem 1rem; border-bottom: 1px solid var(--divider); }
-  .bar button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.25rem 0.6rem; cursor: pointer; }
+  .bar button { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.25rem 0.6rem; cursor: pointer; }
   .bar button:disabled { opacity: 0.5; cursor: default; }
   .pick, .check { display: flex; gap: 0.4rem; align-items: center; font-size: 0.85rem; color: var(--muted); }
-  .bar select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.25rem; max-width: 16rem; }
+  .bar select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.25rem; max-width: 16rem; }
   .sep { width: 1px; height: 1.4rem; background: var(--divider); }
   .legend { display: flex; gap: 0.6rem; font-size: 0.8rem; margin-left: auto; }
   .scroll { flex: 1; overflow: auto; }
@@ -162,7 +162,7 @@
   aside h2 { margin: 0 0 0.4rem; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
   aside h3 { margin: 0.8rem 0 0.2rem; font-size: 0.75rem; color: var(--muted); }
   aside ul { list-style: none; margin: 0; padding: 0; }
-  aside li button { width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 4px; padding: 0.25rem 0.4rem; cursor: pointer; }
+  aside li button { width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 0.25rem 0.4rem; cursor: pointer; }
   aside li button:hover { background: var(--hover); } aside li button.on { background: var(--accent-soft); border-color: var(--accent); }
   hr { border: 0; border-top: 1px solid var(--divider); margin: 1rem 0; }
 

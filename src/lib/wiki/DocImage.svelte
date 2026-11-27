@@ -23,7 +23,7 @@
 
 <style>
   .img { margin: 1rem 0; }
-  img { max-width: 100%; height: auto; border-radius: 4px; }
-  .ph { min-height: 4rem; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--divider); color: var(--muted); border-radius: 4px; }
+  img { max-width: 100%; height: auto; border-radius: var(--radius); }
+  .ph { min-height: 4rem; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--divider); color: var(--muted); border-radius: var(--radius); }
   figcaption { font-size: 0.85rem; color: var(--muted); margin-top: 0.25rem; }
 </style>

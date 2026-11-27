@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 
 import { evaluatePairs } from '$lib/themes/contrast';
-import { BUILTIN_THEMES } from '$lib/themes';
+import { BUILTIN_THEMES, VARIABLE_NAMES } from '$lib/themes';
+import NumberField from './NumberField.svelte';
 import ColorField from './ColorField.svelte';
 import FontField from './FontField.svelte';
 import ContrastBadge from './ContrastBadge.svelte';
@@ -108,13 +109,76 @@ describe('FontField', () => {
   });
 });
 
+describe('NumberField', () => {
+  const mountNum = (props: Record<string, unknown>) => {
+    const onchange = vi.fn();
+    app = mount(NumberField, { target: document.body, props: { id: '--radius', label: 'Corner radius', value: '4px', onchange, ...props } });
+    flushSync();
+    return onchange;
+  };
+  const num = () => document.querySelector<HTMLInputElement>('#--radius-num')!;
+  const rng = () => document.querySelector<HTMLInputElement>('input[type=range]')!;
+
+  it('has a labelled number field and a slider showing the same value, with the unit outside the field', () => {
+    mountNum({});
+    expect(num().labels![0].textContent).toContain('Corner radius');
+    expect(num().value).toBe('4');
+    expect(rng().value).toBe('4');
+    expect([rng().min, rng().max, rng().step]).toEqual(['0', '24', '1']);
+    expect(rng().getAttribute('aria-label')).toBe('Corner radius slider');
+    expect(document.querySelector('.unit')!.textContent).toBe('px');
+  });
+  it('typing a number reports it with its unit; a unitless variable reports a plain number', () => {
+    const onchange = mountNum({});
+    type(num(), '12');
+    expect(onchange).toHaveBeenLastCalledWith('12px');
+    unmount(app!); document.body.innerHTML = '';
+    const o2 = mountNum({ id: '--density', label: 'Density', value: '1' });
+    type(document.querySelector<HTMLInputElement>('#--density-num')!, '1.25');
+    expect(o2).toHaveBeenLastCalledWith('1.25');
+    expect(document.querySelector('.unit')).toBeNull();
+  });
+  it('the slider reports a formatted value without floating point noise', () => {
+    const onchange = mountNum({ id: '--density', label: 'Density', value: '1' });
+    const r = rng();
+    r.value = '1.15';
+    r.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(onchange).toHaveBeenCalledWith('1.15');
+  });
+  it('passes non-numbers through as typed so the error can explain them, and links the error to the field', () => {
+    const onchange = mountNum({ error: 'must be a number', value: '4px' });
+    type(num(), 'calc(2px)');
+    expect(onchange).toHaveBeenLastCalledWith('calc(2px)');
+    type(num(), '');
+    expect(onchange).toHaveBeenLastCalledWith('');
+    expect(num().getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(num().getAttribute('aria-describedby')!)!.getAttribute('role')).toBe('alert');
+  });
+  it('clamps the slider for an out-of-range or unparseable value without touching the text', () => {
+    mountNum({ value: '40px' });
+    expect(rng().value).toBe('24');
+    expect(num().value).toBe('40');
+    unmount(app!); document.body.innerHTML = '';
+    mountNum({ value: 'oops' });
+    expect(rng().value).toBe('0');
+    expect(num().value).toBe('oops');
+  });
+  it('shows a value in rem as written', () => {
+    mountNum({ value: '0.5rem' });
+    expect(num().value).toBe('0.5rem');
+    expect(rng().value).toBe('8');
+  });
+});
+
 describe('ThemeEditor', () => {
   it('renders every variable once and routes edits', () => {
     const onedit = vi.fn();
     const draft = draftOf(light);
     app = mount(ThemeEditor, { target: document.body, props: { draft, errors: {}, results, onedit } });
     flushSync();
-    expect(document.querySelectorAll('[data-var]')).toHaveLength(17);
+    expect(document.querySelectorAll('[data-var]')).toHaveLength(VARIABLE_NAMES.length);
+    expect(VARIABLE_NAMES).toHaveLength(22);
+    expect(document.querySelectorAll('input[type=range]')).toHaveLength(5); // radius, density, two sizes, line height
     type(document.querySelector<HTMLInputElement>('#--accent-hex')!, '#000000');
     expect(onedit).toHaveBeenCalledWith('--accent', '#000000');
     const sel = document.querySelector<HTMLSelectElement>('#--font-prose-sel')!;

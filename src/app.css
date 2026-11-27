@@ -7,8 +7,11 @@
   --font-ui: system-ui, -apple-system, 'Segoe UI', sans-serif; --font-prose: Georgia, 'Times New Roman', serif;
   --m-character: #7a4fd6; --m-place: #1f7a5a; --m-group: #b0561a; --m-thing: #2a63a8; --m-ambiguous: #6b665e;
   --spell: #c0392b;
+  --radius: 4px; --density: 1; --font-size-base: 16px; --font-size-ui: 16px; --line-height: 1.7;
 }
 * { box-sizing: border-box; }
+/* The interface size is the root size, so every rem-based control and spacing scales with it (16px = browser default). */
+html { font-size: var(--font-size-ui); }
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); }
 button, select, input { font: inherit; color: inherit; }

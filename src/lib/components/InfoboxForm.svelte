@@ -72,10 +72,10 @@
 </fieldset>
 
 <style>
-  fieldset.infobox { border: 1px solid var(--divider); border-radius: 6px; display: flex; flex-direction: column; gap: 0.6rem; }
+  fieldset.infobox { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); display: flex; flex-direction: column; gap: calc(0.6rem * var(--density)); }
   legend { font-size: 0.85rem; padding: 0 0.4rem; }
   label.block { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
-  input:not([type='checkbox']), select, textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
+  input:not([type='checkbox']), select, textarea { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
   textarea { resize: vertical; font-family: inherit; }
   .help { margin: 0.15rem 0 0; font-size: 0.8rem; color: var(--muted); }
 </style>

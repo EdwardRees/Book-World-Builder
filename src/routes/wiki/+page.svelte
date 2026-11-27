@@ -243,7 +243,7 @@
   .views a[aria-current], .scopes a[aria-current] { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
   .opt { padding: 0.25rem 0.7rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); cursor: pointer; font-size: 0.9rem; }
   .opt[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
-  .letters a { padding: 0.15rem 0.5rem; border-radius: 4px; }
+  .letters a { padding: 0.15rem 0.5rem; border-radius: var(--radius); }
   .hits { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.9rem; }
   .name { font-weight: 600; color: var(--accent); }
   .type, .count { font-size: 0.8rem; color: var(--muted); margin-left: 0.3rem; }
@@ -256,5 +256,5 @@
   .tagcloud a { display: inline-block; padding: 0.2rem 0.75rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); text-decoration: none; }
   .tagcloud a:hover { background: var(--hover); }
   .muted { color: var(--muted); }
-  .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: 4px; }
+  .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: var(--radius); }
 </style>

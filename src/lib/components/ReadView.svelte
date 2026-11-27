@@ -84,7 +84,7 @@
 
 <style>
   .reader { padding: 2rem 1rem; }
-  .reader :global(.prose) { max-width: 42rem; margin: 0 auto; outline: none; font-family: var(--font-prose); font-size: 1.1rem; line-height: 1.7; }
+  .reader :global(.prose) { max-width: 42rem; margin: 0 auto; outline: none; font-family: var(--font-prose); font-size: calc(var(--font-size-base) * 1.1); line-height: var(--line-height); }
   .reader :global(.prose p) { margin: 0 0 0.9em; }
   .reader :global(.scene-break) { text-align: center; margin: 1.5em 0; color: var(--muted); letter-spacing: 0.4em; }
   .reader :global(.scene-break-img) { max-height: 2.5em; max-width: 60%; vertical-align: middle; }

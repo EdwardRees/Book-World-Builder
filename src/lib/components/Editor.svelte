@@ -284,19 +284,19 @@
 
 <style>
   .toolbar { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--divider); background: var(--surface); }
-  .toolbar button { min-width: 2rem; height: 2rem; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--fg); cursor: pointer; }
+  .toolbar button { min-width: 2rem; height: 2rem; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--fg); cursor: pointer; }
   .toolbar button:hover { background: var(--hover); }
   .toolbar button.on { background: var(--accent-soft); border-color: var(--accent); }
   .options { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--divider); background: var(--accent-soft); font-size: 0.8rem; }
   .options label { display: flex; flex-direction: column; gap: 0.15rem; }
-  .options input, .options select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.25rem 0.4rem; min-width: 12rem; }
+  .options input, .options select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.25rem 0.4rem; min-width: 12rem; }
   .options select { min-width: 0; }
-  .options button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.6rem; cursor: pointer; }
+  .options button { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.6rem; cursor: pointer; }
   .notice { padding: 0.4rem 0.75rem; background: #b3261e; color: #fff; font-size: 0.85rem; }
   .sep { width: 1px; height: 1.2rem; background: var(--divider); margin: 0 0.35rem; }
   .hint { margin-left: auto; font-size: 0.75rem; color: var(--muted); }
   .editor { flex: 1; overflow: auto; padding: 2rem 2.5rem; }
-  .editor :global(.prose) { max-width: 42rem; margin: 0 auto; outline: none; font-family: var(--font-prose); font-size: 1.1rem; line-height: 1.7; min-height: 60vh; }
+  .editor :global(.prose) { max-width: 42rem; margin: 0 auto; outline: none; font-family: var(--font-prose); font-size: calc(var(--font-size-base) * 1.1); line-height: var(--line-height); min-height: 60vh; }
   .editor :global(.prose p) { margin: 0 0 0.9em; }
   .editor :global(.scene-break) { text-align: center; margin: 1.5em 0; color: var(--muted); letter-spacing: 0.4em; }
   .editor :global(.scene-break-img) { max-height: 2.5em; max-width: 60%; vertical-align: middle; }
@@ -328,10 +328,10 @@
   .editor:not(.compact) :global(.prose > *:not(.ProseMirror-gapcursor)) { position: relative; }
   .editor:not(.compact) :global(.prose > *:not(.ProseMirror-gapcursor)::before) {
     content: '\2807' / ''; position: absolute; left: -2rem; top: 0.15em; width: 1.6rem; height: 1.6rem; line-height: 1.6rem; text-align: center;
-    font-size: 1.1rem; color: var(--muted); opacity: 0; cursor: grab; border-radius: 4px; user-select: none;
+    font-size: 1.1rem; color: var(--muted); opacity: 0; cursor: grab; border-radius: var(--radius); user-select: none;
   }
   .editor:not(.compact) :global(.prose > *:hover::before), .editor:not(.compact) :global(.prose > .ProseMirror-selectednode::before) { opacity: 1; }
   .editor :global(.ProseMirror-selectednode) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .editor.compact { flex: none; padding: 0.75rem; border-bottom: 1px solid var(--divider); }
-  .editor.compact :global(.prose) { max-width: none; margin: 0; min-height: 9rem; font-size: 1rem; }
+  .editor.compact :global(.prose) { max-width: none; margin: 0; min-height: 9rem; font-size: var(--font-size-base); }
 </style>

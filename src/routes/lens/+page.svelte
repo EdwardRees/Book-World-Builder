@@ -372,8 +372,8 @@
   .modes { display: flex; gap: 0.4rem; flex-wrap: wrap; margin: 1rem 0 0.5rem; }
   .controls { display: flex; gap: 1rem; flex-wrap: wrap; align-items: end; margin: 0.5rem 0; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
-  select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; max-width: 30rem; }
-  button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
+  select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; max-width: 30rem; }
+  button { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover:not(:disabled) { background: var(--hover); }
   .modes button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   .hint { color: var(--muted); font-size: 0.9rem; }

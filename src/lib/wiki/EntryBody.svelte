@@ -102,7 +102,7 @@
 <style>
   .body { position: relative; font-family: var(--font-prose); line-height: 1.6; max-width: 42rem; }
   .empty { color: var(--muted); font-style: italic; font-family: var(--font-ui); }
-  .card { position: absolute; z-index: 20; width: 17.5rem; padding: 0.6rem 0.75rem; background: var(--bg); border: 1px solid var(--divider); border-radius: 6px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.18); font-family: var(--font-ui); font-size: 0.9rem; line-height: 1.4; }
+  .card { position: absolute; z-index: 20; width: 17.5rem; padding: calc(0.6rem * var(--density)) calc(0.75rem * var(--density)); background: var(--bg); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); box-shadow: 0 6px 18px rgb(0 0 0 / 0.18); font-family: var(--font-ui); font-size: 0.9rem; line-height: 1.4; }
   .card p { margin: 0.3rem 0 0; color: var(--fg); }
   .type { margin-left: 0.4rem; font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 </style>

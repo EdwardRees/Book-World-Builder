@@ -40,9 +40,9 @@
 
 <style>
   .settings { position: relative; }
-  button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.2rem 0.6rem; cursor: pointer; }
+  button { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.2rem 0.6rem; cursor: pointer; }
   button:hover { background: var(--hover); }
-  .panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: 21rem; display: flex; flex-direction: column; gap: 0.7rem; padding: 0.8rem; background: var(--surface); border: 1px solid var(--divider); border-radius: 6px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.25); }
+  .panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: 21rem; display: flex; flex-direction: column; gap: 0.7rem; padding: 0.8rem; background: var(--surface); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); box-shadow: 0 6px 20px rgb(0 0 0 / 0.25); }
   .row { display: flex; gap: 0.6rem; align-items: flex-start; font-size: 0.9rem; }
   .row input { margin-top: 0.2rem; }
   small { display: block; color: var(--muted); font-size: 0.75rem; margin-top: 0.15rem; }

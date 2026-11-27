@@ -45,7 +45,7 @@
   .controls { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
   .zl { display: flex; gap: 0.3rem; align-items: center; }
   iframe { width: 100%; border: 1px solid var(--divider); background: #6b6b6b; display: block; }
-  button, select { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; font: inherit; }
+  button, select { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; font: inherit; }
   button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   button:disabled { opacity: 0.55; cursor: not-allowed; }
   .muted { color: var(--muted); font-size: 0.85rem; margin: 0; }

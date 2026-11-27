@@ -157,20 +157,20 @@
   .page { flex: 1; overflow: auto; padding: 1.5rem 2rem; max-width: 60rem; }
   h1 { margin-top: 0; }
   .lead { color: var(--muted); max-width: 40rem; }
-  .primary { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 0.5rem 1rem; cursor: pointer; }
+  .primary { background: var(--accent); color: #fff; border: 0; border-radius: calc(var(--radius) * 1.5); padding: 0.5rem 1rem; cursor: pointer; }
   :global(:root[data-theme='high-contrast']) .primary { color: #000; }
   .primary:disabled { opacity: 0.5; }
   .err { color: #b3261e; }
   .notice { background: var(--surface); border-left: 3px solid var(--accent); padding: 0.5rem 0.75rem; font-size: 0.9rem; }
   .warn { color: #b26a00; font-weight: 600; }
   .chapters, .blocks { list-style: none; padding: 0; margin: 1rem 0; }
-  .chapters > li { border: 1px solid var(--divider); border-radius: 8px; padding: 0.6rem; margin-bottom: 0.6rem; background: var(--surface); }
+  .chapters > li { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 2); padding: calc(0.6rem * var(--density)); margin-bottom: 0.6rem; background: var(--surface); }
   .chapters > li.flag { border-color: #d89a2b; }
   .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
   .tools { margin-top: 0.4rem; }
   .title { flex: 1; min-width: 10rem; } .num { width: 4rem; }
-  input, select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.4rem; }
-  .row button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.2rem 0.6rem; cursor: pointer; font-size: 0.85rem; }
+  input, select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.4rem; }
+  .row button { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.2rem 0.6rem; cursor: pointer; font-size: 0.85rem; }
   .danger { color: #b3261e; }
   .words { font-size: 0.8rem; color: var(--muted); }
   .badge { font-size: 0.75rem; border: 1px solid var(--divider); border-radius: 99px; padding: 0.1rem 0.5rem; }
@@ -178,7 +178,7 @@
   .blocks { max-height: 18rem; overflow: auto; border-top: 1px solid var(--divider); margin-top: 0.5rem; }
   .blocks li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.25rem 0.3rem; font-size: 0.85rem; border-bottom: 1px dashed var(--divider); }
   .blocks li.heading { background: var(--accent-soft); font-weight: 600; }
-  .blocks button { flex-shrink: 0; font-size: 0.75rem; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
+  .blocks button { flex-shrink: 0; font-size: 0.75rem; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
   .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .commit { position: sticky; bottom: 0; background: var(--bg); padding: 0.75rem 0; }
   .target { display: block; margin-bottom: 0.5rem; }

@@ -247,11 +247,11 @@
   .grow { flex: 1; min-width: 9rem; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
   label.chk { flex-direction: row; align-items: center; gap: 0.3rem; color: var(--fg); }
-  input:not([type='checkbox']), select, textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); }
-  button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
+  input:not([type='checkbox']), select, textarea { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); }
+  button { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
-  fieldset { border: 1px solid var(--divider); border-radius: 6px; display: flex; flex-direction: column; gap: 0.6rem; }
+  fieldset { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); display: flex; flex-direction: column; gap: calc(0.6rem * var(--density)); }
   fieldset.field { background: var(--surface); }
   fieldset.types { flex-direction: row; flex-wrap: wrap; }
   legend { font-size: 0.85rem; padding: 0 0.4rem; }
@@ -259,6 +259,6 @@
   .pad { padding: 1rem; }
   .warn { margin: 0; padding: 0.35rem 0.6rem; border-left: 3px solid var(--accent); background: var(--accent-soft); font-size: 0.85rem; }
   .ok { margin: 0; color: var(--muted); font-size: 0.85rem; }
-  .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: 4px; margin: 0; }
+  .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: var(--radius); margin: 0; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 </style>

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import parity from './value-parity.json';
 import { BUILTIN_THEMES, VARIABLE_NAMES } from './index';
 import { evaluatePairs } from './contrast';
-import { checkValue, validateColor, validateFont, validateName, validateVariable } from './validate';
-import { FONT_PRESETS, GROUPS, LABELS, completeVariables, copyName, draftErrors, draftOf, previewVariables, sameDraft } from './editor';
+import { SCALARS, checkValue, formatScalar, isFontVariable, scalarNumber, validateColor, validateFont, validateName, validateScalar, validateVariable } from './validate';
+import { FONT_PRESETS, GROUPS, HINTS, LABELS, completeVariables, copyName, draftErrors, draftOf, previewVariables, sameDraft } from './editor';
 
 const light = BUILTIN_THEMES[0];
 
@@ -68,6 +68,71 @@ describe('field validation', () => {
   });
   it('presets are all valid stacks', () => {
     for (const p of FONT_PRESETS) expect(validateFont(p.value)).toBeNull();
+  });
+});
+
+describe('scalar variables (radius, density, text sizes, line height)', () => {
+  it('agree with the shared fixture the Rust tests also read, case by case', () => {
+    expect(Object.keys(parity.scalars).sort()).toEqual(Object.keys(SCALARS).sort());
+    for (const [name, c] of Object.entries(parity.scalars)) {
+      for (const v of c.ok) expect(validateScalar(name, v), `${name} accept ${JSON.stringify(v)}`).toBeNull();
+      for (const v of c.bad) expect(validateScalar(name, v), `${name} reject ${JSON.stringify(v)}`).not.toBeNull();
+    }
+  });
+  it('bounds are inclusive and the message names the range', () => {
+    for (const [name, s] of Object.entries(SCALARS)) {
+      expect(validateScalar(name, formatScalar(name, s.min))).toBeNull();
+      expect(validateScalar(name, formatScalar(name, s.max))).toBeNull();
+      const e = validateScalar(name, formatScalar(name, s.max + 1))!;
+      expect(e).toContain(String(s.min));
+      expect(e).toContain(String(s.max));
+    }
+  });
+  it('the --font-size-* variables are scalars, not font stacks', () => {
+    expect(isFontVariable('--font-size-base')).toBe(false);
+    expect(isFontVariable('--font-size-ui')).toBe(false);
+    expect(isFontVariable('--font-ui')).toBe(true);
+    expect(validateVariable('--font-size-ui', 'Georgia, serif')).not.toBeNull();
+  });
+  it('rem radii count 16px each', () => {
+    expect(scalarNumber('--radius', '0.5rem')).toBe(8);
+    expect(validateScalar('--radius', '1.5rem')).toBeNull();
+    expect(validateScalar('--radius', '1.6rem')).not.toBeNull();
+    expect(scalarNumber('--density', '1rem')).toBeNull();
+  });
+  it('injection attempts are refused with the general message first', () => {
+    for (const bad of ['4px; background: url(x)', 'url(x)', 'calc(2px)', 'var(--x)', '4px /* c */']) {
+      for (const name of Object.keys(SCALARS)) expect(validateVariable(name, bad), `${name} ${bad}`).not.toBeNull();
+    }
+    expect(validateScalar('--radius', 'calc(2px')).toContain('parentheses');
+  });
+  it('formatScalar adds the unit and tidies floating point', () => {
+    expect(formatScalar('--radius', 4)).toBe('4px');
+    expect(formatScalar('--density', 1.0500000000000003)).toBe('1.05');
+    expect(formatScalar('--line-height', 1.7)).toBe('1.7');
+    expect(formatScalar('--font-size-base', 17.25)).toBe('17.25px');
+  });
+  it('are labelled, explained, grouped and defaulted in every built-in', () => {
+    for (const n of Object.keys(SCALARS)) {
+      expect(LABELS[n]).toBeTruthy();
+      expect(HINTS[n]).toBeTruthy();
+      expect(GROUPS.some((g) => g.vars.includes(n))).toBe(true);
+    }
+    for (const t of BUILTIN_THEMES) {
+      expect([t.variables['--radius'], t.variables['--density'], t.variables['--font-size-base'], t.variables['--font-size-ui'], t.variables['--line-height']]).toEqual(['4px', '1', '16px', '16px', '1.7']);
+    }
+  });
+  it('older themes get the defaults when opened, and previews fall back for invalid sizes', () => {
+    const d = draftOf({ id: 'old', name: 'Old', variables: { '--bg': '#000' } });
+    expect(d.variables['--radius']).toBe('4px');
+    expect(d.variables['--line-height']).toBe('1.7');
+    expect(draftErrors(d)).toEqual({});
+    d.variables['--radius'] = '40px';
+    d.variables['--density'] = '';
+    expect(Object.keys(draftErrors(d)).sort()).toEqual(['--density', '--radius']);
+    const p = previewVariables(d);
+    expect(p['--radius']).toBe('4px');
+    expect(p['--density']).toBe('1');
   });
 });
 

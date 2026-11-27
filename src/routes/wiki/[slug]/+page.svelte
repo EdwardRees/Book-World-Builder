@@ -79,7 +79,7 @@
 {/if}
 
 <style>
-  .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: 4px; }
+  .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: var(--radius); }
   .muted { color: var(--muted); }
   a { color: var(--accent); }
 </style>

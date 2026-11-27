@@ -165,8 +165,8 @@
   h2 { margin: 0; font-size: 1rem; }
   h3 { margin: 0.5rem 0 0.2rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
-  input, select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.4rem; color: var(--fg); }
-  button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
+  input, select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.4rem; color: var(--fg); }
+  button { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover { background: var(--hover); }
   .new, .filters { display: flex; flex-direction: column; gap: 0.5rem; }
   .review-btn[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
@@ -178,5 +178,5 @@
   .tpl-link { font-size: 0.85rem; color: var(--accent); }
   .empty { color: var(--muted); font-size: 0.9rem; }
   .pad { padding: 1.5rem; }
-  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.6rem; border-radius: 4px; font-size: 0.85rem; }
+  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.6rem; border-radius: var(--radius); font-size: 0.85rem; }
 </style>

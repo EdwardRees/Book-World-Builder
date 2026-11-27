@@ -18,6 +18,11 @@
     "--m-group": "#f0a064",
     "--m-thing": "#7db3ee",
     "--m-ambiguous": "#9a958c",
-    "--spell": "#ff7b72"
+    "--spell": "#ff7b72",
+    "--radius": "4px",
+    "--density": "1",
+    "--font-size-base": "16px",
+    "--font-size-ui": "16px",
+    "--line-height": "1.7"
   }
 }

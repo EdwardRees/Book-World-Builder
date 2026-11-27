@@ -95,11 +95,11 @@
 <style>
   .bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem; }
   .hint, .empty { color: var(--muted); font-size: 0.85rem; }
-  button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0.25rem 0.7rem; cursor: pointer; color: var(--fg); }
+  button { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.25rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   ul { list-style: none; margin: 0; padding: 0; }
-  li { padding-top: 0.15rem; padding-bottom: 0.15rem; border-radius: 4px; }
+  li { padding-top: 0.15rem; padding-bottom: 0.15rem; border-radius: var(--radius); }
   li:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; background: var(--accent-soft); }
   .row { display: inline-flex; gap: 0.4rem; align-items: baseline; }
   .twisty { display: inline-block; width: 1rem; text-align: center; color: var(--muted); cursor: pointer; user-select: none; }

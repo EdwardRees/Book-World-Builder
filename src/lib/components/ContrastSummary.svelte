@@ -17,7 +17,7 @@
 </section>
 
 <style>
-  .card { background: var(--surface); border: 1px solid var(--divider); border-radius: 6px; padding: 0.6rem 0.8rem; }
+  .card { background: var(--surface); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); padding: calc(0.6rem * var(--density)) calc(0.8rem * var(--density)); }
   h3 { margin: 0 0 0.5rem; font-size: 0.9rem; }
   .bad { color: var(--spell); }
   .good { color: var(--m-place); }

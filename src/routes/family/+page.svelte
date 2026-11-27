@@ -314,14 +314,14 @@
   .controls { display: flex; flex-wrap: wrap; gap: 1rem 1.5rem; align-items: flex-end; }
   .num { display: flex; flex-direction: column; gap: 0.2rem; }
   .num label, .slider label { font-size: 0.8rem; color: var(--muted); }
-  .num input { width: 5rem; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.4rem; }
+  .num input { width: 5rem; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.4rem; }
   .slider { display: flex; flex-direction: column; gap: 0.25rem; min-width: 16rem; flex: 1; max-width: 30rem; }
   .slider input { width: 100%; accent-color: var(--accent); }
   .current { font-weight: 600; min-height: 1.4em; }
   .chk { display: flex; gap: 0.35rem; align-items: center; font-size: 0.9rem; padding-bottom: 0.35rem; }
   .tabs, .toolbar { display: flex; gap: 0.25rem; }
   .toolbar { margin: 0.5rem 0; }
-  button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
+  button { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   .tabs button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
@@ -330,7 +330,7 @@
   .ok { color: var(--fg); font-size: 0.9rem; }
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1.2rem; padding: 0; margin: 0.4rem 0; font-size: 0.82rem; }
   .legend li { display: flex; align-items: center; gap: 0.4rem; }
-  .scroller { overflow: auto; max-height: 72vh; border: 1px solid var(--divider); border-radius: 6px; background: var(--bg); }
+  .scroller { overflow: auto; max-height: 72vh; border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); background: var(--bg); }
   svg { display: block; }
   .person { cursor: pointer; }
   .person:focus-visible { outline: none; }
@@ -352,6 +352,6 @@
   dd { margin: 0; }
   dd a { color: var(--accent); }
   .plain { list-style: disc; padding-left: 1.3rem; font-size: 0.9rem; }
-  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.75rem; border-radius: 4px; margin: 0.5rem 0; }
+  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.75rem; border-radius: var(--radius); margin: 0.5rem 0; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 </style>

@@ -379,8 +379,8 @@
   .head { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
   .rename { display: flex; gap: 0.4rem; align-items: end; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
-  input { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.4rem; color: var(--fg); min-width: 0; }
-  button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
+  input { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.4rem; color: var(--fg); min-width: 0; }
+  button { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
@@ -394,11 +394,11 @@
   .muted { color: var(--muted); }
   .small { font-size: 0.75rem; }
   .pad { padding: 1rem; }
-  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.6rem; border-radius: 4px; font-size: 0.85rem; }
+  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.6rem; border-radius: var(--radius); font-size: 0.85rem; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: end; }
   .group { display: flex; gap: 0.25rem; flex-wrap: wrap; align-items: end; }
   .zoom { min-width: 3rem; text-align: center; align-self: center; }
-  .stage { flex: 1; height: 62vh; min-height: 20rem; border: 1px solid var(--divider); border-radius: 6px; overflow: hidden; }
+  .stage { flex: 1; height: 62vh; min-height: 20rem; border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); overflow: hidden; }
   .hint { color: var(--muted); font-size: 0.85rem; margin: 0; }
 </style>

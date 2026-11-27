@@ -153,13 +153,13 @@
   h4 { margin: 0 0 0.25rem; font-size: 0.9rem; }
   .hint { color: var(--muted); font-size: 0.85rem; margin: 0.15rem 0 0.4rem; }
   ol.books { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
-  li { border: 1px solid var(--divider); border-radius: 6px; padding: 0.5rem 0.75rem; }
+  li { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); padding: calc(0.5rem * var(--density)) calc(0.75rem * var(--density)); }
   form { display: flex; flex-direction: column; gap: 0.5rem; }
   .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: end; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
-  input, textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; font-family: inherit; }
+  input, textarea { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; font-family: inherit; }
   textarea { resize: vertical; }
-  button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
+  button { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   dl.state { margin: 0 0 0.4rem; display: flex; flex-direction: column; gap: 0.2rem; }

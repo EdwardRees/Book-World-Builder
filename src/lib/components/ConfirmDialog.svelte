@@ -40,11 +40,11 @@
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / 40%); display: grid; place-items: center; padding: 1rem; }
-  .dlg { background: var(--surface); color: var(--fg); border: 1px solid var(--divider); border-radius: 8px; padding: 1rem; max-width: 26rem; width: 100%; box-shadow: 0 8px 32px rgb(0 0 0 / 35%); }
+  .dlg { background: var(--surface); color: var(--fg); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 2); padding: 1rem; max-width: 26rem; width: 100%; box-shadow: 0 8px 32px rgb(0 0 0 / 35%); }
   h3 { margin: 0 0 0.5rem; font-size: 1rem; }
   p { margin: 0 0 1rem; }
   .btns { display: flex; justify-content: flex-end; gap: 0.5rem; }
-  .btn { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.8rem; cursor: pointer; }
+  .btn { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.8rem; cursor: pointer; }
   .pri { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   .dng { border-color: var(--spell); color: var(--spell); }
 </style>

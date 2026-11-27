@@ -317,7 +317,7 @@
   .panes { display: grid; grid-template-columns: minmax(18rem, 26rem) minmax(0, 1fr); gap: 1rem; align-items: start; }
   .left, .right { display: grid; gap: 0.8rem; min-width: 0; }
   .right { position: sticky; top: 0; }
-  .card { background: var(--surface); border: 1px solid var(--divider); border-radius: 6px; padding: 0.7rem 0.8rem; display: grid; gap: 0.5rem; }
+  .card { background: var(--surface); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); padding: calc(0.7rem * var(--density)) calc(0.8rem * var(--density)); display: grid; gap: calc(0.5rem * var(--density)); }
   .cur { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
   .tag { font-size: 0.7rem; color: var(--muted); font-weight: 400; }
   .dirty { font-size: 0.8rem; text-decoration: underline; }

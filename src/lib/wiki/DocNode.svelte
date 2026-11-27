@@ -75,7 +75,7 @@
   .thread-message { max-width: 75%; padding: 0.4rem 0.8rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--divider); align-self: flex-start; }
   .thread-message[data-side='right'] { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent); }
   .thread-sender { font-weight: 700; font-size: 0.8em; color: var(--muted); }
-  pre { background: var(--surface); padding: 0.6rem 0.8rem; border-radius: 4px; overflow: auto; }
+  pre { background: var(--surface); padding: 0.6rem 0.8rem; border-radius: var(--radius); overflow: auto; }
   code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.9em; }
   a { color: var(--accent); }
 </style>

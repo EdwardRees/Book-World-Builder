@@ -94,14 +94,14 @@
 </fieldset>
 
 <style>
-  fieldset.list { border: 1px solid var(--divider); border-radius: 6px; display: flex; flex-direction: column; gap: 0.4rem; margin: 0; }
+  fieldset.list { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); display: flex; flex-direction: column; gap: calc(0.4rem * var(--density)); margin: 0; }
   legend { font-size: 0.8rem; color: var(--muted); padding: 0 0.3rem; }
   ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
   li { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: flex-start; }
   .fields { flex: 1 1 14rem; display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
   .btns { display: flex; gap: 0.25rem; }
-  input { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
-  button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.6rem; color: var(--fg); cursor: pointer; }
+  input { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
+  button { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.6rem; color: var(--fg); cursor: pointer; }
   button:disabled { opacity: 0.45; cursor: default; }
   .help { margin: 0; font-size: 0.8rem; color: var(--muted); }
   .problem { margin: 0; font-size: 0.85rem; color: var(--danger, #b3261e); }

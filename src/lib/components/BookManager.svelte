@@ -206,7 +206,7 @@
 
 <style>
   .books { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); }
-  li { border: 1px solid var(--divider); border-radius: 8px; padding: 0.75rem 1rem; background: var(--surface); }
+  li { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 2); padding: calc(0.75rem * var(--density)) calc(1rem * var(--density)); background: var(--surface); }
   li.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   h3 { margin: 0 0 0.25rem; font-size: 1.1rem; }
   .num { color: var(--muted); }
@@ -219,9 +219,9 @@
   .row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem; }
   form label { display: grid; gap: 0.15rem; margin: 0.4rem 0; font-size: 0.9rem; }
   .create { max-width: 28rem; margin-top: 1.5rem; }
-  .confirm { border: 1px solid #b3261e; border-radius: 6px; padding: 0.5rem 0.75rem; margin-top: 0.5rem; }
+  .confirm { border: 1px solid #b3261e; border-radius: calc(var(--radius) * 1.5); padding: 0.5rem 0.75rem; margin-top: 0.5rem; }
   .confirm p { margin: 0.3rem 0; }
-  .err { background: #b3261e; color: #fff; padding: 0.5rem 0.75rem; border-radius: 4px; }
+  .err { background: #b3261e; color: #fff; padding: 0.5rem 0.75rem; border-radius: var(--radius); }
   .danger { color: #b3261e; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

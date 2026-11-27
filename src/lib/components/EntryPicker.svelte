@@ -68,8 +68,8 @@
 <style>
   .picker { position: relative; display: flex; flex-direction: column; gap: 0.2rem; }
   label { font-size: 0.8rem; color: var(--muted); }
-  input { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.4rem; min-width: 11rem; }
-  ul { position: absolute; top: 100%; left: 0; right: 0; z-index: 5; margin: 2px 0 0; padding: 0.2rem; list-style: none; max-height: 12rem; overflow: auto; background: var(--bg); border: 1px solid var(--divider); border-radius: 4px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.15); }
+  input { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.4rem; min-width: 11rem; }
+  ul { position: absolute; top: 100%; left: 0; right: 0; z-index: 5; margin: 2px 0 0; padding: 0.2rem; list-style: none; max-height: 12rem; overflow: auto; background: var(--bg); border: 1px solid var(--divider); border-radius: var(--radius); box-shadow: 0 4px 12px rgb(0 0 0 / 0.15); }
   li { padding: 0.25rem 0.4rem; border-radius: 3px; cursor: pointer; }
   li.active { background: var(--accent-soft); outline: 1px solid var(--accent); }
   li[aria-selected='true'] { font-weight: 600; }

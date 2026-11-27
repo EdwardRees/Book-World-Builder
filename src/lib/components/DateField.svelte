@@ -98,11 +98,11 @@
 </fieldset>
 
 <style>
-  fieldset.date { border: 1px solid var(--divider); border-radius: 6px; margin: 0; padding: 0.4rem 0.6rem 0.6rem; }
+  fieldset.date { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); margin: 0; padding: calc(0.4rem * var(--density)) calc(0.6rem * var(--density)) calc(0.6rem * var(--density)); }
   legend { font-size: 0.8rem; color: var(--muted); padding: 0 0.3rem; }
   .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: flex-end; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
-  input, select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
+  input, select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
   input:disabled { opacity: 0.5; }
   .problem { margin: 0.3rem 0 0; font-size: 0.85rem; color: var(--danger, #b3261e); }
 </style>

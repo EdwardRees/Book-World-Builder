@@ -121,15 +121,15 @@
 </form>
 
 <style>
-  form.evform { display: flex; flex-direction: column; gap: 0.7rem; border: 1px solid var(--divider); border-radius: 6px; padding: 0.8rem; background: var(--surface); }
+  form.evform { display: flex; flex-direction: column; gap: calc(0.7rem * var(--density)); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); padding: calc(0.8rem * var(--density)); background: var(--surface); }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
-  fieldset { border: 1px solid var(--divider); border-radius: 6px; margin: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+  fieldset { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); margin: 0; display: flex; flex-direction: column; gap: calc(0.4rem * var(--density)); }
   legend { font-size: 0.8rem; color: var(--muted); padding: 0 0.3rem; }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
   li { display: flex; gap: 0.5rem; align-items: center; }
-  input, select, textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
+  input, select, textarea { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
   textarea { resize: vertical; font-family: inherit; }
-  button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.6rem; color: var(--fg); cursor: pointer; }
+  button { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.6rem; color: var(--fg); cursor: pointer; }
   button.primary { background: var(--accent-soft); }
   .actions { display: flex; gap: 0.5rem; }
   .help { margin: 0; font-size: 0.8rem; color: var(--muted); }

@@ -104,6 +104,6 @@
   .sum { margin: 0.1rem 0 0; font-size: 0.9rem; color: var(--muted); }
   a { color: var(--accent); }
   .cards { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.75rem; }
-  .card { display: flex; gap: 0.75rem; align-items: center; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); padding: 0.5rem 0.75rem; }
+  .card { display: flex; gap: calc(0.75rem * var(--density)); align-items: center; border: 1px solid var(--divider); border-radius: calc(var(--radius) * 2); background: var(--surface); padding: calc(0.5rem * var(--density)) calc(0.75rem * var(--density)); }
   .what { margin: 0 0 0.2rem; }
 </style>

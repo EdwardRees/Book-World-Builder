@@ -42,15 +42,15 @@
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / 40%); display: grid; place-items: center; padding: 1rem; }
-  .dlg { background: var(--surface); color: var(--fg); border: 1px solid var(--divider); border-radius: 8px; padding: 1rem; max-width: 36rem; width: 100%; box-shadow: 0 8px 32px rgb(0 0 0 / 35%); display: grid; gap: 0.4rem; }
+  .dlg { background: var(--surface); color: var(--fg); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 2); padding: 1rem; max-width: 36rem; width: 100%; box-shadow: 0 8px 32px rgb(0 0 0 / 35%); display: grid; gap: 0.4rem; }
   h3 { margin: 0; font-size: 1rem; }
   label { font-size: 0.8rem; }
-  textarea { font-family: ui-monospace, Menlo, monospace; font-size: 0.78rem; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.4rem; resize: vertical; }
+  textarea { font-family: ui-monospace, Menlo, monospace; font-size: 0.78rem; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.4rem; resize: vertical; }
   .hint { margin: 0; color: var(--muted); font-size: 0.75rem; }
   .msg, .err { margin: 0; font-size: 0.8rem; }
   .err { color: var(--spell); }
   .btns { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; }
-  .btn { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.8rem; cursor: pointer; }
+  .btn { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.8rem; cursor: pointer; }
   .pri { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 </style>

@@ -95,9 +95,9 @@
   .row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: end; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
   label.check { flex-direction: row; align-items: center; gap: 0.4rem; font-size: 0.9rem; color: var(--fg); }
-  input, textarea, select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; font-family: inherit; }
+  input, textarea, select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; font-family: inherit; }
   textarea { resize: vertical; }
-  button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
+  button { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   .problem { margin: 0; font-size: 0.85rem; color: var(--danger, #b3261e); }

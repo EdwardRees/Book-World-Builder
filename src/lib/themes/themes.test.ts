@@ -44,6 +44,29 @@ describe('applyTheme', () => {
   });
 });
 
+describe('applyTheme with newer variables', () => {
+  it('sets radius, density and sizes, and a theme without them gets the defaults', () => {
+    const root = document.createElement('div');
+    applyTheme(root, { id: 'roomy', name: 'Roomy', variables: { '--radius': '10px', '--density': '1.2', '--line-height': '2' } });
+    expect(root.style.getPropertyValue('--radius')).toBe('10px');
+    expect(root.style.getPropertyValue('--density')).toBe('1.2');
+    expect(root.style.getPropertyValue('--font-size-base')).toBe('16px');
+    applyTheme(root, custom);
+    expect(root.style.getPropertyValue('--radius')).toBe('4px');
+    expect(root.style.getPropertyValue('--density')).toBe('1');
+    expect(root.style.getPropertyValue('--line-height')).toBe('1.7');
+  });
+  it('a theme saved before --divider existed keeps drawing lines in its own border colour', () => {
+    const root = document.createElement('div');
+    applyTheme(root, { id: 'old', name: 'Old', variables: { '--bg': '#111', '--border': '#445566' } });
+    expect(root.style.getPropertyValue('--divider')).toBe('#445566');
+    applyTheme(root, { id: 'new', name: 'New', variables: { '--border': '#445566', '--divider': '#222' } });
+    expect(root.style.getPropertyValue('--divider')).toBe('#222');
+    applyTheme(root, custom);
+    expect(root.style.getPropertyValue('--divider')).toBe(light.variables['--divider']);
+  });
+});
+
 describe('resolveTheme', () => {
   it('finds by id and falls back to Light', () => {
     const all = [...BUILTIN_THEMES, custom];

@@ -242,18 +242,18 @@
   .slider label { font-size: 0.8rem; color: var(--muted); }
   .slider input { width: 100%; accent-color: var(--accent); }
   .current { font-weight: 600; min-height: 1.4em; }
-  fieldset { border: 1px solid var(--divider); border-radius: 6px; display: flex; flex-direction: column; gap: 0.15rem; padding: 0.4rem 0.7rem; }
+  fieldset { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); display: flex; flex-direction: column; gap: calc(0.15rem * var(--density)); padding: calc(0.4rem * var(--density)) calc(0.7rem * var(--density)); }
   legend { font-size: 0.8rem; color: var(--muted); padding: 0 0.3rem; }
   .chk { display: flex; gap: 0.35rem; align-items: center; font-size: 0.9rem; }
   .tabs { display: flex; gap: 0.25rem; }
-  button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
+  button { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   .tabs button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
   .summary, .hint, .empty { color: var(--muted); font-size: 0.85rem; }
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0; margin: 0.5rem 0; font-size: 0.85rem; }
   .legend li { display: flex; align-items: center; gap: 0.3rem; }
-  svg { width: 100%; max-height: 70vh; background: var(--surface); border: 1px solid var(--divider); border-radius: 6px; touch-action: none; }
+  svg { width: 100%; max-height: 70vh; background: var(--surface); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); touch-action: none; }
   .shape { fill: color-mix(in srgb, var(--c) 30%, var(--bg)); stroke: var(--c); stroke-width: 2.5; }
   .shape.open { fill: var(--bg); stroke-dasharray: 3 2; }
   .node { cursor: grab; }
@@ -270,5 +270,5 @@
   tbody th { font-weight: 600; }
   .link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; text-align: left; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.75rem; border-radius: 4px; margin: 0.5rem 0; }
+  .err { background: #b3261e; color: #fff; padding: 0.4rem 0.75rem; border-radius: var(--radius); margin: 0.5rem 0; }
 </style>
