@@ -553,7 +553,9 @@
     if (kept !== untrack(() => selectedIds)) selectedIds = kept;
   });
 
-  const inTextField = (t: EventTarget | null) => t instanceof Element && !!t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
+  // Fields with their own text undo and select-all; a checkbox, radio or button has none, so the board shortcuts work there.
+  const inTextField = (t: EventTarget | null) =>
+    t instanceof Element && !!t.closest('textarea, [contenteditable=""], [contenteditable="true"], input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit])');
   /** Ctrl/Cmd+Z undo, Shift+Ctrl/Cmd+Z and Ctrl+Y redo, Ctrl/Cmd+A select all (a text field keeps its own shortcuts). */
   function windowKey(ev: KeyboardEvent) {
     if (!detail || inTextField(ev.target) || !(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
@@ -621,8 +623,8 @@
         <button type="button" aria-pressed={mode === 'list'} onclick={() => (mode = 'list')}>List of items and connections</button>
       </div>
       <div class="group" role="group" aria-label="History">
-        <button type="button" disabled={!canUndo} onclick={() => void undo()} title={undoLabel ? `Undo ${undoLabel} (Ctrl/Cmd+Z)` : 'Nothing to undo'}>Undo</button>
-        <button type="button" disabled={!canRedo} onclick={() => void redo()} title={redoLabel ? `Redo ${redoLabel} (Shift+Ctrl/Cmd+Z or Ctrl+Y)` : 'Nothing to redo'}>Redo</button>
+        <button type="button" disabled={!canUndo} onclick={() => void undo()} aria-label={undoLabel ? `Undo ${undoLabel}` : 'Undo'} title={undoLabel ? `Undo ${undoLabel} (Ctrl/Cmd+Z)` : 'Nothing to undo'}>Undo</button>
+        <button type="button" disabled={!canRedo} onclick={() => void redo()} aria-label={redoLabel ? `Redo ${redoLabel}` : 'Redo'} title={redoLabel ? `Redo ${redoLabel} (Shift+Ctrl/Cmd+Z or Ctrl+Y)` : 'Nothing to redo'}>Redo</button>
       </div>
       <div class="group" role="group" aria-label="Selection">
         <button type="button" onclick={selectAll} disabled={!detail.items.length}>Select all</button>

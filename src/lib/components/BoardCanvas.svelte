@@ -85,7 +85,7 @@
   // ---- pointer on the background: pan, or draw the selection rectangle ----
   type Gesture =
     | { type: 'pan'; x: number; y: number; start: View; moved: boolean }
-    | { type: 'marquee'; x: number; y: number; base: string[]; additive: boolean; moved: boolean };
+    | { type: 'marquee'; x: number; y: number; base: string[]; additive: boolean; keep: boolean; moved: boolean };
   let gesture: Gesture | null = null;
   /** The selection rectangle in canvas pixels while it is being drawn. */
   let marquee = $state<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -102,7 +102,9 @@
     if (ev.button !== 0 || ev.target !== viewport) return;
     extending = false;
     viewport!.setPointerCapture?.(ev.pointerId);
-    if (dragSelects || ev.shiftKey) gesture = { type: 'marquee', x: ev.clientX, y: ev.clientY, base: selectedIds, additive: additiveKey(ev), moved: false };
+    // A rectangle started with Shift replaces the selection (Ctrl/Cmd as well adds to it); in "drag selects" mode any
+    // modifier adds. A bare click with a modifier on empty canvas keeps the selection instead of clearing it.
+    if (dragSelects || ev.shiftKey) gesture = { type: 'marquee', x: ev.clientX, y: ev.clientY, base: selectedIds, additive: dragSelects ? additiveKey(ev) : ev.ctrlKey || ev.metaKey, keep: additiveKey(ev), moved: false };
     else gesture = { type: 'pan', x: ev.clientX, y: ev.clientY, start: view, moved: false };
   }
   function move(ev: PointerEvent) {
@@ -121,7 +123,7 @@
     const g = gesture;
     gesture = null;
     marquee = null;
-    if (g && !g.moved && !(g.type === 'marquee' && g.additive) && selectedIds.length) onselectset([]); // a click on empty canvas deselects
+    if (g && !g.moved && !(g.type === 'marquee' && g.keep) && selectedIds.length) onselectset([]); // a click on empty canvas deselects
   }
 
   // ---- pointer on an item: drag it (and the rest of the selection with it) ----
@@ -176,8 +178,8 @@
     pressAdditive = additiveKey(ev);
     const p = pressSelection(selectedIds, it.id, pressAdditive);
     if (!sameIds(p.selection, selectedIds)) onselectset(p.selection);
+    pressedId = it.id; // the focus that this press causes must not change what the press just selected
     if (!p.drag.length) { ev.stopPropagation(); return; } // removed from the selection: nothing to drag
-    pressedId = it.id;
     dragIds = p.drag;
     origins = new Map(p.drag.flatMap((d) => { const i = byId.get(d); return i ? [[d, { x: i.x, y: i.y }] as const] : []; }));
     drag.down(ev, it.id);
@@ -186,6 +188,10 @@
     drag.cancel(ev);
     pressedId = null;
     guides = [];
+  }
+  function upItem(ev: PointerEvent) {
+    drag.up(ev);
+    pressedId = null; // also when nothing was being dragged (a press that only changed the selection)
   }
   function moveItem(ev: PointerEvent) {
     altHeld = ev.altKey;
@@ -320,7 +326,7 @@
       <div class="item {it.kind}" class:selected={sel} data-item={it.id} role="group" aria-roledescription="board item"
            aria-label={itemLabel(it, links, sel)} tabindex={it.id === stop ? 0 : -1}
            style="left: {it.x}px; top: {it.y}px; width: {it.width}px; height: {it.height}px; z-index: {it.z + 1}; --fill: {safeColor(it.color)}"
-           onpointerdown={(e) => downItem(e, it)} onpointermove={moveItem} onpointerup={drag.up} onpointercancel={endItemGesture}
+           onpointerdown={(e) => downItem(e, it)} onpointermove={moveItem} onpointerup={upItem} onpointercancel={endItemGesture}
            onfocus={() => focused(it)} onkeydown={(e) => itemKey(e, it)}>
         {#if it.kind === 'note'}
           <p class="text">{it.text ?? ''}</p>

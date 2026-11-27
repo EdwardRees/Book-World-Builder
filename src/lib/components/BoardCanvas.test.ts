@@ -238,6 +238,46 @@ describe('BoardCanvas', () => {
       expect(calls.move).toEqual([]);
     });
 
+    it('removing an item from the group with Cmd/Shift-click survives the focus the press causes', () => {
+      const { calls, props } = setup({ selectedIds: ['a', 'b'] });
+      press(el('a'), 'pointerdown', 0, 0, { metaKey: true });
+      el('a').focus(); // a real browser focuses the pressed element between pointerdown and pointerup
+      press(el('a'), 'pointerup', 0, 0, { metaKey: true });
+      expect(props.selectedIds).toEqual(['b']);
+      expect(calls.select).toEqual([['b']]);
+      // Once the press is over, focusing an unselected item selects it again (keyboard use).
+      el('c').focus();
+      expect(props.selectedIds).toEqual(['c']);
+    });
+
+    it('a plain press on an unselected item keeps what the press selected when the browser then focuses it', () => {
+      const { props } = setup({ selectedIds: ['a', 'b'] });
+      press(el('c'), 'pointerdown', 0, 0);
+      el('c').focus();
+      press(el('c'), 'pointerup', 0, 0);
+      expect(props.selectedIds).toEqual(['c']);
+    });
+
+    it('a Shift+drag rectangle replaces the selection, and Ctrl/Cmd as well keeps it', () => {
+      const { calls, props } = setup({ selectedIds: ['d'] });
+      press(board(), 'pointerdown', -10, -10, { shiftKey: true });
+      press(board(), 'pointermove', 150, 100, { shiftKey: true });
+      expect(props.selectedIds).toEqual(['a']);
+      press(board(), 'pointerup', 150, 100, { shiftKey: true });
+      calls.select.length = 0;
+      press(board(), 'pointerdown', -10, -10, { shiftKey: true, metaKey: true });
+      press(board(), 'pointermove', 500, 100, { shiftKey: true, metaKey: true });
+      expect(props.selectedIds).toEqual(['a', 'b']);
+      press(board(), 'pointerup', 500, 100, { shiftKey: true, metaKey: true });
+    });
+
+    it('in "drag selects" mode a Shift+drag adds to the selection', () => {
+      const { props } = setup({ selectedIds: ['d'], dragSelects: true });
+      press(board(), 'pointerdown', -10, -10, { shiftKey: true });
+      press(board(), 'pointermove', 150, 100, { shiftKey: true });
+      expect(props.selectedIds).toEqual(['d', 'a']);
+    });
+
     it('a plain click on a member of the group narrows the selection to that item', () => {
       const { calls } = setup({ selectedIds: ['a', 'b'] });
       press(el('a'), 'pointerdown', 100, 100);
