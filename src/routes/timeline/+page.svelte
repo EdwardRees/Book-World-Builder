@@ -4,9 +4,13 @@
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import CalendarEditor from '$lib/components/CalendarEditor.svelte';
   import EntryPicker from '$lib/components/EntryPicker.svelte';
+  import TimelineAxis from '$lib/components/TimelineAxis.svelte';
   import TimelineEventForm from '$lib/components/TimelineEventForm.svelte';
-  import { groupEvents } from '$lib/timeline';
+  import { asOfMarkerDay, filterAsOf, groupEvents } from '$lib/timeline';
+  import { LANE_MODES } from '$lib/timelineAxis';
+  import type { LaneMode } from '$lib/timelineAxis';
   import { chapterRefLabel } from '$lib/world';
+  import { tick } from 'svelte';
   import type { CalendarInput, CalendarRecord, EntrySummary, TimelineEvent, TimelineEventInput, WorldChapter } from '$lib/types';
 
   const worldId = $derived(manuscript.book?.world_id ?? null);
@@ -31,12 +35,35 @@
   let calError = $state<string | null>(null);
   let confirmCalDelete = $state<string | null>(null);
 
+  /** The axis or the list: two views of the same filtered events, sharing the selection and the edit form. */
+  let viewMode = $state<'axis' | 'list'>('axis');
+  let laneMode = $state<LaneMode>('era');
+  /** "As of chapter": null shows everything. */
+  let asOfChapter = $state<string | null>(null);
+  let hideUnanchored = $state(false);
+  let selectedId = $state<string | null>(null);
+  let detail: HTMLElement | undefined = $state();
+
   const calendar = $derived(calendars.find((c) => c.id === calendarId) ?? calendars[0] ?? null);
-  const groups = $derived(groupEvents(events));
+  const shown = $derived(filterAsOf(events, chapters, asOfChapter, hideUnanchored));
+  const groups = $derived(groupEvents(shown));
+  const selected = $derived(shown.find((e) => e.id === selectedId) ?? null);
   const chapterLabel = (id: string) => {
     const c = chapters.find((x) => x.id === id);
     return c ? chapterRefLabel(c) : 'Chapter';
   };
+  const multiBook = $derived(new Set(chapters.map((c) => c.book_id)).size > 1);
+  const markerDay = $derived(asOfMarkerDay(events, chapters, asOfChapter));
+  const marker = $derived(markerDay === null || !asOfChapter ? null : { day: markerDay, label: `As of ${chapterLabel(asOfChapter)}` });
+  const hiddenCount = $derived(events.length - shown.length);
+
+  /** Enter or a click on an axis event: select it and bring its detail (with Edit and Delete) into focus. */
+  async function openEvent(id: string) {
+    selectedId = id;
+    status = `Details for ${events.find((e) => e.id === id)?.title ?? 'event'} are below the axis.`;
+    await tick();
+    detail?.focus();
+  }
 
   async function loadAll() {
     if (!worldId) return;
@@ -77,6 +104,7 @@
       await data.deleteTimelineEvent(ev.id);
       confirmDelete = null;
       if (editing === ev.id) editing = null;
+      if (selectedId === ev.id) selectedId = null;
       status = `Event “${ev.title}” deleted.`;
       await loadEvents();
     } catch (e) {
@@ -138,47 +166,88 @@
       </label>
     {/if}
     <EntryPicker label="Only events involving" {entries} value={filterEntry} onchange={(id) => (filterEntry = id)} placeholder="Everyone" />
+    <label>As of chapter
+      <select bind:value={asOfChapter} aria-describedby="asof-help">
+        <option value={null}>Everything</option>
+        {#each chapters as c (c.id)}<option value={c.id}>{multiBook ? `${c.book_title}: ` : ''}{chapterRefLabel(c)}</option>{/each}
+      </select>
+    </label>
+    {#if asOfChapter}
+      <label class="check"><input type="checkbox" bind:checked={hideUnanchored} /> Hide events with no chapter</label>
+    {/if}
+    <div class="seg" role="group" aria-label="View">
+      <button type="button" class:on={viewMode === 'axis'} aria-pressed={viewMode === 'axis'} onclick={() => (viewMode = 'axis')}>Axis</button>
+      <button type="button" class:on={viewMode === 'list'} aria-pressed={viewMode === 'list'} onclick={() => (viewMode = 'list')}>List</button>
+    </div>
+    {#if viewMode === 'axis'}
+      <label>Lanes
+        <select bind:value={laneMode}>
+          {#each LANE_MODES as m (m.value)}<option value={m.value}>{m.label}</option>{/each}
+        </select>
+      </label>
+    {/if}
   </div>
+  <p class="help" id="asof-help">“As of chapter” shows only events linked to that chapter or an earlier one in story order{asOfChapter ? (hideUnanchored ? ', and hides events with no chapter link' : '; events with no chapter link stay') : ''}.
+    {#if asOfChapter}{hiddenCount} of {events.length} events hidden.{#if !marker} No event is linked to a chapter at or before this one, so there is no marker.{/if}{/if}</p>
+
+  {#snippet eventRow(ev: TimelineEvent)}
+    <div class="row">
+      <div class="main">
+        <strong>{ev.title}</strong>
+        <p class="when">{ev.label}{ev.uncertain ? ' (imprecise)' : ''}</p>
+        {#if ev.summary}<p class="sum">{ev.summary}</p>{/if}
+        {#if ev.entry || ev.participants.length || ev.chapter_id}
+          <p class="meta">
+            {#if ev.entry}Entry: <a href={entryHref(ev.entry.id)}>{ev.entry.name}</a>. {/if}
+            {#if ev.participants.length}With
+              {#each ev.participants as p, i (p.id)}{i ? ', ' : ' '}<a href={entryHref(p.id)}>{p.name}</a>{/each}.
+            {/if}
+            {#if ev.chapter_id}<button type="button" class="linkbtn" onclick={() => openChapter(ev.chapter_id!)}>{chapterLabel(ev.chapter_id)}</button>{/if}
+          </p>
+        {/if}
+      </div>
+      <div class="btns">
+        <button type="button" onclick={() => { editing = ev.id; selectedId = ev.id; formError = null; confirmDelete = null; }} aria-label="Edit {ev.title}">Edit</button>
+        {#if confirmDelete === ev.id}
+          <button type="button" onclick={() => removeEvent(ev)} aria-label="Confirm delete {ev.title}">Yes, delete</button>
+          <button type="button" onclick={() => (confirmDelete = null)}>Cancel</button>
+        {:else}
+          <button type="button" onclick={() => (confirmDelete = ev.id)} aria-label="Delete {ev.title}">Delete…</button>
+        {/if}
+      </div>
+    </div>
+  {/snippet}
 
   {#if !loaded}
     <p class="empty">Loading…</p>
   {:else if events.length === 0}
     <p class="empty">{filterEntry ? 'No events involve that entry.' : 'No events yet. Add one with “Add event”.'}</p>
+  {:else if shown.length === 0}
+    <p class="empty">No events are linked to that chapter or an earlier one. Choose “Everything” or untick “Hide events with no chapter”.</p>
+  {:else if viewMode === 'axis' && calendar}
+    <TimelineAxis events={shown} {calendar} mode={laneMode} bind:selectedId {marker} onopen={openEvent} />
+    <section class="detail" bind:this={detail} tabindex="-1" aria-label={selected ? `Details of ${selected.title}` : 'Event details'}>
+      {#if selected}
+        {#if editing === selected.id}
+          <TimelineEventForm {calendar} event={selected} {entries} {chapters} error={formError} onsave={saveEvent} oncancel={() => (editing = null)} />
+        {:else}
+          {@render eventRow(selected)}
+        {/if}
+      {:else}
+        <p class="empty">Choose an event on the axis (Enter or a click) to see its details here, or switch to the list.</p>
+      {/if}
+    </section>
   {:else}
     {#each groups as g, gi (g.heading)}
       <section aria-labelledby="g-{gi}">
         <h3 id="g-{gi}">{g.heading}</h3>
         <ul aria-label="Events in {g.heading}">
           {#each g.events as ev (ev.id)}
-            <li>
+            <li class:selected={ev.id === selectedId} aria-current={ev.id === selectedId ? 'true' : undefined}>
               {#if editing === ev.id && calendar}
                 <TimelineEventForm {calendar} event={ev} {entries} {chapters} error={formError} onsave={saveEvent} oncancel={() => (editing = null)} />
               {:else}
-                <div class="row">
-                  <div class="main">
-                    <strong>{ev.title}</strong>
-                    <p class="when">{ev.label}</p>
-                    {#if ev.summary}<p class="sum">{ev.summary}</p>{/if}
-                    {#if ev.entry || ev.participants.length || ev.chapter_id}
-                      <p class="meta">
-                        {#if ev.entry}Entry: <a href={entryHref(ev.entry.id)}>{ev.entry.name}</a>. {/if}
-                        {#if ev.participants.length}With
-                          {#each ev.participants as p, i (p.id)}{i ? ', ' : ' '}<a href={entryHref(p.id)}>{p.name}</a>{/each}.
-                        {/if}
-                        {#if ev.chapter_id}<button type="button" class="linkbtn" onclick={() => openChapter(ev.chapter_id!)}>{chapterLabel(ev.chapter_id)}</button>{/if}
-                      </p>
-                    {/if}
-                  </div>
-                  <div class="btns">
-                    <button type="button" onclick={() => { editing = ev.id; formError = null; confirmDelete = null; }} aria-label="Edit {ev.title}">Edit</button>
-                    {#if confirmDelete === ev.id}
-                      <button type="button" onclick={() => removeEvent(ev)} aria-label="Confirm delete {ev.title}">Yes, delete</button>
-                      <button type="button" onclick={() => (confirmDelete = null)}>Cancel</button>
-                    {:else}
-                      <button type="button" onclick={() => (confirmDelete = ev.id)} aria-label="Delete {ev.title}">Delete…</button>
-                    {/if}
-                  </div>
-                </div>
+                {@render eventRow(ev)}
               {/if}
             </li>
           {/each}
@@ -227,7 +296,17 @@
 </main>
 
 <style>
-  main { flex: 1; min-width: 0; overflow: auto; padding: 1.25rem 1.5rem; max-width: 50rem; display: flex; flex-direction: column; gap: 0.8rem; }
+  main { flex: 1; min-width: 0; overflow: auto; padding: 1.25rem 1.5rem; max-width: 70rem; display: flex; flex-direction: column; gap: 0.8rem; }
+  .help { margin: 0; font-size: 0.8rem; color: var(--muted); }
+  .filters label.check { flex-direction: row; align-items: center; gap: 0.4rem; }
+  .seg { display: flex; }
+  .seg button { border-radius: 0; }
+  .seg button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+  .seg button:last-child { border-radius: 0 var(--radius) var(--radius) 0; margin-left: -1px; }
+  .seg button.on { background: var(--accent-soft); font-weight: 600; }
+  li.selected { border-color: var(--accent); }
+  .detail { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); padding: calc(0.5rem * var(--density)) calc(0.7rem * var(--density)); background: var(--surface); }
+  .detail:focus-visible { outline: 3px solid var(--accent); }
   .head { display: flex; justify-content: space-between; align-items: center; }
   h2, h3 { margin: 0; }
   h2 { font-size: 1.2rem; }
