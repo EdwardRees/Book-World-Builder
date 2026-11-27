@@ -110,10 +110,16 @@ export interface LayoutLink extends SimulationLinkDatum<LayoutNode> { id: string
 
 export interface Layout { nodes: LayoutNode[]; links: LayoutLink[] }
 
-/** Builds force-layout input from graph data. Node order follows the input, so results are reproducible. */
-export function layoutInput(g: Graph): { nodes: LayoutNode[]; links: LayoutLink[] } {
+/**
+ * Builds force-layout input from graph data. Node order follows the input, so results are reproducible. A pinned
+ * node starts at its saved position with `fx`/`fy` set, so the simulation never moves it (d3's own way to pin).
+ */
+export function layoutInput(g: Graph, pins?: ReadonlyMap<string, { x: number; y: number }>): { nodes: LayoutNode[]; links: LayoutLink[] } {
   return {
-    nodes: g.nodes.map((n) => ({ id: n.id, x: 0, y: 0 })),
+    nodes: g.nodes.map((n) => {
+      const p = pins?.get(n.id);
+      return p ? { id: n.id, x: p.x, y: p.y, fx: p.x, fy: p.y } : { id: n.id, x: 0, y: 0 };
+    }),
     links: g.edges.map((e) => ({ id: e.id, source: e.from, target: e.to }))
   };
 }
@@ -134,8 +140,8 @@ export function makeSimulation(nodes: LayoutNode[], links: LayoutLink[], width: 
  * fixed phyllotaxis spiral and uses a seeded random source, so the same graph always gives the same layout
  * and nothing keeps moving afterwards.
  */
-export function computeLayout(g: Graph, width = 900, height = 600): Layout {
-  const { nodes, links } = layoutInput(g);
+export function computeLayout(g: Graph, width = 900, height = 600, pins?: ReadonlyMap<string, { x: number; y: number }>): Layout {
+  const { nodes, links } = layoutInput(g, pins);
   const sim = makeSimulation(nodes, links, width, height);
   const ticks = Math.ceil(Math.log(sim.alphaMin()) / Math.log(1 - sim.alphaDecay()));
   for (let i = 0; i < ticks; i++) sim.tick();

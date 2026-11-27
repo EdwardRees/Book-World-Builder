@@ -105,7 +105,7 @@ describe('layout: the basic family', () => {
 
 describe('layout: hard cases', () => {
   it('handles an empty graph and a lone person', () => {
-    expect(layoutFamily(graph([], [], []))).toEqual({ width: 0, height: 0, people: [], partnerLines: [], parentEdges: [] });
+    expect(layoutFamily(graph([], [], []))).toEqual({ x: 0, y: 0, width: 0, height: 0, people: [], partnerLines: [], parentEdges: [] });
     const one = layoutFamily(graph(['a'], [], []));
     expect(one.people).toHaveLength(1);
     expect(one.width).toBeGreaterThan(CARD_W);
@@ -335,5 +335,68 @@ describe('standalone SVG export', () => {
     expect(out.trim().endsWith('</svg>')).toBe(true);
     expect((out.match(/<svg\b/g) ?? []).length).toBe(1);
     expect(() => standaloneSvg('<div></div>', { width: 1, height: 1 }, { title: '', description: '', background: '#fff', resolve })).toThrow();
+  });
+});
+
+describe('manual offsets on top of the computed layout', () => {
+  const g = graph(['mum', 'dad', 'kid'], [link('mum', 'kid'), link('dad', 'kid')], [partner('mum', 'dad')]);
+  const base = layoutFamily(g);
+
+  it('no offsets, an empty map and zero offsets all give the computed layout', () => {
+    expect(layoutFamily(g, new Map())).toEqual(base);
+    expect(layoutFamily(g, new Map([['kid', { x: 0, y: 0 }]]))).toEqual(base);
+    expect(base.x).toBe(0);
+    expect(base.y).toBe(0);
+  });
+
+  it('adds the offset to one card and keeps the others and the computed position', () => {
+    const l = layoutFamily(g, new Map([['kid', { x: 100, y: 30 }]]));
+    expect(person(l, 'kid').x).toBe(person(base, 'kid').x + 100);
+    expect(person(l, 'kid').y).toBe(person(base, 'kid').y + 30);
+    expect(person(l, 'kid').bx).toBe(person(base, 'kid').x);
+    expect(person(l, 'mum').x).toBe(person(base, 'mum').x);
+  });
+
+  it('re-routes the connector to the moved card', () => {
+    const before = base.parentEdges[0].d;
+    const l = layoutFamily(g, new Map([['kid', { x: 200, y: 0 }]]));
+    expect(l.parentEdges[0].d).not.toBe(before);
+    expect(l.parentEdges[0].d.endsWith(`H${cx(l, 'kid')}V${person(l, 'kid').y}`)).toBe(true);
+  });
+
+  it('moving one partner away turns their line into an arc and keeps the children hanging from it', () => {
+    expect(base.partnerLines[0].adjacent).toBe(true);
+    const l = layoutFamily(g, new Map([['dad', { x: 300, y: 0 }]]));
+    expect(l.partnerLines[0].adjacent).toBe(false);
+    expect(l.partnerLines[0].d).toContain('Q');
+    expect(l.parentEdges[0].d.startsWith(`M${l.partnerLines[0].junction.x} ${l.partnerLines[0].junction.y}`)).toBe(true);
+  });
+
+  it('grows the drawing when a card is moved out of it, never leaving it outside the box', () => {
+    const l = layoutFamily(g, new Map([['mum', { x: -500, y: -200 }], ['kid', { x: 400, y: 400 }]]));
+    expect(l.x).toBeLessThan(0);
+    expect(l.y).toBeLessThan(0);
+    for (const p of l.people) {
+      expect(p.x).toBeGreaterThanOrEqual(l.x);
+      expect(p.y).toBeGreaterThanOrEqual(l.y);
+      expect(p.x + p.w).toBeLessThanOrEqual(l.x + l.width);
+      expect(p.y + p.h).toBeLessThanOrEqual(l.y + l.height);
+    }
+  });
+
+  it('a card dragged above its parent still gets a plain line instead of a broken bus', () => {
+    const l = layoutFamily(g, new Map([['kid', { x: 0, y: -400 }]]));
+    expect(l.parentEdges[0].d).toMatch(/L/);
+  });
+
+  it('ignores offsets for people who are not in the tree and non-finite numbers', () => {
+    const l = layoutFamily(g, new Map([['ghost', { x: 5, y: 5 }], ['kid', { x: Number.NaN, y: Infinity }]]));
+    expect(l.people).toEqual(base.people);
+  });
+
+  it('a standalone svg can start left of and above the origin', () => {
+    const out = standaloneSvg('<svg><g/></svg>', { x: -40.5, y: -10, width: 200, height: 100 }, { title: 't', description: 'd', background: '#fff', resolve: () => undefined });
+    expect(out).toContain('viewBox="-41 -10 200 100"');
+    expect(out).toContain('<rect x="-41" y="-10"');
   });
 });

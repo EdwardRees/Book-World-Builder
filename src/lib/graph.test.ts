@@ -98,6 +98,23 @@ describe('layout', () => {
     const l = computeLayout(graph);
     expect(typeof l.links[0].source).toBe('object');
   });
+  it('keeps a pinned node exactly where it was saved while the others settle around it', () => {
+    const auto = computeLayout(graph);
+    const pins = new Map([['b', { x: 700, y: 50 }]]);
+    const pinned = computeLayout(graph, 900, 600, pins);
+    const b = pinned.nodes.find((x) => x.id === 'b')!;
+    expect([b.x, b.y, b.fx, b.fy]).toEqual([700, 50, 700, 50]);
+    expect(pinned.nodes.find((x) => x.id === 'a')!.fx).toBeUndefined();
+    // a neighbour of the pinned node moved to make room
+    const a0 = auto.nodes.find((x) => x.id === 'a')!, a1 = pinned.nodes.find((x) => x.id === 'a')!;
+    expect(Math.hypot(a0.x - a1.x, a0.y - a1.y)).toBeGreaterThan(1);
+    for (const p of pinned.nodes) { expect(Number.isFinite(p.x)).toBe(true); expect(Number.isFinite(p.y)).toBe(true); }
+  });
+  it('ignores pins for nodes that are not in the graph, and releasing them gives the automatic layout again', () => {
+    const auto = computeLayout(graph);
+    expect(computeLayout(graph, 900, 600, new Map([['zz', { x: 1, y: 1 }]])).nodes.map((x) => [x.x, x.y])).toEqual(auto.nodes.map((x) => [x.x, x.y]));
+    expect(computeLayout(graph, 900, 600, new Map()).nodes.map((x) => [x.x, x.y])).toEqual(auto.nodes.map((x) => [x.x, x.y]));
+  });
 });
 
 describe('edge geometry', () => {

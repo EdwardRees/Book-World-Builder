@@ -134,7 +134,11 @@ function orderRow(comp: string[], adj: Map<string, string[]>): string[] {
 // Layout
 // ---------------------------------------------------------------
 
-export interface PlacedPerson { id: string; node: FamilyNode; x: number; y: number; w: number; h: number }
+/** `x`/`y` are where the card is drawn; `bx`/`by` are where the automatic layout put it (they differ by the manual offset). */
+export interface PlacedPerson { id: string; node: FamilyNode; x: number; y: number; w: number; h: number; bx: number; by: number }
+
+/** A manual offset added to a card's computed position. */
+export interface Offset { x: number; y: number }
 
 export interface PartnerLine {
   /** Partnership ids drawn by this line (several when the same pair married more than once). */
@@ -163,6 +167,9 @@ export interface ParentEdge {
 }
 
 export interface FamilyLayout {
+  /** Top-left of the drawing and its size: (0, 0) unless a card was moved above or left of the computed layout. */
+  x: number;
+  y: number;
   width: number;
   height: number;
   people: PlacedPerson[];
@@ -172,13 +179,34 @@ export interface FamilyLayout {
 
 const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
-/** Lays out a family graph. Everything that isn't in the graph's node list is ignored. */
-export function layoutFamily(graph: FamilyGraph): FamilyLayout {
+const EMPTY_LAYOUT: FamilyLayout = { x: 0, y: 0, width: 0, height: 0, people: [], partnerLines: [], parentEdges: [] };
+
+/** The expensive part of a layout (dagre), kept so a drag only re-routes the connectors (see `routeFamily`). */
+export interface FamilyBase {
+  nodes: Map<string, FamilyNode>;
+  partnerships: Partnership[];
+  links: FamilyLink[];
+  /** Computed card positions, already shifted to start at the margin. */
+  people: Map<string, PlacedPerson>;
+  g: DagreGraph;
+  unitName: (u: number) => string;
+  unitOf: Map<string, number>;
+  /** How far the computed layout was shifted right (applied to dagre's own edge points too). */
+  shiftX: number;
+}
+
+/** Lays out a family graph, with optional manual offsets per person. Everything that isn't in the graph's node list is ignored. */
+export function layoutFamily(graph: FamilyGraph, offsets?: ReadonlyMap<string, Offset>): FamilyLayout {
+  return routeFamily(baseFamilyLayout(graph), offsets);
+}
+
+/** Runs dagre: the automatic position of every card. Null for a graph with no people. */
+export function baseFamilyLayout(graph: FamilyGraph): FamilyBase | null {
   const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
   const ids = graph.nodes.map((n) => n.id);
   const partnerships = graph.partnerships.filter((p) => nodes.has(p.entry_a_id) && nodes.has(p.entry_b_id) && p.entry_a_id !== p.entry_b_id);
   const links = graph.links.filter((l) => nodes.has(l.parent_id) && nodes.has(l.child_id) && l.parent_id !== l.child_id);
-  if (ids.length === 0) return { width: 0, height: 0, people: [], partnerLines: [], parentEdges: [] };
+  if (ids.length === 0) return null;
 
   // ---- units: one dagre node per partner cluster ----
   const clusters = partnerClusters(ids, partnerships);
@@ -211,9 +239,33 @@ export function layoutFamily(graph: FamilyGraph): FamilyLayout {
     const un = g.node(unitName(u));
     const left = un.x - unitW(u) / 2;
     members.forEach((id, i) => {
-      people.set(id, { id, node: nodes.get(id)!, x: left + i * (CARD_W + PARTNER_GAP), y: un.y - CARD_H / 2, w: CARD_W, h: CARD_H });
+      const x = left + i * (CARD_W + PARTNER_GAP), y = un.y - CARD_H / 2;
+      people.set(id, { id, node: nodes.get(id)!, x, y, w: CARD_W, h: CARD_H, bx: x, by: y });
     });
   });
+  // Shift so the drawing starts at the margin (dagre already includes it; this guards the arcs).
+  const minX = Math.min(...[...people.values()].map((p) => p.x));
+  const shiftX = minX < MARGIN ? MARGIN - minX : 0;
+  if (shiftX) for (const p of people.values()) { p.x += shiftX; p.bx += shiftX; }
+  return { nodes, partnerships, links, people, g, unitName, unitOf, shiftX };
+}
+
+/**
+ * Adds the manual offsets to the computed card positions and draws the partnership lines and parent-to-child
+ * connectors from the resulting positions, so connectors follow moved cards. Cheap enough to run on every pointer
+ * move; the base is not changed.
+ */
+export function routeFamily(base: FamilyBase | null, offsets?: ReadonlyMap<string, Offset>): FamilyLayout {
+  if (!base) return EMPTY_LAYOUT;
+  const { partnerships, links, g, unitName, unitOf, shiftX } = base;
+  const people = new Map<string, PlacedPerson>();
+  const shifted = new Set<string>();
+  for (const [id, p] of base.people) {
+    const o = offsets?.get(id);
+    const ox = o && Number.isFinite(o.x) ? o.x : 0, oy = o && Number.isFinite(o.y) ? o.y : 0;
+    if (ox || oy) shifted.add(id);
+    people.set(id, { ...p, x: p.bx + ox, y: p.by + oy });
+  }
 
   // ---- partnership lines (one per pair; remarriage of the same pair shares the line) ----
   const lines = new Map<string, PartnerLine>();
@@ -237,7 +289,7 @@ export function layoutFamily(graph: FamilyGraph): FamilyLayout {
     const a = people.get(line.aId)!, b = people.get(line.bId)!;
     const [l, r] = a.x <= b.x ? [a, b] : [b, a];
     const cy = l.y + CARD_H / 2;
-    line.adjacent = Math.abs(r.x - l.x - (CARD_W + PARTNER_GAP)) < 1;
+    line.adjacent = Math.abs(r.x - l.x - (CARD_W + PARTNER_GAP)) < 1 && Math.abs(r.y - l.y) < 1;
     if (line.adjacent) {
       const x1 = l.x + CARD_W, x2 = r.x;
       line.junction = { x: (x1 + x2) / 2, y: cy };
@@ -245,10 +297,11 @@ export function layoutFamily(graph: FamilyGraph): FamilyLayout {
         ? `M${x1} ${cy - 3}H${x2}M${x1} ${cy + 3}H${x2}`
         : `M${x1} ${cy}H${x2}`;
     } else {
-      // partners with someone between them: a shallow arc under the row
-      const x1 = l.x + CARD_W / 2, x2 = r.x + CARD_W / 2, bottom = l.y + CARD_H;
-      line.junction = { x: (x1 + x2) / 2, y: bottom + ARC_DROP / 2 };
-      line.d = `M${x1} ${bottom}Q${(x1 + x2) / 2} ${bottom + ARC_DROP} ${x2} ${bottom}`;
+      // partners with someone between them, or a partner moved off the row: a shallow arc under the cards
+      const x1 = l.x + CARD_W / 2, x2 = r.x + CARD_W / 2, y1 = l.y + CARD_H, y2 = r.y + CARD_H, bottom = Math.max(y1, y2);
+      // the middle of the curve, where children hang from and the "ended" slash sits
+      line.junction = { x: (x1 + x2) / 2, y: 0.25 * y1 + 0.5 * (bottom + ARC_DROP) + 0.25 * y2 };
+      line.d = `M${x1} ${y1}Q${(x1 + x2) / 2} ${bottom + ARC_DROP} ${x2} ${y2}`;
     }
   }
 
@@ -266,51 +319,47 @@ export function layoutFamily(graph: FamilyGraph): FamilyLayout {
         const line = lines.get(pairKey(ls[i].parent_id, ls[j].parent_id));
         if (!line) continue;
         used.add(ls[i].id); used.add(ls[j].id);
-        const rowBottom = people.get(ls[i].parent_id)!.y + CARD_H;
-        edges.push(makeEdge(g, unitName, unitOf, [ls[i], ls[j]], line.junction, rowBottom, child, line.junction.y));
+        // children hang from the lower of the two partners' cards, so the drop never starts above a card
+        const rowBottom = Math.max(people.get(ls[i].parent_id)!.y, people.get(ls[j].parent_id)!.y) + CARD_H;
+        const rerouted = [ls[i].parent_id, ls[j].parent_id, childId].some((id) => shifted.has(id));
+        edges.push(makeEdge(g, unitName, unitOf, [ls[i], ls[j]], line.junction, rowBottom, child, line.junction.y, shiftX, rerouted));
       }
     }
     for (const l of ls) {
       if (used.has(l.id)) continue;
       const p = people.get(l.parent_id)!;
-      edges.push(makeEdge(g, unitName, unitOf, [l], { x: p.x + CARD_W / 2, y: p.y + CARD_H }, p.y + CARD_H, child, p.y + CARD_H));
+      const rerouted = shifted.has(l.parent_id) || shifted.has(childId);
+      edges.push(makeEdge(g, unitName, unitOf, [l], { x: p.x + CARD_W / 2, y: p.y + CARD_H }, p.y + CARD_H, child, p.y + CARD_H, shiftX, rerouted));
     }
   }
 
   const all = [...people.values()];
-  const width = Math.max(...all.map((p) => p.x + p.w)) + MARGIN;
   const hasArc = [...lines.values()].some((l) => !l.adjacent);
-  const height = Math.max(...all.map((p) => p.y + p.h)) + MARGIN + (hasArc ? ARC_DROP : 0);
-  const minX = Math.min(...all.map((p) => p.x));
-  // Shift so the drawing starts at the margin (dagre already includes it; this guards the arcs).
-  const dx = minX < MARGIN ? MARGIN - minX : 0;
-  if (dx) {
-    for (const p of all) p.x += dx;
-    for (const l of lines.values()) { l.d = shiftPath(l.d, dx); l.junction.x += dx; }
-    for (const e of edges) { e.d = shiftPath(e.d, dx); if (e.label) e.label.x += dx; }
-  }
+  const x0 = Math.min(0, Math.min(...all.map((p) => p.x)) - MARGIN), y0 = Math.min(0, Math.min(...all.map((p) => p.y)) - MARGIN);
+  const right = Math.max(...all.map((p) => p.x + p.w)) + MARGIN;
+  const bottom = Math.max(...all.map((p) => p.y + p.h)) + MARGIN + (hasArc ? ARC_DROP : 0);
   return {
-    width: width + dx, height,
+    x: x0, y: y0, width: right - x0, height: bottom - y0,
     people: all, partnerLines: [...lines.values()], parentEdges: edges
   };
 }
 
 function makeEdge(
   g: DagreGraph, unitName: (u: number) => string, unitOf: Map<string, number>, ls: FamilyLink[],
-  from: { x: number; y: number }, rowBottom: number, child: PlacedPerson, startY: number
+  from: { x: number; y: number }, rowBottom: number, child: PlacedPerson, startY: number, shiftX: number, rerouted: boolean
 ): ParentEdge {
   const tx = child.x + CARD_W / 2, ty = child.y;
   const kind = ls[0].kind;
   let d: string;
   const gap = ty - rowBottom;
   if (gap < 8) {
-    // not below its parent (data oddities): a plain line is the honest fallback
+    // not below its parent (data oddities, or a card dragged above its parent): a plain line is the honest fallback
     d = `M${from.x} ${startY}L${tx} ${ty}`;
-  } else if (gap > RANK_SEP * 1.6) {
+  } else if (gap > RANK_SEP * 1.6 && !rerouted) {
     // skips a generation: follow the layout's own route around the cards in between
     const pts = g.edge(unitName(unitOf.get(ls[0].parent_id)!), unitName(unitOf.get(ls[0].child_id)!))?.points;
     const mid = (pts ?? []).slice(1, -1);
-    d = `M${from.x} ${startY}` + mid.map((p: DagrePoint) => `L${p.x} ${p.y}`).join('') + `L${tx} ${ty}`;
+    d = `M${from.x} ${startY}` + mid.map((p: DagrePoint) => `L${p.x + shiftX} ${p.y}`).join('') + `L${tx} ${ty}`;
     if (!mid.length) d = busPath(from.x, startY, rowBottom, tx, ty);
   } else {
     d = busPath(from.x, startY, rowBottom, tx, ty);
@@ -425,7 +474,7 @@ const escapeXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').
  * an opaque background, an explicit size, a title and description, and nothing interactive left over.
  */
 export function standaloneSvg(
-  markup: string, size: { width: number; height: number }, opts: { title: string; description: string; background: string; resolve: (name: string) => string | undefined }
+  markup: string, size: { width: number; height: number; x?: number; y?: number }, opts: { title: string; description: string; background: string; resolve: (name: string) => string | undefined }
 ): string {
   let body = inlineCssVars(markup, opts.resolve);
   body = body.replace(/\s(?:tabindex|data-[\w-]+|class)="[^"]*"/g, '');
@@ -435,12 +484,14 @@ export function standaloneSvg(
   if (!open) throw new Error('No SVG to export');
   const inner = body.slice(open.index! + open[0].length, body.lastIndexOf('</svg>'));
   const { width, height } = size;
+  // The drawing may start left of or above (0, 0) when cards were dragged out of the computed layout.
+  const x = Math.floor(size.x ?? 0), y = Math.floor(size.y ?? 0);
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${Math.ceil(width)}" height="${Math.ceil(height)}" ` +
-    `viewBox="0 0 ${Math.ceil(width)} ${Math.ceil(height)}" role="img" aria-labelledby="tree-title tree-desc">\n` +
+    `viewBox="${x} ${y} ${Math.ceil(width)} ${Math.ceil(height)}" role="img" aria-labelledby="tree-title tree-desc">\n` +
     `<title id="tree-title">${escapeXml(opts.title)}</title>\n<desc id="tree-desc">${escapeXml(opts.description)}</desc>\n` +
-    `<rect width="100%" height="100%" fill="${escapeXml(opts.background)}"/>` +
+    `<rect x="${x}" y="${y}" width="${Math.ceil(width)}" height="${Math.ceil(height)}" fill="${escapeXml(opts.background)}"/>` +
     inner + `\n</svg>\n`
   );
 }
