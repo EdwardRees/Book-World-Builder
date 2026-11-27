@@ -5,6 +5,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { evaluatePairs } from '$lib/themes/contrast';
 import { BUILTIN_THEMES, VARIABLE_NAMES } from '$lib/themes';
 import NumberField from './NumberField.svelte';
+import PaletteSuggest from './PaletteSuggest.svelte';
 import ColorField from './ColorField.svelte';
 import FontField from './FontField.svelte';
 import ContrastBadge from './ContrastBadge.svelte';
@@ -167,6 +168,57 @@ describe('NumberField', () => {
     mountNum({ value: '0.5rem' });
     expect(num().value).toBe('0.5rem');
     expect(rng().value).toBe('8');
+  });
+});
+
+describe('PaletteSuggest', () => {
+  const props = (over: Record<string, unknown> = {}) => ({ bg: light.variables['--bg'], fg: light.variables['--fg'], surface: light.variables['--surface'], accent: '#ffea00', onapply: vi.fn(), ...over });
+  const hex = () => document.querySelector<HTMLInputElement>('input[aria-label="Accent colour"]')!;
+  const apply = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Apply to draft') as HTMLButtonElement;
+
+  it('starts from the current accent, shows the derived colours for review, and applies nothing until asked', () => {
+    const p = props();
+    app = mount(PaletteSuggest, { target: document.body, props: p });
+    flushSync();
+    expect(hex().value).toBe('#ffea00');
+    expect([...document.querySelectorAll('[data-suggest]')].map((e) => e.getAttribute('data-suggest'))).toEqual(['--accent', '--accent-soft', '--m-character']);
+    expect(document.querySelector('[role=status]')!.textContent).toContain('adjusted');
+    expect(p.onapply).not.toHaveBeenCalled();
+  });
+  it('Apply sends the three variables, all passing AA on the page', () => {
+    const p = props();
+    app = mount(PaletteSuggest, { target: document.body, props: p });
+    flushSync();
+    apply().click();
+    const sent = p.onapply.mock.calls[0][0] as Record<string, string>;
+    expect(Object.keys(sent).sort()).toEqual(['--accent', '--accent-soft', '--m-character']);
+    expect(evaluatePairs({ ...light.variables, ...sent }).filter((r) => !r.pass)).toEqual([]);
+  });
+  it('typing a new colour updates the suggestion; an unreadable colour shows a message and hides Apply', () => {
+    app = mount(PaletteSuggest, { target: document.body, props: props({ accent: '#7a4fd6' }) });
+    flushSync();
+    expect(document.querySelector('[role=status]')!.textContent).toContain('already meets');
+    type(hex(), '#2a9d8f');
+    expect(document.querySelector('[data-suggest="--accent"] code')!.textContent).toMatch(/^#[0-9a-f]{6}$/);
+    type(hex(), 'tomato');
+    expect(document.querySelector('[role=alert]')!.textContent).toContain('hex');
+    expect(hex().getAttribute('aria-invalid')).toBe('true');
+    expect(apply()).toBeUndefined();
+  });
+  it('explains when the page colours themselves are unreadable', () => {
+    app = mount(PaletteSuggest, { target: document.body, props: props({ bg: 'tomato' }) });
+    flushSync();
+    expect(document.querySelector('[role=alert]')!.textContent).toContain('Fix the page');
+    expect(apply()).toBeUndefined();
+  });
+  it('the swatch picker is a convenience for the same field', () => {
+    app = mount(PaletteSuggest, { target: document.body, props: props({ accent: '#7a4fd6' }) });
+    flushSync();
+    const sw = document.querySelector<HTMLInputElement>('input[type=color]')!;
+    sw.value = '#336699';
+    sw.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    expect(hex().value).toBe('#336699');
   });
 });
 

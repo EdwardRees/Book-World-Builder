@@ -143,6 +143,22 @@ describe('themes page: layout and preview', () => {
     expect(sent['--divider']).toBe('#445566');
     expect(Object.keys(sent).sort()).toEqual([...VARIABLE_NAMES].sort());
   });
+  it('"Suggest from accent" only fills the draft after Apply, and Revert undoes it', async () => {
+    await mountPage();
+    const hex = document.querySelector<HTMLInputElement>('input[aria-label="Accent colour"]')!;
+    type(hex, '#ffea00');
+    expect(field('--accent').value).toBe(light.variables['--accent']); // review only
+    expect(listText()).not.toContain('unsaved');
+    await click('Apply to draft');
+    expect(field('--accent').value).not.toBe(light.variables['--accent']);
+    expect(field('--accent').value).toMatch(/^#[0-9a-f]{6}$/);
+    expect(field('--m-character').value).toBe(field('--accent').value);
+    expect(listText()).toContain('unsaved');
+    expect(document.querySelector('section[aria-label="Contrast checks"] h3')!.textContent).toMatch(/all \d+ meet/);
+    expect(preview().style.getPropertyValue('--accent')).toBe(field('--accent').value);
+    await click('Revert');
+    expect(field('--accent').value).toBe(light.variables['--accent']);
+  });
   it('drafts are kept per theme when switching', async () => {
     await mountPage([{ id: 'sepia', name: 'Sepia', variables: sepiaVars }]);
     type(field('--bg'), '#102030');

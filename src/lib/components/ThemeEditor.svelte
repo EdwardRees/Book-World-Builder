@@ -7,12 +7,19 @@
   import FontField from './FontField.svelte';
   import NumberField from './NumberField.svelte';
 
-  let { draft, errors, results, onedit }: {
+  import PaletteSuggest from './PaletteSuggest.svelte';
+
+  let { draft, errors, results, onedit, onsuggest }: {
     draft: Draft; errors: Record<string, string>; results: PairResult[]; onedit: (variable: string, value: string) => void;
+    /** Fills several draft fields at once (the accent suggestion). Omit to hide the helper. */
+    onsuggest?: (variables: Record<string, string>) => void;
   } = $props();
 </script>
 
 <div class="groups">
+  {#if onsuggest}
+    <PaletteSuggest bg={draft.variables['--bg']} fg={draft.variables['--fg']} surface={draft.variables['--surface']} accent={draft.variables['--accent']} onapply={onsuggest} />
+  {/if}
   {#each GROUPS as g (g.id)}
     {@const bad = g.vars.filter((v) => errors[v]).length}
     <details open={g.open || bad > 0}>

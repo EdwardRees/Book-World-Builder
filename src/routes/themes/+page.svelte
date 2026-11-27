@@ -71,6 +71,10 @@
   function edit(variable: string, value: string) {
     setDraft({ name: draft.name, variables: { ...draft.variables, [variable]: value } });
   }
+  function suggest(vars: Record<string, string>) {
+    setDraft({ name: draft.name, variables: { ...draft.variables, ...vars } });
+    status = 'Suggested colours filled in. Review them, then Save; Revert undoes this.';
+  }
   function cleanVars(d: Draft): Record<string, string> {
     const out: Record<string, string> = {};
     for (const n of VARIABLE_NAMES) out[n] = d.variables[n].trim();
@@ -275,7 +279,7 @@
         <p class="ok" role="status">{status}</p>
       </section>
 
-      {#key selected.id}<ThemeEditor {draft} {errors} {results} onedit={edit} />{/key}
+      {#key selected.id}<ThemeEditor {draft} {errors} {results} onedit={edit} onsuggest={suggest} />{/key}
     </div>
 
     <div class="right">
