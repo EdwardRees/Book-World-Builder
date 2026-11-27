@@ -467,6 +467,11 @@ export interface BoardUpdate { name?: string; view_cx?: number; view_cy?: number
 export interface ItemMove { id: string; x: number; y: number }
 export interface EntryBoardRef { id: string; name: string }
 
+// ---- Draggable graph and family tree (manual node positions, keyed by entry id) ----
+export type LayoutView = 'graph' | 'family';
+/** Graph: the pinned position. Family: an offset added to the computed position. */
+export interface NodePosition { node_key: string; x: number; y: number }
+
 // ---- Per-book entry state and the series bible ----
 /** Limits enforced in Rust; mirrored here for maxlength attributes. */
 export const BOOK_STATE_LIMITS = { role: 60, status: 60, summary: 5000 } as const;

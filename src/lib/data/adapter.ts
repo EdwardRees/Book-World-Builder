@@ -9,7 +9,7 @@ import type {
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
   EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate,
   PinInput, PinUpdate, RegionInput, RegionUpdate,
-  BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove,
+  BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, LayoutView, NodePosition,
   BookEntryState, BookState, SeriesBible,
   CharacterKnowledge, Fact, FactEdit, FactKnowers, IronyGap, Knowledge, KnowledgeEdit,
   CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
@@ -235,6 +235,14 @@ export interface DataAdapter {
   deleteBoardLink(id: string): Promise<void>;
   /** Boards that show the entry as a card. */
   boardsForEntry(entryId: string): Promise<EntryBoardRef[]>;
+
+  // ---- Graph and family tree layouts ----
+  /** Saved node positions of a view: pinned positions (graph) or offsets from the computed layout (family). */
+  listViewLayout(worldId: string, view: LayoutView): Promise<NodePosition[]>;
+  /** Inserts or replaces positions, all or nothing. Keys are entry ids of the world. */
+  saveViewLayout(worldId: string, view: LayoutView, positions: NodePosition[]): Promise<void>;
+  /** Deletes every saved position of the view; resolves with how many were removed. */
+  resetViewLayout(worldId: string, view: LayoutView): Promise<number>;
 
   // ---- Per-book entry state and the series bible ----
   /** One entry's states, in story order of the books. */
