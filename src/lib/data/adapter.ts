@@ -9,7 +9,7 @@ import type {
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
   EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate,
   PinInput, PinUpdate, RegionInput, RegionUpdate,
-  BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardLink, BoardLinkRestore, BoardRecord, BoardRestored, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, LayoutView, NodePosition,
+  BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardLink, BoardLinkRestore, BoardRecord, BoardRestored, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, LinkDirection, LayoutView, NodePosition,
   BookEntryState, BookState, SeriesBible,
   CharacterKnowledge, Fact, FactEdit, FactKnowers, IronyGap, Knowledge, KnowledgeEdit,
   CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
@@ -237,8 +237,10 @@ export interface DataAdapter {
    */
   restoreBoardItems(boardId: string, items: BoardItemRestore[], links: BoardLinkRestore[]): Promise<BoardRestored>;
   /** Two different items of the board, once per pair (either direction). */
-  createBoardLink(boardId: string, fromItemId: string, toItemId: string, label?: string | null): Promise<BoardLink>;
+  createBoardLink(boardId: string, fromItemId: string, toItemId: string, label?: string | null, direction?: LinkDirection): Promise<BoardLink>;
   updateBoardLink(id: string, label: string | null): Promise<BoardLink>;
+  /** Arrowheads: none, towards the connector's `to` item (forward), towards its `from` item (back) or both. */
+  setBoardLinkDirection(id: string, direction: LinkDirection): Promise<BoardLink>;
   deleteBoardLink(id: string): Promise<void>;
   /** Boards that show the entry as a card. */
   boardsForEntry(entryId: string): Promise<EntryBoardRef[]>;

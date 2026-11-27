@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  LARGE_STEP, MAX_COORD, MAX_ZOOM, MIN_SIZE, MIN_ZOOM, SMALL_STEP, arrowDelta, boardToScreen, boundsOf, clampSize, clampView,
-  connectTargets, createMoveQueue, debounced, describeLink, fitView, itemLabel, itemTitle, linkEndpoints, nextFront, nudge,
+  LARGE_STEP, LINK_DIRECTIONS, MAX_COORD, MAX_ZOOM, MIN_SIZE, MIN_ZOOM, SMALL_STEP, arrowDelta, arrowheads, boardToScreen, boundsOf, clampSize, clampView,
+  connectTargets, createMoveQueue, debounced, describeLink, directionChoices, directionOf, directionSentence, fitView, itemLabel, itemTitle, linkEndpoints, nextFront, nudge,
   panByFraction, panByPixels, parseNumber, placeNew, readingOrder, safeColor, screenToBoard, viewOf, viewTransform, visibleRect, zoomAt
 } from './boards';
-import type { BoardItem, BoardLink } from './types';
+import type { BoardItem, BoardLink, LinkDirection } from './types';
 
 const item = (id: string, over: Partial<BoardItem> = {}): BoardItem => ({
   id, board_id: 'b', kind: 'note', x: 0, y: 0, width: 100, height: 50, z: 0, text: id, color: null, entry_id: null, entry_name: null,
   entry_type: null, entry_slug: null, entry_summary: null, asset_id: null, asset_alt: null, asset_width: null, asset_height: null, ...over
 });
-const link = (id: string, from: string, to: string, label: string | null = null): BoardLink => ({ id, board_id: 'b', from_item_id: from, to_item_id: to, label });
+const link = (id: string, from: string, to: string, label: string | null = null, direction: LinkDirection = 'forward'): BoardLink => ({ id, board_id: 'b', from_item_id: from, to_item_id: to, label, direction });
 const size = { width: 800, height: 600 };
 
 describe('view geometry', () => {
@@ -123,6 +123,41 @@ describe('placing and naming', () => {
     const items = [item('a', { text: 'Alpha' }), item('b', { text: 'Beta' })];
     expect(describeLink(link('l', 'a', 'b', 'rivals'), items)).toBe('Alpha → Beta (rivals)');
     expect(describeLink(link('l', 'a', 'zz'), items)).toBe('Alpha → Deleted item');
+  });
+  it('shows the arrowheads in the description of a connector: a dash for a plain line', () => {
+    const items = [item('a', { text: 'Alpha' }), item('b', { text: 'Beta' })];
+    expect(describeLink(link('l', 'a', 'b', null, 'none'), items)).toBe('Alpha — Beta');
+    expect(describeLink(link('l', 'a', 'b', null, 'back'), items)).toBe('Alpha ← Beta');
+    expect(describeLink(link('l', 'a', 'b', 'x', 'both'), items)).toBe('Alpha ↔ Beta (x)');
+    const old = { ...link('l', 'a', 'b'), direction: undefined } as unknown as BoardLink; // from before arrowheads existed
+    expect(describeLink(old, items)).toBe('Alpha — Beta');
+    expect(directionOf(old)).toBe('none');
+    expect(directionOf({ direction: 'sideways' as LinkDirection })).toBe('none');
+  });
+  it('names the arrowhead choices by the items they point at, and speaks them', () => {
+    expect(directionChoices('Alpha', 'Beta')).toEqual([
+      { value: 'none', label: 'No arrowheads' }, { value: 'forward', label: 'Arrow towards Beta' },
+      { value: 'back', label: 'Arrow towards Alpha' }, { value: 'both', label: 'Arrows at both ends' }
+    ]);
+    expect(LINK_DIRECTIONS).toEqual(['none', 'forward', 'back', 'both']);
+    expect(directionSentence('forward', 'Alpha', 'Beta')).toBe('Arrow towards Beta');
+    expect(directionSentence('back', 'Alpha', 'Beta')).toBe('Arrow towards Alpha');
+    expect(directionSentence('both', 'Alpha', 'Beta')).toBe('Arrows at both ends');
+    expect(directionSentence('none', 'Alpha', 'Beta')).toBe('No arrowheads');
+  });
+  it('draws arrowheads at the ends the direction names, pointing along the line', () => {
+    const ep = { x1: 0, y1: 0, x2: 100, y2: 0 };
+    expect(arrowheads(ep, 'none', 10)).toEqual([]);
+    expect(arrowheads(ep, 'forward', 10)).toEqual(['100,0 90,4.5 90,-4.5']);
+    expect(arrowheads(ep, 'back', 10)).toEqual(['0,0 10,-4.5 10,4.5']);
+    expect(arrowheads(ep, 'both', 10)).toHaveLength(2);
+    // Vertical and diagonal lines turn the head with the line.
+    expect(arrowheads({ x1: 0, y1: 0, x2: 0, y2: 100 }, 'forward', 10)).toEqual(['0,100 -4.5,90 4.5,90']);
+    const diag = arrowheads({ x1: 0, y1: 0, x2: 60, y2: 80 }, 'forward', 10)[0].split(' ');
+    expect(diag[0]).toBe('60,80');
+    // A line too short to hold a head, or one with no length, gets none (and no NaN).
+    expect(arrowheads({ x1: 0, y1: 0, x2: 12, y2: 0 }, 'both', 10)).toEqual([]);
+    expect(arrowheads({ x1: 5, y1: 5, x2: 5, y2: 5 }, 'both', 10)).toEqual([]);
   });
   it('only maps known colour names to a fill', () => {
     expect(safeColor('blue')).toBe('#cfe3fa');

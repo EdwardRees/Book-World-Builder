@@ -291,7 +291,7 @@ fn as_restore(i: &BoardItem) -> BoardItemRestore {
 }
 
 fn link_restore(l: &BoardLink) -> BoardLinkRestore {
-    BoardLinkRestore { id: l.id.clone(), from_item_id: l.from_item_id.clone(), to_item_id: l.to_item_id.clone(), label: l.label.clone() }
+    BoardLinkRestore { id: l.id.clone(), from_item_id: l.from_item_id.clone(), to_item_id: l.to_item_id.clone(), label: l.label.clone(), direction: Some(l.direction.clone()) }
 }
 
 #[test]
@@ -385,13 +385,13 @@ fn restore_is_validated_like_a_new_item_and_all_or_nothing() {
     assert!(err(restore_items(&c, &b.id, &[snapshot], &[])).contains("not found"));
 
     // A connector to an item that is not on the board rejects the items restored before it.
-    let dangling = BoardLinkRestore { id: "link-1".into(), from_item_id: "good-1".into(), to_item_id: foreign.id.clone(), label: None };
+    let dangling = BoardLinkRestore { id: "link-1".into(), from_item_id: "good-1".into(), to_item_id: foreign.id.clone(), label: None, direction: None };
     assert!(err(restore_items(&c, &b.id, &[ok.clone()], &[dangling])).contains("on this board"));
     assert_eq!(get_board(&c, &b.id).unwrap().items.len(), 1, "rolled back");
     // A duplicate pair is refused too, in either direction.
     let a2 = create_item(&c, &b.id, note(1.0, 1.0, "b")).unwrap();
     create_link(&c, &b.id, &a.id, &a2.id, None).unwrap();
-    let again = BoardLinkRestore { id: "link-2".into(), from_item_id: a2.id.clone(), to_item_id: a.id.clone(), label: None };
+    let again = BoardLinkRestore { id: "link-2".into(), from_item_id: a2.id.clone(), to_item_id: a.id.clone(), label: None, direction: None };
     assert!(err(restore_items(&c, &b.id, &[], &[again])).contains("already connected"));
     // The cap on a board still holds for restored items.
     let many: Vec<BoardItemRestore> = (0..1001).map(|i| BoardItemRestore { id: format!("m{i}"), ..ok.clone() }).collect();
@@ -414,6 +414,67 @@ fn restored_items_count_against_the_item_limit() {
     }
     let one = BoardItemRestore { id: "extra".into(), kind: "note".into(), x: 0.0, y: 0.0, width: 50.0, height: 50.0, z: 0, text: None, color: None, entry_id: None, asset_id: None };
     assert!(err(restore_items(&c, &b.id, &[one], &[])).contains("at most"));
+}
+
+#[test]
+fn connectors_have_optional_arrowheads_that_are_validated() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let a = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    let a2 = create_item(&c, &b.id, note(1.0, 1.0, "b")).unwrap();
+    let a3 = create_item(&c, &b.id, note(2.0, 2.0, "c")).unwrap();
+    let a4 = create_item(&c, &b.id, note(3.0, 3.0, "d")).unwrap();
+    // The default is a plain line, so connectors made the old way look as they did.
+    let plain = create_link(&c, &b.id, &a.id, &a2.id, None).unwrap();
+    assert_eq!(plain.direction, "none");
+    let fwd = create_link_with_direction(&c, &b.id, &a.id, &a3.id, None, Some("forward".into())).unwrap();
+    assert_eq!(fwd.direction, "forward");
+    let both = create_link_with_direction(&c, &b.id, &a.id, &a4.id, None, Some("  BOTH ".into())).unwrap();
+    assert_eq!(both.direction, "both", "trimmed and case-insensitive");
+    let blank = create_link_with_direction(&c, &b.id, &a2.id, &a3.id, None, Some("".into())).unwrap();
+    assert_eq!(blank.direction, "none");
+    let omitted = create_link_with_direction(&c, &b.id, &a2.id, &a4.id, None, None).unwrap();
+    assert_eq!(omitted.direction, "none");
+    assert!(err(create_link_with_direction(&c, &b.id, &a3.id, &a4.id, None, Some("sideways".into()))).contains("Arrowheads must be one of"));
+    assert_eq!(get_board(&c, &b.id).unwrap().links.len(), 5, "the refused one was not created");
+
+    for d in ["back", "both", "forward", "none"] {
+        assert_eq!(set_link_direction(&c, &plain.id, d).unwrap().direction, d);
+    }
+    assert_eq!(set_link_direction(&c, &plain.id, "Back").unwrap().direction, "back");
+    assert!(err(set_link_direction(&c, &plain.id, "sideways")).contains("Arrowheads"));
+    assert!(err(set_link_direction(&c, &plain.id, "'; DROP TABLE board_links; --")).contains("Arrowheads"));
+    assert_eq!(get_link(&c, &plain.id).unwrap().direction, "back", "a refused change leaves it as it was");
+    assert!(err(set_link_direction(&c, "nope", "none")).contains("not found"));
+    // Changing the label keeps the arrowheads, and the arrowheads are part of what the board returns.
+    assert_eq!(update_link_label(&c, &plain.id, Some("x".into())).unwrap().direction, "back");
+    let d = get_board(&c, &b.id).unwrap();
+    assert_eq!(d.links.iter().map(|l| l.direction.as_str()).collect::<Vec<_>>(), ["back", "forward", "both", "none", "none"]);
+    // The schema refuses a stray value even if Rust is bypassed.
+    assert!(c.execute("UPDATE board_links SET direction='up' WHERE id=?1", [&plain.id]).is_err());
+}
+
+#[test]
+fn restoring_a_connector_keeps_its_arrowheads() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let a = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    let a2 = create_item(&c, &b.id, note(1.0, 1.0, "b")).unwrap();
+    let l = create_link_with_direction(&c, &b.id, &a.id, &a2.id, Some("x".into()), Some("back".into())).unwrap();
+    let before = get_board(&c, &b.id).unwrap();
+    delete_items(&c, &b.id, &[a.id.clone()]).unwrap();
+    let items: Vec<BoardItemRestore> = before.items.iter().filter(|i| i.id == a.id).map(as_restore).collect();
+    let back = restore_items(&c, &b.id, &items, &[link_restore(&l)]).unwrap();
+    assert_eq!(back.links[0].direction, "back");
+    assert_eq!(get_board(&c, &b.id).unwrap().links, before.links);
+    // A restore without a direction (an older caller) is a plain line; a bad one is refused and rolls everything back.
+    delete_link(&c, &l.id).unwrap();
+    let json: BoardLinkRestore = serde_json::from_str(&format!(r#"{{"id":"{}","from_item_id":"{}","to_item_id":"{}","label":null}}"#, l.id, a.id, a2.id)).unwrap();
+    assert_eq!(restore_items(&c, &b.id, &[], &[json]).unwrap().links[0].direction, "none");
+    delete_link(&c, &l.id).unwrap();
+    let bad = BoardLinkRestore { direction: Some("diagonal".into()), ..link_restore(&l) };
+    assert!(err(restore_items(&c, &b.id, &[], &[bad])).contains("Arrowheads"));
+    assert!(get_board(&c, &b.id).unwrap().links.is_empty());
 }
 
 #[test]

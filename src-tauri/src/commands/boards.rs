@@ -20,6 +20,7 @@ const MAX_LABEL: usize = 120;
 const MAX_ITEMS: i64 = 2000;
 const MAX_BATCH: usize = 1000;
 pub const KINDS: &[&str] = &["note", "entry", "image"];
+pub const DIRECTIONS: &[&str] = &["none", "forward", "back", "both"];
 pub const COLORS: &[&str] = &["yellow", "green", "blue", "pink", "orange", "purple", "gray", "white"];
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -84,6 +85,8 @@ pub struct BoardLink {
     pub from_item_id: String,
     pub to_item_id: String,
     pub label: Option<String>,
+    /// Arrowheads, read from the `from` item to the `to` item: "none", "forward" (at `to`), "back" (at `from`) or "both".
+    pub direction: String,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -158,6 +161,9 @@ pub struct BoardLinkRestore {
     pub from_item_id: String,
     pub to_item_id: String,
     pub label: Option<String>,
+    /// Omitted means "none".
+    #[serde(default)]
+    pub direction: Option<String>,
 }
 
 /// What `restore_items` put back, as the UI draws it (entry and image details joined in again).
@@ -361,7 +367,7 @@ pub fn get_board(conn: &Connection, id: &str) -> DbResult<BoardDetail> {
         .query_map([id], row_item)?
         .collect::<Result<_, _>>()?;
     let links = conn
-        .prepare("SELECT id, board_id, from_item_id, to_item_id, label FROM board_links WHERE board_id=?1 ORDER BY rowid")?
+        .prepare(&format!("SELECT {LINK_COLS} FROM board_links WHERE board_id=?1 ORDER BY rowid"))?
         .query_map([id], row_link)?
         .collect::<Result<_, _>>()?;
     Ok(BoardDetail { board, items, links })
@@ -604,7 +610,7 @@ pub fn restore_items(conn: &Connection, board_id: &str, items: &[BoardItemRestor
         if used > 0 {
             return Err(DbError::Invalid("That connector already exists.".into()));
         }
-        done.links.push(insert_link(&tx, board_id, Some(&l.id), &l.from_item_id, &l.to_item_id, l.label.clone())?);
+        done.links.push(insert_link(&tx, board_id, Some(&l.id), &l.from_item_id, &l.to_item_id, l.label.clone(), l.direction.as_deref())?);
     }
     tx.commit()?;
     Ok(done)
@@ -614,23 +620,43 @@ pub fn restore_items(conn: &Connection, board_id: &str, items: &[BoardItemRestor
 // Connectors
 // ---------------------------------------------------------------
 
+const LINK_COLS: &str = "id, board_id, from_item_id, to_item_id, label, direction";
+
 fn row_link(r: &rusqlite::Row) -> rusqlite::Result<BoardLink> {
-    Ok(BoardLink { id: r.get(0)?, board_id: r.get(1)?, from_item_id: r.get(2)?, to_item_id: r.get(3)?, label: r.get(4)? })
+    Ok(BoardLink { id: r.get(0)?, board_id: r.get(1)?, from_item_id: r.get(2)?, to_item_id: r.get(3)?, label: r.get(4)?, direction: r.get(5)? })
 }
 
 fn get_link(conn: &Connection, id: &str) -> DbResult<BoardLink> {
-    conn.query_row("SELECT id, board_id, from_item_id, to_item_id, label FROM board_links WHERE id=?1", [id], row_link)
+    conn.query_row(&format!("SELECT {LINK_COLS} FROM board_links WHERE id=?1"), [id], row_link)
         .optional()?
         .ok_or_else(|| DbError::NotFound(format!("connector {id}")))
 }
 
+/// A direction name, or "none" when it is omitted or blank. Anything else outside the list is refused.
+fn clean_direction(d: Option<&str>) -> DbResult<String> {
+    let t = d.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).unwrap_or_else(|| "none".into());
+    if DIRECTIONS.contains(&t.as_str()) {
+        Ok(t)
+    } else {
+        Err(DbError::Invalid(format!("Arrowheads must be one of: {}.", DIRECTIONS.join(", "))))
+    }
+}
+
+/// A plain connector (no arrowheads); the command goes through `create_link_with_direction`.
+#[cfg(test)]
 pub fn create_link(conn: &Connection, board_id: &str, from: &str, to: &str, label: Option<String>) -> DbResult<BoardLink> {
-    insert_link(conn, board_id, None, from, to, label)
+    insert_link(conn, board_id, None, from, to, label, None)
+}
+
+/// Like `create_link`, with the arrowheads chosen at creation (omitted means none).
+pub fn create_link_with_direction(conn: &Connection, board_id: &str, from: &str, to: &str, label: Option<String>, direction: Option<String>) -> DbResult<BoardLink> {
+    insert_link(conn, board_id, None, from, to, label, direction.as_deref())
 }
 
 /// The shared insert behind `create_link` and `restore_items` (which passes the id the connector had).
-fn insert_link(conn: &Connection, board_id: &str, restore_id: Option<&str>, from: &str, to: &str, label: Option<String>) -> DbResult<BoardLink> {
+fn insert_link(conn: &Connection, board_id: &str, restore_id: Option<&str>, from: &str, to: &str, label: Option<String>, direction: Option<&str>) -> DbResult<BoardLink> {
     board_world(conn, board_id)?;
+    let direction = clean_direction(direction)?;
     if from == to {
         return Err(DbError::Invalid("An item can't be connected to itself.".into()));
     }
@@ -654,11 +680,20 @@ fn insert_link(conn: &Connection, board_id: &str, restore_id: Option<&str>, from
     };
     let id = restore_id.map(str::to_string).unwrap_or_else(new_id);
     conn.execute(
-        "INSERT INTO board_links (id, board_id, from_item_id, to_item_id, label, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
-        params![id, board_id, from, to, label, now()],
+        "INSERT INTO board_links (id, board_id, from_item_id, to_item_id, label, direction, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![id, board_id, from, to, label, direction, now()],
     )?;
     touch(conn, board_id)?;
     get_link(conn, &id)
+}
+
+/// Sets a connector's arrowheads: "none", "forward" (towards its `to` item), "back" (towards `from`) or "both".
+pub fn set_link_direction(conn: &Connection, id: &str, direction: &str) -> DbResult<BoardLink> {
+    let cur = get_link(conn, id)?;
+    let direction = clean_direction(Some(direction))?;
+    conn.execute("UPDATE board_links SET direction=?1 WHERE id=?2", params![direction, id])?;
+    touch(conn, &cur.board_id)?;
+    get_link(conn, id)
 }
 
 /// Sets or clears (null or blank) a connector's label.

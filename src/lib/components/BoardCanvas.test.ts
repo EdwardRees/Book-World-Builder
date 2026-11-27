@@ -16,7 +16,7 @@ const items: BoardItem[] = [
   item('c', { x: 0, y: 200, kind: 'entry', entry_id: 'e1', entry_name: 'Aria', entry_type: 'character', entry_slug: 'aria', entry_summary: 'A queen', color: null }),
   item('d', { x: 300, y: 200, kind: 'image', asset_id: 'as', asset_alt: 'A map', text: null, z: 2 })
 ];
-const links: BoardLink[] = [{ id: 'l1', board_id: 'b', from_item_id: 'a', to_item_id: 'b', label: 'rivals' }];
+const links: BoardLink[] = [{ id: 'l1', board_id: 'b', from_item_id: 'a', to_item_id: 'b', label: 'rivals', direction: 'none' }];
 
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 
@@ -68,6 +68,20 @@ describe('BoardCanvas', () => {
     expect(document.querySelector('.link-label')!.textContent).toBe('rivals');
     expect(document.querySelector('[role=application]')!.getAttribute('aria-label')).toContain('Tab moves between items');
     expect(el('d').style.zIndex).toBe('3');
+  });
+
+  it('draws an arrowhead at the end the direction names, none for a plain line, decoratively', () => {
+    setup({ links: [{ ...links[0], direction: 'forward' }] });
+    expect(document.querySelectorAll('svg.links polygon')).toHaveLength(1);
+    expect(document.querySelector('svg.links')!.getAttribute('aria-hidden')).toBe('true');
+    // The head's tip is on the edge of the target item (b starts at x = 300, the line leaves a at x = 100).
+    expect(document.querySelector('svg.links polygon')!.getAttribute('points')!.startsWith('300,25')).toBe(true);
+    unmount(app!); app = undefined; document.body.innerHTML = '';
+    setup({ links: [{ ...links[0], direction: 'both' }] });
+    expect(document.querySelectorAll('svg.links polygon')).toHaveLength(2);
+    unmount(app!); app = undefined; document.body.innerHTML = '';
+    setup();
+    expect(document.querySelectorAll('svg.links polygon')).toHaveLength(0);
   });
 
   it('has a single tab stop, on the first item in reading order until something is selected', () => {

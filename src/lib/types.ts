@@ -452,7 +452,9 @@ export interface BoardItem {
   entry_summary: string | null;
   asset_id: string | null; asset_alt: string | null; asset_width: number | null; asset_height: number | null;
 }
-export interface BoardLink { id: string; board_id: string; from_item_id: string; to_item_id: string; label: string | null }
+/** Arrowheads of a connector, read from its `from` item to its `to` item: none, at the `to` end, at the `from` end, or both. */
+export type LinkDirection = 'none' | 'forward' | 'back' | 'both';
+export interface BoardLink { id: string; board_id: string; from_item_id: string; to_item_id: string; label: string | null; direction: LinkDirection }
 /** Items come back in stacking order, back to front. */
 export interface BoardDetail { board: BoardRecord; items: BoardItem[]; links: BoardLink[] }
 export interface BoardItemInput {
@@ -468,7 +470,7 @@ export interface BoardItemRestore {
   id: string; kind: BoardItemKind; x: number; y: number; width: number; height: number; z: number;
   text: string | null; color: BoardColor | null; entry_id: string | null; asset_id: string | null;
 }
-export interface BoardLinkRestore { id: string; from_item_id: string; to_item_id: string; label: string | null }
+export interface BoardLinkRestore { id: string; from_item_id: string; to_item_id: string; label: string | null; direction?: LinkDirection }
 export interface BoardRestored { items: BoardItem[]; links: BoardLink[] }
 export interface BoardUpdate { name?: string; view_cx?: number; view_cy?: number; view_zoom?: number }
 /** A position change; a resize also carries the new size. */

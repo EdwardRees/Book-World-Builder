@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
-import type { BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardLinkRestore } from '$lib/types';
+import type { BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardLinkRestore, LinkDirection } from '$lib/types';
 
 const mk = (id: string, over: Partial<BoardItem> = {}): BoardItem => ({
   id, board_id: 'b1', kind: 'note', x: 0, y: 0, width: 200, height: 160, z: 0, text: id, color: 'yellow', entry_id: null, entry_name: null,
@@ -24,7 +24,8 @@ const api = vi.hoisted(() => ({
     items: items.map((i) => mk(i.id, { ...i, entry_name: i.entry_id ? 'Aria' : null, entry_slug: i.entry_id ? 'aria' : null, entry_type: i.entry_id ? ('character' as const) : null })),
     links: links.map((l) => ({ ...l, board_id: b }))
   })),
-  createBoardLink: vi.fn(async (b: string, from: string, to: string, label: string | null) => ({ id: 'ln', board_id: b, from_item_id: from, to_item_id: to, label })),
+  createBoardLink: vi.fn(async (b: string, from: string, to: string, label: string | null, direction: LinkDirection = 'none') => ({ id: 'ln', board_id: b, from_item_id: from, to_item_id: to, label, direction })),
+  setBoardLinkDirection: vi.fn(async (id: string, direction: LinkDirection) => ({ id, board_id: 'b1', from_item_id: 'a', to_item_id: 'b', label: null, direction })),
   updateBoardLink: vi.fn(),
   deleteBoardLink: vi.fn(async () => {}),
   getSetting: vi.fn(async (_k: string): Promise<string | null> => null),
@@ -210,7 +211,7 @@ describe('boards page', () => {
 
     it('Delete asks once for the group, then deletes it in one call with its connectors', async () => {
       detail.items.push(mk('c', { x: 800, text: 'Gamma' }));
-      detail.links = [{ id: 'l', board_id: 'b1', from_item_id: 'a', to_item_id: 'c', label: null }];
+      detail.links = [{ id: 'l', board_id: 'b1', from_item_id: 'a', to_item_id: 'c', label: null, direction: 'none' }];
       await open();
       item('a').focus();
       await settle();
@@ -271,6 +272,82 @@ describe('boards page', () => {
       button('Yes, delete').click();
       await settle();
       expect(document.querySelector('.inspector h2')!.textContent).toBe('Selected item');
+    });
+  });
+
+  describe('connector arrowheads', () => {
+    const select = (label: string, value: string) => {
+      const el = [...document.querySelectorAll('label')].find((l) => l.textContent!.trim().startsWith(label))!.querySelector('select')!;
+      el.value = value;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      flushSync();
+    };
+    const arrows = () => document.querySelectorAll('svg.links polygon').length;
+    const live = () => document.querySelector('[aria-live=polite]')!.textContent;
+    const withLink = (direction: LinkDirection) => { detail.links = [{ id: 'l', board_id: 'b1', from_item_id: 'a', to_item_id: 'b', label: null, direction }]; };
+
+    it('draws a head only where the direction says', async () => {
+      withLink('both');
+      await open();
+      expect(arrows()).toBe(2);
+    });
+
+    it('sets the arrowheads from the connection\'s form, announces it, and draws them', async () => {
+      withLink('none');
+      await open();
+      item('a').focus();
+      await settle();
+      expect(arrows()).toBe(0);
+      select('Arrowheads', 'forward');
+      await settle();
+      expect(api.setBoardLinkDirection).toHaveBeenCalledWith('l', 'forward');
+      expect(arrows()).toBe(1);
+      expect(live()).toBe('Arrow towards Beta between Alpha and Beta.');
+      select('Arrowheads', 'forward'); // unchanged: nothing is sent
+      await settle();
+      expect(api.setBoardLinkDirection).toHaveBeenCalledTimes(1);
+    });
+
+    it('a new connection can be made with arrowheads, and a plain one is sent as before', async () => {
+      await open();
+      item('a').focus();
+      await settle();
+      const sel = field('Connect to');
+      sel.value = 'b';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      flushSync();
+      select('Arrowheads', 'back');
+      button('Connect').click();
+      await settle();
+      expect(api.createBoardLink).toHaveBeenCalledWith('b1', 'a', 'b', null, 'back');
+      expect(arrows()).toBe(1);
+    });
+
+    it('undoes and redoes a change of arrowheads', async () => {
+      withLink('none');
+      await open();
+      item('a').focus();
+      await settle();
+      select('Arrowheads', 'both');
+      await settle();
+      expect(arrows()).toBe(2);
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+      await settle();
+      expect(api.setBoardLinkDirection).toHaveBeenLastCalledWith('l', 'none');
+      expect(arrows()).toBe(0);
+      expect(live()).toBe('Undid: Change arrowheads.');
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', ctrlKey: true, bubbles: true, cancelable: true }));
+      await settle();
+      expect(api.setBoardLinkDirection).toHaveBeenLastCalledWith('l', 'both');
+      expect(arrows()).toBe(2);
+    });
+
+    it('the list view shows the direction', async () => {
+      withLink('back');
+      await open();
+      button('List of items and connections').click();
+      flushSync();
+      expect(document.body.textContent).toContain('Alpha ← Beta');
     });
   });
 
@@ -438,7 +515,7 @@ describe('boards page', () => {
 
     it('undoes a delete by restoring the items and their connectors with the same ids and positions', async () => {
       detail.items = [mk('a', { text: 'Alpha', x: 7, y: 9, width: 321, height: 99, z: 4, color: null }), mk('b', { text: 'Beta', x: 400 })];
-      detail.links = [{ id: 'l', board_id: 'b1', from_item_id: 'a', to_item_id: 'b', label: 'rivals' }];
+      detail.links = [{ id: 'l', board_id: 'b1', from_item_id: 'a', to_item_id: 'b', label: 'rivals', direction: 'both' }];
       await open();
       item('a').focus();
       await settle();
@@ -454,7 +531,7 @@ describe('boards page', () => {
       const [boardId, items, links] = api.restoreBoardItems.mock.calls[0];
       expect(boardId).toBe('b1');
       expect(items).toEqual([{ id: 'a', kind: 'note', x: 7, y: 9, width: 321, height: 99, z: 4, text: 'Alpha', color: null, entry_id: null, asset_id: null }]);
-      expect(links).toEqual([{ id: 'l', from_item_id: 'a', to_item_id: 'b', label: 'rivals' }]);
+      expect(links).toEqual([{ id: 'l', from_item_id: 'a', to_item_id: 'b', label: 'rivals', direction: 'both' }]);
       expect(item('a').style.left).toBe('7px');
       expect(document.querySelectorAll('svg.links line')).toHaveLength(1);
       expect(live()).toBe('Undid: Delete Alpha.');
@@ -509,7 +586,7 @@ describe('boards page', () => {
       expect(document.querySelectorAll('svg.links line')).toHaveLength(0);
       ctrl('y');
       await settle();
-      expect(api.restoreBoardItems).toHaveBeenCalledWith('b1', [], [{ id: 'ln', from_item_id: 'a', to_item_id: 'b', label: null }]);
+      expect(api.restoreBoardItems).toHaveBeenCalledWith('b1', [], [{ id: 'ln', from_item_id: 'a', to_item_id: 'b', label: null, direction: 'none' }]);
       expect(document.querySelectorAll('svg.links line')).toHaveLength(1);
     });
 
@@ -607,7 +684,7 @@ describe('boards page', () => {
     expect(document.querySelectorAll('svg.links line')).toHaveLength(1);
     button('List of items and connections').click();
     flushSync();
-    expect(document.body.textContent).toContain('Alpha → Beta');
+    expect(document.body.textContent).toContain('Alpha — Beta');
     [...document.querySelectorAll('.list button')].find((b) => b.textContent!.startsWith('Disconnect'))!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await settle();
     expect(api.deleteBoardLink).toHaveBeenCalledWith('ln');
@@ -615,7 +692,7 @@ describe('boards page', () => {
   });
 
   it('Delete asks for confirmation, then removes the item and its connectors', async () => {
-    detail.links = [{ id: 'l', board_id: 'b1', from_item_id: 'a', to_item_id: 'b', label: null }];
+    detail.links = [{ id: 'l', board_id: 'b1', from_item_id: 'a', to_item_id: 'b', label: null, direction: 'none' }];
     await open();
     item('a').focus();
     await settle();

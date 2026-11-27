@@ -15,17 +15,17 @@ const items = [
   item('a', { text: 'Alpha' }), item('b', { text: 'Beta', y: 300 }),
   item('c', { kind: 'entry', entry_id: 'e', entry_name: 'Aria', entry_type: 'character', entry_slug: 'aria', y: 600 }), item('d', { text: 'Delta', y: 900 })
 ];
-const links: BoardLink[] = [{ id: 'l1', board_id: 'b', from_item_id: 'a', to_item_id: 'b', label: 'rivals' }];
+const links: BoardLink[] = [{ id: 'l1', board_id: 'b', from_item_id: 'a', to_item_id: 'b', label: 'rivals', direction: 'forward' }];
 
 let app: ReturnType<typeof mount> | undefined;
 afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });
 
 function setup(over: Record<string, unknown> = {}) {
-  const log = { update: [] as BoardItemUpdate[], front: 0, connect: [] as [string, string | null][], disconnect: [] as string[], label: [] as [string, string | null][], req: 0, cancel: 0, confirm: 0 };
+  const log = { update: [] as BoardItemUpdate[], front: 0, connect: [] as [string, string | null, string][], disconnect: [] as string[], label: [] as [string, string | null][], req: 0, cancel: 0, confirm: 0 };
   const props = reactive({
     item: items[0], items, links, confirmDelete: false,
     onupdate: (p: BoardItemUpdate) => log.update.push(p), onfront: () => log.front++,
-    onconnect: (to: string, l: string | null) => log.connect.push([to, l]), ondisconnect: (id: string) => log.disconnect.push(id),
+    onconnect: (to: string, l: string | null, d: string) => log.connect.push([to, l, d]), ondisconnect: (id: string) => log.disconnect.push(id),
     onlabel: (id: string, l: string | null) => log.label.push([id, l]), onrequestdelete: () => log.req++,
     oncanceldelete: () => log.cancel++, onconfirmdelete: () => log.confirm++, ...over
   });
@@ -88,7 +88,7 @@ describe('BoardInspector', () => {
     expect(button('Connect').disabled).toBe(false);
     button('Connect').click();
     flushSync();
-    expect(log.connect).toEqual([['d', 'ally']]);
+    expect(log.connect).toEqual([['d', 'ally', 'none']]);
     expect(sel.value).toBe('');
     expect(field('Label (optional)').value).toBe('');
   });
@@ -125,6 +125,34 @@ describe('BoardInspector', () => {
     unmount(app!); document.body.innerHTML = '';
     setup({ item: items[2], confirmDelete: true });
     expect(document.querySelector('[role=alert]')!.textContent).toContain('The entry itself is kept.');
+  });
+});
+
+describe('BoardInspector arrowheads', () => {
+  it('offers the arrowheads of each connection by the names of the items they point at', () => {
+    const dirs: [string, string][] = [];
+    setup({ ondirection: (id: string, d: string) => dirs.push([id, d]) });
+    const sel = [...document.querySelectorAll('li label')].find((l) => l.textContent!.trim().startsWith('Arrowheads'))!.querySelector('select')!;
+    expect(sel.value).toBe('forward');
+    expect([...sel.options].map((o) => o.textContent)).toEqual(['No arrowheads', 'Arrow towards Beta', 'Arrow towards Alpha', 'Arrows at both ends']);
+    change(sel as unknown as HTMLSelectElement, 'both');
+    expect(dirs).toEqual([['l1', 'both']]);
+  });
+
+  it('the same connection reads the same from the other end', () => {
+    setup({ item: items[1] });
+    const sel = [...document.querySelectorAll('li label')].find((l) => l.textContent!.trim().startsWith('Arrowheads'))!.querySelector('select')!;
+    expect([...sel.options].map((o) => o.textContent)).toEqual(['No arrowheads', 'Arrow towards Beta', 'Arrow towards Alpha', 'Arrows at both ends']);
+  });
+
+  it('the connect form has an arrowheads choice that names the chosen target and is passed on', () => {
+    const { log } = setup({ item: items[3] });
+    change(field('Connect to'), 'a');
+    const sel = [...document.querySelectorAll('.connect label')].find((l) => l.textContent!.trim().startsWith('Arrowheads'))!.querySelector('select')!;
+    expect([...sel.options].map((o) => o.textContent)).toEqual(['No arrowheads', 'Arrow towards Alpha', 'Arrow towards Delta', 'Arrows at both ends']);
+    change(sel as unknown as HTMLSelectElement, 'back');
+    button('Connect').click();
+    expect(log.connect).toEqual([['a', null, 'back']]);
   });
 });
 

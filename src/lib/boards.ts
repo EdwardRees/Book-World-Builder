@@ -1,7 +1,7 @@
 // Pure helpers for canvas boards (IDEA.md V1.5). Items live in "board units" (one unit is one pixel at zoom 1).
 // The view is a zoom factor plus the board point shown at the centre of the canvas. Nothing here touches the
 // DOM or the data layer, so the geometry, keyboard rules and debouncing can be tested on their own.
-import type { BoardColor, BoardItem, BoardItemKind, BoardLink, BoardRecord, ItemMove } from './types';
+import type { BoardColor, BoardItem, BoardItemKind, BoardLink, BoardRecord, ItemMove, LinkDirection } from './types';
 
 export const MIN_ZOOM = 0.1;
 export const MAX_ZOOM = 4;
@@ -164,10 +164,56 @@ export function connectTargets(id: string, items: BoardItem[], links: BoardLink[
   return readingOrder(items.filter((i) => i.id !== id && !taken.has(i.id)));
 }
 
-/** Text of a connector for the list view and the inspector. */
+export const LINK_DIRECTIONS: LinkDirection[] = ['none', 'forward', 'back', 'both'];
+/** A connector from an older save, or a mock, has no direction: it is a plain line. */
+export const directionOf = (l: Pick<BoardLink, 'direction'>): LinkDirection => (l.direction && LINK_DIRECTIONS.includes(l.direction) ? l.direction : 'none');
+const ARROW_SYMBOL: Record<LinkDirection, string> = { none: '—', forward: '→', back: '←', both: '↔' };
+
+/** Text of a connector for the list view and the inspector: the arrow shows which way the arrowheads point (a plain line is a dash). */
 export function describeLink(l: BoardLink, items: BoardItem[]): string {
   const name = (id: string) => { const i = items.find((x) => x.id === id); return i ? itemTitle(i) : 'Deleted item'; };
-  return `${name(l.from_item_id)} → ${name(l.to_item_id)}${l.label ? ` (${l.label})` : ''}`;
+  return `${name(l.from_item_id)} ${ARROW_SYMBOL[directionOf(l)]} ${name(l.to_item_id)}${l.label ? ` (${l.label})` : ''}`;
+}
+
+/** The choices for a connector's arrowheads, named by the items they point at (so they read the same from either end). */
+export function directionChoices(fromName: string, toName: string): { value: LinkDirection; label: string }[] {
+  return [
+    { value: 'none', label: 'No arrowheads' },
+    { value: 'forward', label: `Arrow towards ${toName}` },
+    { value: 'back', label: `Arrow towards ${fromName}` },
+    { value: 'both', label: 'Arrows at both ends' }
+  ];
+}
+
+/** Spoken arrowheads of a connector, for the change announcement. */
+export function directionSentence(d: LinkDirection, fromName: string, toName: string): string {
+  switch (d) {
+    case 'forward': return `Arrow towards ${toName}`;
+    case 'back': return `Arrow towards ${fromName}`;
+    case 'both': return 'Arrows at both ends';
+    default: return 'No arrowheads';
+  }
+}
+
+/**
+ * Arrowhead triangles for a connector (as SVG `points`): one at the `to` end for forward, one at the `from` end for
+ * back, both for both. `size` is the head length in board units (the caller scales it with the zoom so the head stays
+ * the same size on screen). A connector too short to hold a head gets none.
+ */
+export function arrowheads(ep: { x1: number; y1: number; x2: number; y2: number }, direction: LinkDirection, size: number): string[] {
+  const len = Math.hypot(ep.x2 - ep.x1, ep.y2 - ep.y1);
+  if (direction === 'none' || len < size * 1.5) return [];
+  const head = (tx: number, ty: number, fx: number, fy: number) => {
+    const ux = (tx - fx) / len, uy = (ty - fy) / len; // unit vector pointing at the tip
+    const bx = tx - ux * size, by = ty - uy * size; // middle of the base
+    const w = size * 0.45;
+    const f = (n: number) => Math.round(n * 100) / 100;
+    return `${f(tx)},${f(ty)} ${f(bx - uy * w)},${f(by + ux * w)} ${f(bx + uy * w)},${f(by - ux * w)}`;
+  };
+  const out: string[] = [];
+  if (direction === 'forward' || direction === 'both') out.push(head(ep.x2, ep.y2, ep.x1, ep.y1));
+  if (direction === 'back' || direction === 'both') out.push(head(ep.x1, ep.y1, ep.x2, ep.y2));
+  return out;
 }
 
 // ---- debouncing ----

@@ -10,6 +10,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0006_book_styles", include_str!("migrations/0006_book_styles.sql")),
     ("0007_knowledge", include_str!("migrations/0007_knowledge.sql")),
     ("0008_view_layouts", include_str!("migrations/0008_view_layouts.sql")),
+    ("0009_board_link_direction", include_str!("migrations/0009_board_link_direction.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -257,6 +258,57 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn migration_0009_adds_connector_arrowheads_and_keeps_every_connector_as_a_plain_line() {
+        let conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrate_to(&conn, 8).unwrap();
+        let columns = |c: &Connection| -> Vec<String> {
+            c.prepare("SELECT name FROM pragma_table_info('board_links')").unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(|x| x.unwrap()).collect()
+        };
+        assert!(!columns(&conn).contains(&"direction".to_string()));
+        conn.execute_batch(
+            "INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w','World','t','t');
+             INSERT INTO boards (id, world_id, name, created_at, updated_at) VALUES ('bd','w','Ideas','t','t');
+             INSERT INTO board_items (id, board_id, kind, x, y, width, height, created_at, updated_at) VALUES ('i1','bd','note',0,0,50,50,'t','t');
+             INSERT INTO board_items (id, board_id, kind, x, y, width, height, created_at, updated_at) VALUES ('i2','bd','note',9,9,50,50,'t','t');
+             INSERT INTO board_items (id, board_id, kind, x, y, width, height, created_at, updated_at) VALUES ('i3','bd','note',5,5,50,50,'t','t');
+             INSERT INTO board_links (id, board_id, from_item_id, to_item_id, label, created_at) VALUES ('l1','bd','i1','i2','rivals','t');
+             INSERT INTO board_links (id, board_id, from_item_id, to_item_id, label, created_at) VALUES ('l2','bd','i2','i3',NULL,'t');",
+        )
+        .unwrap();
+        let snapshot = |c: &Connection| -> Vec<String> {
+            c.prepare("SELECT id||'|'||board_id||'|'||from_item_id||'|'||to_item_id||'|'||coalesce(label,'-')||'|'||created_at FROM board_links ORDER BY id")
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|x| x.unwrap())
+                .collect()
+        };
+        let before = snapshot(&conn);
+        assert_eq!(before.len(), 2);
+
+        migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
+        assert_eq!(MIGRATIONS.len(), 9);
+        assert!(columns(&conn).contains(&"direction".to_string()));
+        assert_eq!(snapshot(&conn), before, "existing connectors are untouched");
+        let dirs: Vec<String> = conn.prepare("SELECT direction FROM board_links ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+        assert_eq!(dirs, ["none", "none"], "every old connector is a plain line");
+        assert_eq!(conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+        assert_eq!(conn.prepare("PRAGMA foreign_key_check").unwrap().query_map([], |_| Ok(())).unwrap().count(), 0);
+
+        // The column is checked, the old connectors can be given arrowheads, and running again changes nothing.
+        assert!(conn.execute("UPDATE board_links SET direction='sideways' WHERE id='l1'", []).is_err());
+        let l = crate::commands::boards::set_link_direction(&conn, "l1", "forward").unwrap();
+        assert_eq!((l.direction.as_str(), l.label.as_deref()), ("forward", Some("rivals")));
+        migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("SELECT direction FROM board_links WHERE id='l1'", [], |r| r.get::<_, String>(0)).unwrap(), "forward");
+        // Cascades still work with the new column.
+        conn.execute("DELETE FROM board_items WHERE id='i2'", []).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM board_links", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
     fn migration_0005_applies_to_a_v4_database_and_keeps_every_row() {
         let conn = v4_database_with_data();
         let has = |t: &str| -> bool {
@@ -281,7 +333,7 @@ pub(crate) mod tests {
 
         migrate(&conn).unwrap();
         assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
-        assert_eq!(MIGRATIONS.len(), 8);
+        assert_eq!(MIGRATIONS.len(), 9);
         assert!(has("facts") && has("fact_knowledge") && has("view_layouts"));
         assert!(has("entry_book_states"));
         assert_eq!(snapshot(&conn), before, "existing data is untouched");

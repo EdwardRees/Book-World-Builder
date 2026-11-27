@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
-    arrowDelta, itemLabel, itemRect, linkEndpoints, nudge, panByFraction, panByPixels, readingOrder, safeColor,
+    arrowDelta, arrowheads, directionOf, itemLabel, itemRect, linkEndpoints, nudge, panByFraction, panByPixels, readingOrder, safeColor,
     screenToBoard, viewTransform, visibleRect, zoomAt
   } from '$lib/boards';
   import type { View } from '$lib/boards';
@@ -299,6 +299,9 @@
     <svg class="links" aria-hidden="true" width="1" height="1">
       {#each lines as { l, x1, y1, x2, y2 } (l.id)}
         <line {x1} {y1} {x2} {y2} class="link" vector-effect="non-scaling-stroke" />
+        {#each arrowheads({ x1, y1, x2, y2 }, directionOf(l), 12 / view.zoom) as points (points)}
+          <polygon {points} class="arrow" />
+        {/each}
         {#if l.label}
           <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 4 / view.zoom} class="link-label" text-anchor="middle" style="font-size: {12 / view.zoom}px; stroke-width: {3 / view.zoom}px">{l.label}</text>
         {/if}
@@ -363,6 +366,7 @@
   .guides { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 999999; }
   .guide { stroke: var(--accent); stroke-width: 1px; stroke-dasharray: 4 3; }
   .link { stroke: var(--fg); stroke-width: 2px; opacity: 0.7; }
+  .arrow { fill: var(--fg); opacity: 0.7; }
   .link-label { fill: var(--fg); paint-order: stroke; stroke: var(--surface); stroke-linejoin: round; }
   .item { position: absolute; box-sizing: border-box; overflow: hidden; padding: 0.5rem; border-radius: calc(var(--radius) * 1.5); background: var(--fill, #fff); color: #1b1b1b; border: 1px solid rgb(0 0 0 / 0.25); box-shadow: 0 2px 6px rgb(0 0 0 / 0.2); cursor: move; font-size: 14px; line-height: 1.35; }
   .item.selected { outline: 3px solid var(--accent); outline-offset: 1px; }

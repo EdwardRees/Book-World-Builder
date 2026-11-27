@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { BOARD_COLORS, KIND_LABEL, MAX_COORD, MAX_SIZE, MIN_SIZE, clamp, clampSize, connectTargets, itemTitle, parseNumber } from '$lib/boards';
+  import { BOARD_COLORS, KIND_LABEL, MAX_COORD, MAX_SIZE, MIN_SIZE, clamp, clampSize, connectTargets, directionChoices, directionOf, itemTitle, parseNumber } from '$lib/boards';
   import { wikiHref } from '$lib/wiki';
-  import type { BoardColor, BoardItem, BoardItemUpdate, BoardLink } from '$lib/types';
+  import type { BoardColor, BoardItem, BoardItemUpdate, BoardLink, LinkDirection } from '$lib/types';
 
   let {
     item,
@@ -15,6 +15,7 @@
     onconnect,
     ondisconnect,
     onlabel,
+    ondirection = () => {},
     onrequestdelete,
     oncanceldelete,
     onconfirmdelete
@@ -28,9 +29,11 @@
     onlockimages?: (lock: boolean) => void;
     onupdate: (patch: BoardItemUpdate) => void;
     onfront: () => void;
-    onconnect: (toId: string, label: string | null) => void;
+    onconnect: (toId: string, label: string | null, direction: LinkDirection) => void;
     ondisconnect: (linkId: string) => void;
     onlabel: (linkId: string, label: string | null) => void;
+    /** Optional: arrowheads of a connector. */
+    ondirection?: (linkId: string, direction: LinkDirection) => void;
     onrequestdelete: () => void;
     oncanceldelete: () => void;
     onconfirmdelete: () => void;
@@ -60,11 +63,15 @@
       onupdate({ [key]: v, [other]: o });
     } else onupdate({ [key]: v });
   }
+  let newDirection = $state<LinkDirection>('none');
+  const targetName = $derived(target ? itemTitle(items.find((i) => i.id === target) ?? item) : 'the other item');
+  const nameOf = (id: string) => { const i = items.find((x) => x.id === id); return i ? itemTitle(i) : 'a deleted item'; };
   function connect() {
     if (!target) return;
-    onconnect(target, label.trim() || null);
+    onconnect(target, label.trim() || null, newDirection);
     target = '';
     label = '';
+    newDirection = 'none';
   }
 </script>
 
@@ -110,6 +117,11 @@
             <label class="inline">Label
               <input type="text" maxlength="120" value={l.label ?? ''} onchange={(e) => onlabel(l.id, e.currentTarget.value.trim() || null)} />
             </label>
+            <label class="inline">Arrowheads
+              <select value={directionOf(l)} onchange={(e) => ondirection(l.id, e.currentTarget.value as LinkDirection)}>
+                {#each directionChoices(nameOf(l.from_item_id), nameOf(l.to_item_id)) as c (c.value)}<option value={c.value}>{c.label}</option>{/each}
+              </select>
+            </label>
             <button type="button" onclick={() => ondisconnect(l.id)}>Disconnect from {o ? itemTitle(o) : 'deleted item'}</button>
           </li>
         {/each}
@@ -126,6 +138,11 @@
           </select>
         </label>
         <label>Label (optional) <input type="text" maxlength="120" bind:value={label} /></label>
+        <label>Arrowheads
+          <select bind:value={newDirection}>
+            {#each directionChoices(itemTitle(item), targetName) as c (c.value)}<option value={c.value}>{c.label}</option>{/each}
+          </select>
+        </label>
         <button type="button" disabled={!target} onclick={connect}>Connect</button>
       </div>
     {:else}

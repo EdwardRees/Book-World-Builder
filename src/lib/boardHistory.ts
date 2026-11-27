@@ -2,7 +2,7 @@
 // like before and after), so the stack is pure and unit-tested; the page applies a command (or its inverse) through the
 // adapter. Nothing is stored: the stack lives as long as the board is open.
 import type { Box } from './boardResize';
-import type { BoardColor, BoardItem, BoardLink } from './types';
+import type { BoardColor, BoardItem, BoardLink, LinkDirection } from './types';
 
 export const HISTORY_LIMIT = 100;
 
@@ -10,14 +10,14 @@ export type GeoBox = Box & { id: string };
 /** The editable fields of an item other than its geometry; a key that is present was changed. */
 export interface ItemPatch { id: string; text?: string | null; color?: BoardColor | null; z?: number }
 /** The editable fields of a connector; a key that is present was changed. */
-export interface LinkPatch { id: string; label?: string | null }
+export interface LinkPatch { id: string; label?: string | null; direction?: LinkDirection }
 
 export type BoardCommand =
   /** Items moved and/or resized. */
   | { type: 'geometry'; label: string; before: GeoBox[]; after: GeoBox[] }
   /** Text, colour or stacking changed on one or more items. */
   | { type: 'patch'; label: string; before: ItemPatch[]; after: ItemPatch[] }
-  /** A connector's label changed. */
+  /** A connector's label or arrowheads changed. */
   | { type: 'linkpatch'; label: string; before: LinkPatch; after: LinkPatch }
   /** Items and/or connectors were created (applying puts them back with their ids; undoing deletes them). */
   | { type: 'add'; label: string; items: BoardItem[]; links: BoardLink[] }

@@ -9,7 +9,7 @@
   import BoardList from '$lib/components/BoardList.svelte';
   import BoardMultiInspector from '$lib/components/BoardMultiInspector.svelte';
   import EntryPicker from '$lib/components/EntryPicker.svelte';
-  import { createMoveQueue, debounced, fitView, itemTitle, nextFront, placeNew, viewOf, zoomAt } from '$lib/boards';
+  import { createMoveQueue, debounced, directionOf, directionSentence, fitView, itemTitle, nextFront, placeNew, viewOf, zoomAt } from '$lib/boards';
   import type { Debounced, View } from '$lib/boards';
   import { sizeSentence } from '$lib/boardResize';
   import type { Box } from '$lib/boardResize';
@@ -19,7 +19,7 @@
   import type { BoardCommand, GeoBox, ItemPatch } from '$lib/boardHistory';
   import { allIds, countItems, pruneSelection, sameIds, selectionBounds } from '$lib/boardSelection';
   import { moveSentence } from '$lib/viewLayout';
-  import type { BoardColor, BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardSummary, EntrySummary } from '$lib/types';
+  import type { BoardColor, BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardLink, BoardSummary, EntrySummary, LinkDirection } from '$lib/types';
 
   const worldId = $derived(manuscript.book?.world_id ?? null);
 
@@ -424,10 +424,10 @@
     (document.querySelector('.viewport') as HTMLElement | null)?.focus();
   }
 
-  async function connect(toId: string, label: string | null) {
+  async function connect(toId: string, label: string | null, direction: LinkDirection = 'none') {
     if (!detail || !selected) return;
     const from = selected;
-    const l = await run(() => data.createBoardLink(detail!.board.id, from.id, toId, label));
+    const l = await run(() => (direction === 'none' ? data.createBoardLink(detail!.board.id, from.id, toId, label) : data.createBoardLink(detail!.board.id, from.id, toId, label, direction)));
     if (!l || !detail) return;
     detail = { ...detail, links: [...detail.links, l] };
     const to = detail.items.find((i) => i.id === toId);
@@ -450,6 +450,17 @@
     if (l && detail) detail = { ...detail, links: detail.links.map((x) => (x.id === linkId ? l : x)) };
     if (l && was) record({ type: 'linkpatch', label: 'Edit connection label', before: { id: linkId, label: was.label }, after: { id: linkId, label: l.label } });
   }
+  async function setDirection(linkId: string, direction: LinkDirection) {
+    const was = detail?.links.find((x) => x.id === linkId);
+    if (!was || directionOf(was) === direction) return;
+    const l = await run(() => data.setBoardLinkDirection(linkId, direction));
+    if (!l || !detail) return;
+    detail = { ...detail, links: detail.links.map((x) => (x.id === linkId ? l : x)) };
+    record({ type: 'linkpatch', label: 'Change arrowheads', before: { id: linkId, direction: directionOf(was) }, after: { id: linkId, direction: l.direction } });
+    const name = (id: string) => { const i = detail?.items.find((x) => x.id === id); return i ? itemTitle(i) : 'item'; };
+    say(`${directionSentence(l.direction, name(l.from_item_id), name(l.to_item_id))} between ${name(l.from_item_id)} and ${name(l.to_item_id)}.`);
+    void run(refreshBoards);
+  }
 
   // ---- applying an undo step or its inverse ----
   const asRestore = (i: BoardItem): BoardItemRestore => ({
@@ -467,14 +478,17 @@
         applyPatches(c.after);
         return true;
       case 'linkpatch': {
-        const l = await run(() => data.updateBoardLink(c.after.id, c.after.label ?? null));
+        let l: BoardLink | undefined;
+        if ('label' in c.after) l = await run(() => data.updateBoardLink(c.after.id, c.after.label ?? null));
+        if (c.after.direction !== undefined && (l !== undefined || !('label' in c.after))) l = await run(() => data.setBoardLinkDirection(c.after.id, c.after.direction!));
         if (!l || !detail) return false;
-        detail = { ...detail, links: detail.links.map((x) => (x.id === l.id ? l : x)) };
+        const done = l;
+        detail = { ...detail, links: detail.links.map((x) => (x.id === done.id ? done : x)) };
         return true;
       }
       case 'add': {
         await flushAll();
-        const back = await run(() => data.restoreBoardItems(boardId!, c.items.map(asRestore), c.links.map((l) => ({ id: l.id, from_item_id: l.from_item_id, to_item_id: l.to_item_id, label: l.label }))));
+        const back = await run(() => data.restoreBoardItems(boardId!, c.items.map(asRestore), c.links.map((l) => ({ id: l.id, from_item_id: l.from_item_id, to_item_id: l.to_item_id, label: l.label, direction: l.direction }))));
         if (!back || !detail) return false;
         const ids = new Set([...back.items.map((i) => i.id)]), lids = new Set(back.links.map((l) => l.id));
         detail = { ...detail, items: [...detail.items.filter((i) => !ids.has(i.id)), ...back.items], links: [...detail.links.filter((l) => !lids.has(l.id)), ...back.links] };
@@ -648,8 +662,8 @@
   {#if detail && selected}
     {#key selected.id}
       <BoardInspector item={selected} items={detail.items} links={detail.links} confirmDelete={confirmItemDelete}
-                      {lockImages} onlockimages={(v) => (lockImages = v)} {onupdate} onfront={front} onconnect={(to, l) => void connect(to, l)} ondisconnect={(id) => void disconnect(id)}
-                      onlabel={(id, l) => void relabel(id, l)} onrequestdelete={() => (confirmItemDelete = true)}
+                      {lockImages} onlockimages={(v) => (lockImages = v)} {onupdate} onfront={front} onconnect={(to, l, d) => void connect(to, l, d)} ondisconnect={(id) => void disconnect(id)}
+                      onlabel={(id, l) => void relabel(id, l)} ondirection={(id, d) => void setDirection(id, d)} onrequestdelete={() => (confirmItemDelete = true)}
                       oncanceldelete={() => (confirmItemDelete = false)} onconfirmdelete={() => void confirmDelete()} />
     {/key}
   {:else if detail && selectedItems.length > 1}

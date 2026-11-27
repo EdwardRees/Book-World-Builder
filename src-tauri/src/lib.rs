@@ -163,6 +163,7 @@ pub fn run() {
             restore_board_items_cmd,
             create_board_link_cmd,
             update_board_link_cmd,
+            set_board_link_direction_cmd,
             delete_board_link_cmd,
             boards_for_entry_cmd,
             list_view_layout_cmd,
