@@ -37,7 +37,7 @@ pub fn parse<R: Read + Seek>(reader: R) -> DbResult<Parsed> {
                 let is_empty = matches!(ev, Event::Empty(_));
                 let name = e.local_name();
                 match name.as_ref() {
-                    "tracked-changes" | "note" => {
+                    "tracked-changes" | "note" | "annotation" | "table-of-content" | "title" | "desc" => {
                         if name.as_ref() == "tracked-changes" {
                             out.tracked_changes_found = true;
                         }
@@ -118,7 +118,7 @@ pub fn parse<R: Read + Seek>(reader: R) -> DbResult<Parsed> {
                 }
             }
             Event::End(ref e) => match e.local_name().as_ref() {
-                "tracked-changes" | "note" => skip_depth = skip_depth.saturating_sub(1),
+                "tracked-changes" | "note" | "annotation" | "table-of-content" | "title" | "desc" => skip_depth = skip_depth.saturating_sub(1),
                 _ if skip_depth > 0 => {}
                 "style" => cur_style = None,
                 "list" => list_depth = list_depth.saturating_sub(1),

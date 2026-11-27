@@ -202,6 +202,7 @@ pub fn run() {
             list_themes_cmd,
             open_themes_folder_cmd,
             export_docx_cmd,
+            export_odt_cmd,
             export_epub_cmd,
             epub_preview_cmd,
             print_document_cmd,

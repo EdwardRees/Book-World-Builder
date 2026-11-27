@@ -32,7 +32,7 @@ describe('Tauri command registration', () => {
     for (const n of ['get_book_layout_cmd', 'update_book_layout_cmd', 'reset_book_layout_cmd']) expect(registered.has(n)).toBe(true);
   });
   it('includes the export commands', () => {
-    for (const n of ['export_docx_cmd', 'export_epub_cmd', 'epub_preview_cmd', 'print_document_cmd', 'open_print_window_cmd', 'print_window_cmd', 'wiki_site_preview_cmd', 'export_wiki_site_cmd', 'set_entry_reveal_cmd']) expect(registered.has(n)).toBe(true);
+    for (const n of ['export_docx_cmd', 'export_odt_cmd', 'export_epub_cmd', 'epub_preview_cmd', 'print_document_cmd', 'open_print_window_cmd', 'print_window_cmd', 'wiki_site_preview_cmd', 'export_wiki_site_cmd', 'set_entry_reveal_cmd']) expect(registered.has(n)).toBe(true);
   });
   it('includes the timeline commands', () => {
     for (const n of ['list_calendars_cmd', 'list_timeline_cmd', 'set_life_dates_cmd', 'entry_age_cmd']) expect(registered.has(n)).toBe(true);

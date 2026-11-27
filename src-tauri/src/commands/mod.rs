@@ -906,6 +906,19 @@ pub fn export_docx_cmd(
     db.with(|c| crate::export::export_docx_to_file(c, &dir.0, &book_id, std::path::Path::new(&dest_path), &options))
 }
 
+/// Writes the book (or the chosen chapters) as an OpenDocument Text (.odt) file at `dest_path`. Same options, path checks
+/// and alt-text gate as the DOCX export.
+#[tauri::command]
+pub fn export_odt_cmd(
+    db: State<Db>,
+    dir: State<AppDir>,
+    book_id: String,
+    dest_path: String,
+    options: crate::export::ExportOptions,
+) -> DbResult<crate::export::ExportResult> {
+    db.with(|c| crate::export::export_odt_to_file(c, &dir.0, &book_id, std::path::Path::new(&dest_path), &options))
+}
+
 /// Writes the book (or the chosen chapters) as an EPUB 3 file at `dest_path` (same path checks and alt-text gate as DOCX).
 #[tauri::command]
 pub fn export_epub_cmd(

@@ -12,7 +12,7 @@
   const chapters = $derived(manuscript.chapters);
   let selected = $state<string[]>([]);
   let seededFor = '';
-  let format = $state<'docx' | 'epub' | 'pdf'>('docx');
+  let format = $state<'docx' | 'odt' | 'epub' | 'pdf'>('docx');
   let printDoc = $state<PrintDocument | null>(null);
   let printBusy = $state(false);
   let printToc = $state(true);
@@ -154,7 +154,10 @@
     busy = true;
     try {
       await manuscript.flush(); // autosave is debounced; export what is on screen
-      const filter = format === 'epub' ? { name: 'EPUB book', extensions: ['epub'] } : { name: 'Word document', extensions: ['docx'] };
+      const filter =
+        format === 'epub' ? { name: 'EPUB book', extensions: ['epub'] }
+        : format === 'odt' ? { name: 'OpenDocument text', extensions: ['odt'] }
+        : { name: 'Word document', extensions: ['docx'] };
       let dest = await save({ defaultPath: fileName(), filters: [filter] });
       if (!dest) return;
       if (!dest.toLowerCase().endsWith(`.${format}`)) dest += `.${format}`;
@@ -165,7 +168,7 @@
         r = await data.exportEpub(book.book_id, dest, options);
       } else {
         const options: ExportOptions = { chapter_ids, title_page: titlePage, toc, layout, notes, allow_missing_alt: allowMissingAlt };
-        r = await data.exportDocx(book.book_id, dest, options);
+        r = format === 'odt' ? await data.exportOdt(book.book_id, dest, options) : await data.exportDocx(book.book_id, dest, options);
       }
       if (r.saved) result = r;
       else {
@@ -188,12 +191,17 @@
   <fieldset class="format">
     <legend>Format</legend>
     <label class="inline"><input type="radio" name="format" value="docx" bind:group={format} /> Word (.docx)</label>
+    <label class="inline"><input type="radio" name="format" value="odt" bind:group={format} /> OpenDocument text (.odt)</label>
     <label class="inline"><input type="radio" name="format" value="epub" bind:group={format} /> EPUB e-book (.epub)</label>
     <label class="inline"><input type="radio" name="format" value="pdf" bind:group={format} /> Print / PDF (paged preview, then “Save as PDF” in the print dialog)</label>
   </fieldset>
   {#if format === 'docx'}
     <p class="lead">Write the book as a Word (.docx) file. Chapter headings use real Heading 1 styles and each chapter
       starts on a new page. Mentions, highlights and other app-only marks are never written.</p>
+  {:else if format === 'odt'}
+    <p class="lead">Write the book as an OpenDocument Text (.odt) file for LibreOffice, Word and other editors. It has the same
+      layouts and options as Word: chapter headings use real Heading 1 styles and each chapter starts on a new page. Mentions,
+      highlights and other app-only marks are never written.</p>
   {:else if format === 'pdf'}
     <p class="lead">Print the book from this book’s <a href="/export/style">Book style</a> (trim size, mirrored margins, fonts, chapter
       headings, front and back matter). A separate window opens with only the book, then the system print dialog, where you choose a
@@ -246,7 +254,7 @@
     </fieldset>
     {/if}
 
-    {#if format === 'docx'}
+    {#if format === 'docx' || format === 'odt'}
     <fieldset>
       <legend>Front of the book</legend>
       {#if layout === 'book'}
@@ -255,8 +263,13 @@
         <label class="inline"><input type="checkbox" bind:checked={titlePage} /> Title page (title, subtitle and author from Book details)</label>
       {/if}
       <label class="inline"><input type="checkbox" bind:checked={toc} aria-describedby="toc-help" /> Table of contents</label>
-      <p id="toc-help" class="muted">A Word table-of-contents field built from the chapter headings. It shows a one-line placeholder
-        until Word updates it; Word offers to do that when the file opens (answer Yes), or right-click it and choose Update Field.</p>
+      {#if format === 'odt'}
+        <p id="toc-help" class="muted">A table-of-contents index built from the chapter headings. It shows a one-line placeholder
+          until it is updated: in LibreOffice right-click it and choose Update Index (Tools, Update, All Indexes and Tables).</p>
+      {:else}
+        <p id="toc-help" class="muted">A Word table-of-contents field built from the chapter headings. It shows a one-line placeholder
+          until Word updates it; Word offers to do that when the file opens (answer Yes), or right-click it and choose Update Field.</p>
+      {/if}
     </fieldset>
 
     <fieldset>
@@ -268,14 +281,14 @@
       <label class="inline"><input type="radio" name="layout" value="book" bind:group={layout} />
         Book style: page size, margins, fonts, chapter headings and front and back matter from this book’s
         <a href="/export/style">Book style settings</a>{#if !styleSaved} (defaults until you save some){/if}</label>
-      <p class="muted">The first two use US Letter pages. Fonts are the ones named; Word substitutes another if they are not installed.</p>
+      <p class="muted">The first two use US Letter pages. Fonts are the ones named; your word processor substitutes another if they are not installed.</p>
     </fieldset>
 
     <fieldset>
       <legend>Author notes</legend>
       <label class="inline"><input type="radio" name="notes" value="drop" bind:group={notes} /> Leave them out</label>
       <label class="inline"><input type="radio" name="notes" value="comments" bind:group={notes} />
-        Add each chapter’s notes as a Word comment on its heading</label>
+        Add each chapter’s notes as a {format === 'odt' ? 'comment (annotation)' : 'Word comment'} on its heading</label>
     </fieldset>
     {/if}
 

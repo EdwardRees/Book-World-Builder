@@ -14,8 +14,8 @@ use std::io::Write;
 use std::rc::Rc;
 
 const EMU_PER_PX: i64 = 9525;
-const FLEURON: &str = "❦";
-const STARS: &str = "* * *";
+pub(super) const FLEURON: &str = "❦";
+pub(super) const STARS: &str = "* * *";
 
 /// Escapes text for XML and drops characters XML 1.0 cannot carry (Word refuses the whole file over one).
 pub fn xml_escape(s: &str) -> String {
@@ -63,16 +63,16 @@ pub fn chapter_heading(c: &ExportChapter) -> String {
 }
 
 #[derive(Default, Clone, Copy)]
-struct Marks {
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    small_caps: bool,
-    strike: bool,
-    code: bool,
+pub(super) struct Marks {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub small_caps: bool,
+    pub strike: bool,
+    pub code: bool,
 }
 
-fn marks_of(node: &Value) -> Marks {
+pub(super) fn marks_of(node: &Value) -> Marks {
     let mut m = Marks::default();
     for mark in node.get("marks").and_then(Value::as_array).into_iter().flatten() {
         match mark.get("type").and_then(Value::as_str) {
@@ -328,22 +328,8 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// 'default' resolves to the book's setting; an 'asset' ornament without a usable asset falls back to '* * *'.
     fn effective(&self, style: &str, asset: Option<&str>) -> (String, Option<String>) {
-        let own = style != "default" && !style.is_empty();
-        let (s, a) = if own {
-            (style, asset)
-        } else {
-            (self.book.scene_break_style.as_str(), self.book.scene_break_asset.as_deref())
-        };
-        match s {
-            "fleuron" => ("fleuron".into(), None),
-            "asset" => match a.filter(|a| !a.is_empty()) {
-                Some(a) => ("asset".into(), Some(a.to_string())),
-                None => ("***".into(), None),
-            },
-            _ => ("***".into(), None),
-        }
+        effective_scene_break(self.book, style, asset)
     }
 
     fn scene_break(&mut self, style: &str, asset: Option<&str>) {
@@ -484,6 +470,21 @@ impl<'a> Builder<'a> {
         }
         let content = &c.content;
         self.blocks(Self::children(content), Ctx::default());
+    }
+}
+
+/// 'default' resolves to the book's setting; an 'asset' ornament without a usable asset falls back to '* * *'.
+/// Shared by the DOCX and ODT exporters.
+pub(super) fn effective_scene_break(book: &ExportBook, style: &str, asset: Option<&str>) -> (String, Option<String>) {
+    let own = style != "default" && !style.is_empty();
+    let (s, a) = if own { (style, asset) } else { (book.scene_break_style.as_str(), book.scene_break_asset.as_deref()) };
+    match s {
+        "fleuron" => ("fleuron".into(), None),
+        "asset" => match a.filter(|a| !a.is_empty()) {
+            Some(a) => ("asset".into(), Some(a.to_string())),
+            None => ("***".into(), None),
+        },
+        _ => ("***".into(), None),
     }
 }
 

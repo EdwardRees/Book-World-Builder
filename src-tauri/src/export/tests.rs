@@ -9,11 +9,11 @@ use crate::import::preview_from_bytes;
 use serde_json::json;
 
 /// A real 40x40 PNG (valid CRCs and zlib data), so converters such as LibreOffice can open it too.
-const PNG: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x28, 0x08, 0x02, 0x00, 0x00, 0x00, 0x03, 0x9c, 0x2f, 0x3a, 0x00, 0x00, 0x00, 0x2e, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0xed, 0xcd, 0xb1, 0x09, 0x00, 0x00, 0x08, 0x03, 0xb0, 0x1e, 0xd6, 0xff, 0xf1, 0x2c, 0x9f, 0x10, 0x5c, 0x02, 0xd9, 0x93, 0x69, 0x5f, 0x44, 0x2c, 0x16, 0x8b, 0xc5, 0x62, 0xb1, 0x58, 0x2c, 0x16, 0x8b, 0xc5, 0x62, 0xb1, 0x58, 0x2c, 0xbe, 0xb3, 0x12, 0x26, 0xd0, 0x6a, 0x84, 0x63, 0x84, 0x6f, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
+pub(super) const PNG: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x28, 0x08, 0x02, 0x00, 0x00, 0x00, 0x03, 0x9c, 0x2f, 0x3a, 0x00, 0x00, 0x00, 0x2e, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0xed, 0xcd, 0xb1, 0x09, 0x00, 0x00, 0x08, 0x03, 0xb0, 0x1e, 0xd6, 0xff, 0xf1, 0x2c, 0x9f, 0x10, 0x5c, 0x02, 0xd9, 0x93, 0x69, 0x5f, 0x44, 0x2c, 0x16, 0x8b, 0xc5, 0x62, 0xb1, 0x58, 0x2c, 0x16, 0x8b, 0xc5, 0x62, 0xb1, 0x58, 0x2c, 0xbe, 0xb3, 0x12, 0x26, 0xd0, 0x6a, 0x84, 0x63, 0x84, 0x6f, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
 
-struct Tmp(PathBuf);
+pub(super) struct Tmp(pub(super) PathBuf);
 impl Tmp {
-    fn new() -> Tmp {
+    pub(super) fn new() -> Tmp {
         let p = std::env::temp_dir().join(format!("wf-export-test-{}", new_id()));
         std::fs::create_dir_all(&p).unwrap();
         Tmp(p)
@@ -25,15 +25,15 @@ impl Drop for Tmp {
     }
 }
 
-struct Fx {
-    c: Connection,
-    book_id: String,
-    world_id: String,
-    t: Tmp,
-    data: PathBuf,
+pub(super) struct Fx {
+    pub(super) c: Connection,
+    pub(super) book_id: String,
+    pub(super) world_id: String,
+    pub(super) t: Tmp,
+    pub(super) data: PathBuf,
 }
 
-fn fx() -> Fx {
+pub(super) fn fx() -> Fx {
     let c = open_in_memory().unwrap();
     let b = ensure_default_book(&c).unwrap();
     let t = Tmp::new();
@@ -42,21 +42,21 @@ fn fx() -> Fx {
     Fx { c, book_id: b.book_id, world_id: b.world_id, t, data }
 }
 
-fn text(s: &str) -> Value {
+pub(super) fn text(s: &str) -> Value {
     json!({"type":"text","text":s})
 }
-fn marked(s: &str, marks: &[&str]) -> Value {
+pub(super) fn marked(s: &str, marks: &[&str]) -> Value {
     json!({"type":"text","text":s,"marks":marks.iter().map(|m| json!({"type":m})).collect::<Vec<_>>()})
 }
-fn p(nodes: Vec<Value>) -> Value {
+pub(super) fn p(nodes: Vec<Value>) -> Value {
     json!({"type":"paragraph","content":nodes})
 }
-fn doc(blocks: Vec<Value>) -> Value {
+pub(super) fn doc(blocks: Vec<Value>) -> Value {
     json!({"type":"doc","content":blocks})
 }
 
 impl Fx {
-    fn add(&self, kind: &str, label: Option<&str>, title: &str, content: Value) -> String {
+    pub(super) fn add(&self, kind: &str, label: Option<&str>, title: &str, content: Value) -> String {
         let ch = create_chapter(&self.c, &self.book_id, kind, label.map(Into::into), title, None).unwrap();
         save_chapter_content(&self.c, &ch.id, &content.to_string(), 300).unwrap();
         ch.id
@@ -64,7 +64,7 @@ impl Fx {
     fn export(&self, opts: &ExportOptions) -> Vec<u8> {
         export_docx_bytes(&self.c, &self.data, &self.book_id, opts).unwrap().bytes
     }
-    fn image(&self, name: &str, alt: &str) -> String {
+    pub(super) fn image(&self, name: &str, alt: &str) -> String {
         let src = self.t.0.join(name);
         std::fs::write(&src, [PNG, name.as_bytes()].concat()).unwrap(); // trailing bytes keep each file distinct
         let a = import_asset(&self.c, &self.data, &self.world_id, &src).unwrap();
@@ -75,11 +75,11 @@ impl Fx {
     }
 }
 
-fn bare() -> ExportOptions {
+pub(super) fn bare() -> ExportOptions {
     ExportOptions { title_page: false, toc: false, ..Default::default() }
 }
 
-fn part(bytes: &[u8], name: &str) -> Option<String> {
+pub(super) fn part(bytes: &[u8], name: &str) -> Option<String> {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut f = z.by_name(name).ok()?;
     let mut s = String::new();
@@ -87,7 +87,7 @@ fn part(bytes: &[u8], name: &str) -> Option<String> {
     Some(s)
 }
 
-fn sample_book(f: &Fx) -> Vec<String> {
+pub(super) fn sample_book(f: &Fx) -> Vec<String> {
     vec![
         f.add("introduction", None, "Introduction", doc(vec![
             p(vec![text("Welcome, "), marked("dear", &["bold"]), text(" reader & friend <3.")]),
@@ -113,7 +113,7 @@ fn sample_book(f: &Fx) -> Vec<String> {
     ]
 }
 
-fn parse_all_xml(bytes: &[u8]) {
+pub(super) fn parse_all_xml(bytes: &[u8]) {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     for i in 0..z.len() {
         let mut f = z.by_index(i).unwrap();
@@ -204,7 +204,7 @@ fn title_page_and_toc_do_not_disturb_chapter_detection() {
     assert_eq!(toc_only.chapters.len(), plain.chapters.len());
 }
 
-fn update_book_style_title(f: &Fx) {
+pub(super) fn update_book_style_title(f: &Fx) {
     crate::commands::books::update_book(&f.c, &f.book_id, crate::commands::books::BookUpdate {
         title: Some("The Tide".into()), author: Some(Some("A. Writer".into())), ..Default::default()
     }).unwrap();
@@ -427,15 +427,15 @@ fn text_is_escaped_and_invalid_characters_dropped() {
 fn destination_checks_and_atomic_write() {
     let t = Tmp::new();
     let ok = t.0.join("book.DOCX");
-    assert!(check_dest(&ok).is_ok());
-    assert!(check_dest(Path::new("relative.docx")).is_err());
-    assert!(check_dest(&t.0.join("book.txt")).is_err());
-    assert!(check_dest(&t.0.join(".docx")).is_err());
-    assert!(check_dest(&t.0.join("missing-dir").join("a.docx")).is_err());
-    assert!(check_dest(&t.0.join("x").join("..").join("a.docx")).is_err());
+    assert!(check_dest_ext(&ok, "docx").is_ok());
+    assert!(check_dest_ext(Path::new("relative.docx"), "docx").is_err());
+    assert!(check_dest_ext(&t.0.join("book.txt"), "docx").is_err());
+    assert!(check_dest_ext(&t.0.join(".docx"), "docx").is_err());
+    assert!(check_dest_ext(&t.0.join("missing-dir").join("a.docx"), "docx").is_err());
+    assert!(check_dest_ext(&t.0.join("x").join("..").join("a.docx"), "docx").is_err());
     let dir_named = t.0.join("folder.docx");
     std::fs::create_dir(&dir_named).unwrap();
-    assert!(check_dest(&dir_named).is_err());
+    assert!(check_dest_ext(&dir_named, "docx").is_err());
 
     std::fs::write(&ok, b"old").unwrap();
     write_atomic(&ok, b"new").unwrap();
@@ -498,13 +498,13 @@ fn export_covers_only_the_chosen_book() {
 
 // ---- book layout (per-book style settings) ----
 
-fn book_opts() -> ExportOptions {
+pub(super) fn book_opts() -> ExportOptions {
     ExportOptions { layout: "book".into(), title_page: false, toc: false, ..Default::default() }
 }
-fn set_style(f: &Fx, patch: Value) {
+pub(super) fn set_style(f: &Fx, patch: Value) {
     crate::commands::book_styles::update_style_settings(&f.c, &f.book_id, &patch).unwrap();
 }
-fn chapter_list(p: &crate::import::ImportPreview) -> Vec<(String, Option<String>, String)> {
+pub(super) fn chapter_list(p: &crate::import::ImportPreview) -> Vec<(String, Option<String>, String)> {
     p.chapters.iter().filter(|c| c.kind != "front_matter").map(|c| (c.kind.clone(), c.number_label.clone(), c.title.clone())).collect()
 }
 

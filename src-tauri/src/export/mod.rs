@@ -1,9 +1,9 @@
-//! Export (IDEA.md 4.11). One converter per format lives in its own module (`docx` now; ODT/EPUB
-//! later) so adding one does not touch the others. This module owns selection, validation and the
+//! Export (IDEA.md 4.11). One converter per format lives in its own module (`docx`, `odt`, `epub`, `print`) so adding one does not touch the others. This module owns selection, validation and the
 //! atomic file write.
 
 pub mod docx;
 pub mod epub;
+pub mod odt;
 pub mod print;
 pub mod style;
 pub mod styles;
@@ -199,13 +199,8 @@ pub fn export_docx_bytes(conn: &Connection, data_dir: &Path, book_id: &str, opts
     docx::build(&book, &chapters, opts, &mut images)
 }
 
-/// Accepts an absolute path to a `.docx` file in an existing folder; refuses directories and `..`.
-pub fn check_dest(dest: &Path) -> DbResult<()> {
-    check_dest_ext(dest, "docx")
-}
-
-/// Like `check_dest` for any file extension (without the dot): an absolute path to a new or existing
-/// regular file in an existing folder.
+/// Accepts an absolute path to a new or existing regular file with the given extension (without the dot) in an
+/// existing folder; refuses directories, links and `..`.
 pub fn check_dest_ext(dest: &Path, ext: &str) -> DbResult<()> {
     let bad = |m: &str| Err(DbError::Invalid(m.to_string()));
     if !dest.is_absolute() || dest.components().any(|c| matches!(c, Component::ParentDir)) {
@@ -249,31 +244,53 @@ pub fn write_atomic(dest: &Path, bytes: &[u8]) -> DbResult<()> {
     Ok(())
 }
 
-/// The whole export: validate, check alt text for the chosen chapters, build, write atomically.
-pub fn export_docx_to_file(conn: &Connection, data_dir: &Path, book_id: &str, dest: &Path, opts: &ExportOptions) -> DbResult<ExportResult> {
-    check_dest(dest)?;
-    let chapters = load_chapters(conn, book_id, opts.chapter_ids.as_deref())?;
+/// The shared tail of every file export: validate the path, apply the alt-text gate to the chosen chapters, build in
+/// memory (`build` returns the bytes and warnings) and write atomically. `saved: false` means alt text blocked it.
+fn export_file(
+    conn: &Connection,
+    book_id: &str,
+    dest: &Path,
+    ext: &str,
+    chapter_ids: Option<&[String]>,
+    allow_missing_alt: bool,
+    build: impl FnOnce() -> DbResult<(Vec<u8>, Vec<String>)>,
+) -> DbResult<ExportResult> {
+    check_dest_ext(dest, ext)?;
+    let chapters = load_chapters(conn, book_id, chapter_ids)?;
     let missing: Vec<MissingAlt> = images_missing_alt(conn, book_id)?
         .into_iter()
         .filter(|m| chapters.iter().any(|c| c.id == m.chapter_id))
         .collect();
-    if !missing.is_empty() && !opts.allow_missing_alt {
+    if !missing.is_empty() && !allow_missing_alt {
         return Ok(ExportResult { saved: false, chapters: chapters.len(), missing_alt: missing, ..Default::default() });
     }
-    let built = export_docx_bytes(conn, data_dir, book_id, opts)?;
-    write_atomic(dest, &built.bytes)?;
-    let mut warnings = built.warnings;
+    let (bytes, mut warnings) = build()?;
+    write_atomic(dest, &bytes)?;
     if !missing.is_empty() {
         warnings.push(format!("{} image group(s) were exported without alt text.", missing.len()));
     }
-    Ok(ExportResult {
-        saved: true,
-        path: Some(dest.to_string_lossy().into_owned()),
-        bytes: built.bytes.len() as u64,
-        chapters: chapters.len(),
-        missing_alt: missing,
-        warnings,
-    })
+    Ok(ExportResult { saved: true, path: Some(dest.to_string_lossy().into_owned()), bytes: bytes.len() as u64, chapters: chapters.len(), missing_alt: missing, warnings })
+}
+
+/// The whole DOCX export: validate, check alt text for the chosen chapters, build, write atomically.
+pub fn export_docx_to_file(conn: &Connection, data_dir: &Path, book_id: &str, dest: &Path, opts: &ExportOptions) -> DbResult<ExportResult> {
+    export_file(conn, book_id, dest, "docx", opts.chapter_ids.as_deref(), opts.allow_missing_alt, || export_docx_bytes(conn, data_dir, book_id, opts).map(|b| (b.bytes, b.warnings)))
+}
+
+/// Builds the .odt in memory (same options as the DOCX export). Does not check alt text; `export_odt_to_file` does.
+pub fn export_odt_bytes(conn: &Connection, data_dir: &Path, book_id: &str, opts: &ExportOptions) -> DbResult<odt::Built> {
+    if !matches!(opts.notes.as_str(), "drop" | "comments") {
+        return Err(DbError::Invalid("Notes must be 'drop' or 'comments'.".into()));
+    }
+    let book = load_book(conn, book_id, opts.layout == "book")?;
+    let chapters = load_chapters(conn, book_id, opts.chapter_ids.as_deref())?;
+    let mut images = DbImages::new(conn, data_dir);
+    odt::build(&book, &chapters, opts, &mut images)
+}
+
+/// Like `export_docx_to_file` for OpenDocument Text: the path must end in `.odt`; same alt-text gate and atomic write.
+pub fn export_odt_to_file(conn: &Connection, data_dir: &Path, book_id: &str, dest: &Path, opts: &ExportOptions) -> DbResult<ExportResult> {
+    export_file(conn, book_id, dest, "odt", opts.chapter_ids.as_deref(), opts.allow_missing_alt, || export_odt_bytes(conn, data_dir, book_id, opts).map(|b| (b.bytes, b.warnings)))
 }
 
 /// Options for the EPUB export. The book style always applies (its defaults when none was saved).
@@ -296,22 +313,7 @@ pub fn export_epub_bytes(conn: &Connection, data_dir: &Path, book_id: &str, opts
 /// Like `export_docx_to_file`: validates the path (absolute, `.epub`, existing folder, no `..`), applies the alt-text
 /// gate, builds in memory and writes atomically.
 pub fn export_epub_to_file(conn: &Connection, data_dir: &Path, book_id: &str, dest: &Path, opts: &EpubOptions) -> DbResult<ExportResult> {
-    check_dest_ext(dest, "epub")?;
-    let chapters = load_chapters(conn, book_id, opts.chapter_ids.as_deref())?;
-    let missing: Vec<MissingAlt> = images_missing_alt(conn, book_id)?
-        .into_iter()
-        .filter(|m| chapters.iter().any(|c| c.id == m.chapter_id))
-        .collect();
-    if !missing.is_empty() && !opts.allow_missing_alt {
-        return Ok(ExportResult { saved: false, chapters: chapters.len(), missing_alt: missing, ..Default::default() });
-    }
-    let built = export_epub_bytes(conn, data_dir, book_id, opts)?;
-    write_atomic(dest, &built.bytes)?;
-    let mut warnings = built.warnings;
-    if !missing.is_empty() {
-        warnings.push(format!("{} image group(s) were exported without alt text.", missing.len()));
-    }
-    Ok(ExportResult { saved: true, path: Some(dest.to_string_lossy().into_owned()), bytes: built.bytes.len() as u64, chapters: chapters.len(), missing_alt: missing, warnings })
+    export_file(conn, book_id, dest, "epub", opts.chapter_ids.as_deref(), opts.allow_missing_alt, || export_epub_bytes(conn, data_dir, book_id, opts).map(|b| (b.bytes, b.warnings)))
 }
 
 /// The pages and stylesheet the e-reader preview shows (the same ones `export_epub_bytes` packs).

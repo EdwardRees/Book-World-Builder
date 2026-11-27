@@ -332,6 +332,8 @@ export interface DataAdapter {
    * Resolves with saved: false (and writes nothing) while images lack alt text, unless allow_missing_alt is set.
    */
   exportDocx(bookId: string, destPath: string, options: ExportOptions): Promise<ExportResult>;
+  /** Writes the book as OpenDocument Text (.odt) with the same options, path rules and alt-text gate as exportDocx. */
+  exportOdt(bookId: string, destPath: string, options: ExportOptions): Promise<ExportResult>;
   /** Writes the book as an EPUB 3 file (the book style always applies). Same path and alt-text rules as exportDocx. */
   exportEpub(bookId: string, destPath: string, options: EpubOptions): Promise<ExportResult>;
   /** The EPUB's pages and stylesheet for the in-app e-reader preview. Writes nothing. Null chapter ids means all. */

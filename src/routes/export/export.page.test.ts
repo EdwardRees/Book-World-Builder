@@ -6,6 +6,7 @@ const api = vi.hoisted(() => ({
   getBookLayout: vi.fn(async () => ({ saved: true })),
   imagesMissingAlt: vi.fn(async () => [] as unknown[]),
   exportDocx: vi.fn(),
+  exportOdt: vi.fn(),
   exportEpub: vi.fn(),
   epubPreview: vi.fn(),
   printDocument: vi.fn(),
@@ -41,6 +42,8 @@ const ok = { saved: true, path: '/tmp/The Tide.epub', bytes: 2048, chapters: 2, 
 
 beforeEach(async () => {
   api.exportDocx.mockReset().mockResolvedValue({ ...ok, path: '/tmp/The Tide.docx' });
+  api.imagesMissingAlt.mockReset().mockResolvedValue([]);
+  api.exportOdt.mockReset().mockResolvedValue({ ...ok, path: '/tmp/The Tide.odt' });
   api.exportEpub.mockReset().mockResolvedValue(ok);
   api.epubPreview.mockReset().mockResolvedValue({ css: 'p{margin:0}', pages: [
     { id: 'chapter001', kind: 'chapter', title: 'Chapter 1. One', html: '<p>Hello</p>' },
@@ -83,6 +86,36 @@ describe('export page formats', () => {
     expect(api.exportEpub).toHaveBeenCalledWith('b1', '/tmp/The Tide.epub', { chapter_ids: null, allow_missing_alt: false });
     expect(api.exportDocx).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain('Saved');
+  });
+
+  it('exports ODT through exportOdt with the .odt extension, keeping the Word options', async () => {
+    await pick('odt');
+    expect(document.querySelector('input[name="notes"]')).not.toBeNull();
+    expect(document.querySelector('input[name="layout"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('OpenDocument Text');
+    expect(document.body.textContent).toContain('Update Index');
+    button('Export')!.click();
+    await settle();
+    expect(saveDialog.mock.calls[0][0].defaultPath).toBe('The Tide.odt');
+    expect(saveDialog.mock.calls[0][0].filters[0].extensions).toEqual(['odt']);
+    expect(api.exportOdt).toHaveBeenCalledOnce();
+    expect(api.exportOdt.mock.calls[0][0]).toBe('b1');
+    expect(api.exportOdt.mock.calls[0][1]).toBe('/tmp/The Tide.odt');
+    expect(api.exportOdt.mock.calls[0][2]).toMatchObject({ chapter_ids: null, layout: 'book', notes: 'drop', allow_missing_alt: false });
+    expect(api.exportDocx).not.toHaveBeenCalled();
+    expect(api.exportEpub).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('Saved');
+  });
+
+  it('blocks ODT export on missing alt text like Word and EPUB', async () => {
+    api.imagesMissingAlt.mockResolvedValue([{ chapter_id: 'c1', chapter_kind: 'chapter', chapter_number_label: '1', chapter_title: 'One', asset_id: 'a1', file_name: 'x.png', count: 1, reason: 'no_alt' }]);
+    app && unmount(app);
+    document.body.innerHTML = '';
+    app = mount(Page, { target: document.body });
+    await settle();
+    await pick('odt');
+    expect(button('Export')!.disabled).toBe(true);
+    expect(document.body.textContent).toContain('Images missing alt text');
   });
 
   it('sends only the ticked chapters', async () => {
