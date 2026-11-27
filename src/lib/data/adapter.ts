@@ -9,6 +9,7 @@ import type {
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
   EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate,
   PinInput, PinUpdate, RegionInput, RegionUpdate,
+  BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove,
   CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
@@ -173,6 +174,29 @@ export interface DataAdapter {
   deleteMapPath(id: string): Promise<void>;
   /** Maps attached to the entry plus the pins/regions/paths that link to it, each with a location. */
   mapsForEntry(entryId: string): Promise<EntryMaps>;
+
+  // ---- Canvas boards ----
+  listBoards(worldId: string): Promise<BoardSummary[]>;
+  /** The board with its items (back to front, entry and image details joined in) and connectors. */
+  getBoard(id: string): Promise<BoardDetail>;
+  createBoard(worldId: string, name: string): Promise<BoardRecord>;
+  /** Rename, or save the view (centre and zoom). */
+  updateBoard(id: string, update: BoardUpdate): Promise<BoardRecord>;
+  /** Deletes the board's items and connectors only. */
+  deleteBoard(id: string): Promise<void>;
+  /** Notes, entry cards (one per entry per board) and images (an image asset of the world). Colours are names. */
+  createBoardItem(boardId: string, input: BoardItemInput): Promise<BoardItem>;
+  updateBoardItem(id: string, update: BoardItemUpdate): Promise<BoardItem>;
+  /** Moves several items at once, all or nothing (drags and keyboard nudges). */
+  moveBoardItems(boardId: string, moves: ItemMove[]): Promise<void>;
+  /** Also removes the item's connectors. */
+  deleteBoardItem(id: string): Promise<void>;
+  /** Two different items of the board, once per pair (either direction). */
+  createBoardLink(boardId: string, fromItemId: string, toItemId: string, label?: string | null): Promise<BoardLink>;
+  updateBoardLink(id: string, label: string | null): Promise<BoardLink>;
+  deleteBoardLink(id: string): Promise<void>;
+  /** Boards that show the entry as a card. */
+  boardsForEntry(entryId: string): Promise<EntryBoardRef[]>;
 
   // ---- Family lines ----
   /** Parent and child must be different characters in the same world; rejects duplicates and links that would make someone their own ancestor. */

@@ -234,6 +234,8 @@ pub struct AssetUsage {
     /// Entries whose body or notes contain it.
     pub entry_texts: Vec<NameRef>,
     pub maps: i64,
+    /// Boards with an image item for it (counted per board).
+    pub boards: i64,
     /// It is the book style's scene-break ornament.
     pub book_style: bool,
 }
@@ -244,6 +246,7 @@ impl AssetUsage {
             || !self.chapters.is_empty()
             || !self.entry_texts.is_empty()
             || self.maps > 0
+            || self.boards > 0
             || self.book_style
     }
 }
@@ -286,6 +289,7 @@ pub fn asset_usage(conn: &Connection, id: &str) -> DbResult<AssetUsage> {
         }
     }
     u.maps = conn.query_row("SELECT count(*) FROM maps WHERE image_asset_id=?1", [id], |r| r.get(0))?;
+    u.boards = conn.query_row("SELECT count(DISTINCT board_id) FROM board_items WHERE asset_id=?1", [id], |r| r.get(0))?;
     let mut st = conn.prepare("SELECT config FROM book_styles bs JOIN books b ON b.id=bs.book_id WHERE b.world_id=?1")?;
     for cfg in st.query_map([&asset.world_id], |r| r.get::<_, String>(0))? {
         let cfg = serde_json::from_str::<Value>(&cfg?).unwrap_or(Value::Null);
@@ -304,7 +308,7 @@ pub struct DeleteReport {
 
 /// Deletes an asset and its file. Refuses (deleted = false) while anything still references it,
 /// unless `force`; with `force`, references are left dangling (entry/map profile links are cleared by
-/// the schema's ON DELETE SET NULL) and the report says what was affected.
+/// the schema's ON DELETE SET NULL, and board image items are removed) and the report says what was affected.
 pub fn delete_asset(conn: &Connection, data_dir: &Path, id: &str, force: bool) -> DbResult<DeleteReport> {
     let usage = asset_usage(conn, id)?;
     if usage.in_use() && !force {

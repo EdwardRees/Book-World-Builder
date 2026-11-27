@@ -468,6 +468,34 @@ fn restore_round_trip_includes_calendars_events_and_life_dates() {
 }
 
 #[test]
+fn restore_round_trip_includes_boards_items_and_connectors() {
+    use crate::commands::boards::*;
+    use crate::commands::entries::create_entry;
+    let mut e = env();
+    let aria = create_entry(&e.conn, &e.world_id, "character", "Aria").unwrap().summary.id;
+    let (asset_id, _) = e.asset(7);
+    let b = create_board(&e.conn, &e.world_id, "Moods").unwrap();
+    let note = create_item(&e.conn, &b.id, BoardItemInput { kind: "note".into(), x: -40.5, y: 12.0, width: None, height: None, text: Some("rain\nat dusk".into()), color: Some("blue".into()), entry_id: None, asset_id: None }).unwrap();
+    let card = create_item(&e.conn, &b.id, BoardItemInput { kind: "entry".into(), x: 300.0, y: 0.0, width: None, height: None, text: None, color: None, entry_id: Some(aria.clone()), asset_id: None }).unwrap();
+    create_item(&e.conn, &b.id, BoardItemInput { kind: "image".into(), x: 0.0, y: 300.0, width: None, height: None, text: None, color: None, entry_id: None, asset_id: Some(asset_id) }).unwrap();
+    create_link(&e.conn, &b.id, &note.id, &card.id, Some("dreams of".into())).unwrap();
+    update_board(&e.conn, &b.id, BoardUpdate { view_zoom: Some(2.0), view_cx: Some(10.0), ..Default::default() }).unwrap();
+    let before = get_board(&e.conn, &b.id).unwrap();
+    let zip = e.dest("boards.zip");
+    create_backup(&e.conn, &e.data, &zip, "manual").unwrap();
+    let fp = content_fingerprint(&e.conn).unwrap();
+
+    delete_board(&e.conn, &b.id).unwrap();
+    create_board(&e.conn, &e.world_id, "Junk").unwrap();
+    assert_ne!(content_fingerprint(&e.conn).unwrap(), fp);
+    e.restore(&zip).unwrap();
+
+    assert_eq!(content_fingerprint(&e.conn).unwrap(), fp);
+    assert_eq!(get_board(&e.conn, &b.id).unwrap(), before, "items, order, colours, connector label and view are all back");
+    assert_eq!(list_boards(&e.conn, &e.world_id).unwrap().len(), 1);
+}
+
+#[test]
 fn a_version_2_backup_still_restores_and_is_upgraded() {
     let mut e = env();
     e.chapter("Current", "x");

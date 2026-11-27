@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod boards;
 pub mod books;
 pub mod chapters;
 pub mod entries;
@@ -17,6 +18,7 @@ pub mod timeline;
 
 use crate::db::{DbError, DbResult};
 use assets::{Asset, AssetUsage, DeleteReport, MissingAlt};
+use boards::{BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove};
 use books::BookUpdate;
 use chapters::*;
 use entries::*;
@@ -543,6 +545,75 @@ pub fn delete_asset_cmd(db: State<Db>, dir: State<AppDir>, id: String, force: bo
 #[tauri::command]
 pub fn images_missing_alt_cmd(db: State<Db>, book_id: String) -> DbResult<Vec<MissingAlt>> {
     db.with(|c| assets::images_missing_alt(c, &book_id))
+}
+
+// ---------------------------------------------------------------
+// Boards
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn list_boards_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<BoardSummary>> {
+    db.with(|c| boards::list_boards(c, &world_id))
+}
+
+#[tauri::command]
+pub fn get_board_cmd(db: State<Db>, id: String) -> DbResult<BoardDetail> {
+    db.with(|c| boards::get_board(c, &id))
+}
+
+#[tauri::command]
+pub fn create_board_cmd(db: State<Db>, world_id: String, name: String) -> DbResult<BoardRecord> {
+    db.with(|c| boards::create_board(c, &world_id, &name))
+}
+
+#[tauri::command]
+pub fn update_board_cmd(db: State<Db>, id: String, update: BoardUpdate) -> DbResult<BoardRecord> {
+    db.with(|c| boards::update_board(c, &id, update))
+}
+
+#[tauri::command]
+pub fn delete_board_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| boards::delete_board(c, &id))
+}
+
+#[tauri::command]
+pub fn create_board_item_cmd(db: State<Db>, board_id: String, input: BoardItemInput) -> DbResult<BoardItem> {
+    db.with(|c| boards::create_item(c, &board_id, input))
+}
+
+#[tauri::command]
+pub fn update_board_item_cmd(db: State<Db>, id: String, update: BoardItemUpdate) -> DbResult<BoardItem> {
+    db.with(|c| boards::update_item(c, &id, update))
+}
+
+#[tauri::command]
+pub fn move_board_items_cmd(db: State<Db>, board_id: String, moves: Vec<ItemMove>) -> DbResult<()> {
+    db.with(|c| boards::move_items(c, &board_id, &moves))
+}
+
+#[tauri::command]
+pub fn delete_board_item_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| boards::delete_item(c, &id))
+}
+
+#[tauri::command]
+pub fn create_board_link_cmd(db: State<Db>, board_id: String, from_item_id: String, to_item_id: String, label: Option<String>) -> DbResult<BoardLink> {
+    db.with(|c| boards::create_link(c, &board_id, &from_item_id, &to_item_id, label))
+}
+
+#[tauri::command]
+pub fn update_board_link_cmd(db: State<Db>, id: String, label: Option<String>) -> DbResult<BoardLink> {
+    db.with(|c| boards::update_link_label(c, &id, label))
+}
+
+#[tauri::command]
+pub fn delete_board_link_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| boards::delete_link(c, &id))
+}
+
+#[tauri::command]
+pub fn boards_for_entry_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<EntryBoardRef>> {
+    db.with(|c| boards::boards_for_entry(c, &entry_id))
 }
 
 // ---------------------------------------------------------------

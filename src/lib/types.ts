@@ -207,7 +207,7 @@ export interface Asset {
 }
 export interface NameRef { id: string; name: string }
 export interface AssetUsage {
-  profile_entries: NameRef[]; chapters: NameRef[]; entry_texts: NameRef[]; maps: number; book_style: boolean;
+  profile_entries: NameRef[]; chapters: NameRef[]; entry_texts: NameRef[]; maps: number; boards: number; book_style: boolean;
 }
 export interface DeleteReport { deleted: boolean; usage: AssetUsage }
 export interface MissingAlt {
@@ -312,6 +312,36 @@ export interface EntryMapItem {
   map_id: string; map_name: string; kind: 'pin' | 'region' | 'path'; item_id: string; label: string | null; x: number; y: number;
 }
 export interface EntryMaps { maps: { id: string; name: string }[]; items: EntryMapItem[] }
+
+// ---- Canvas boards (board units: one unit is a pixel at zoom 1) ----
+export type BoardItemKind = 'note' | 'entry' | 'image';
+export type BoardColor = 'yellow' | 'green' | 'blue' | 'pink' | 'orange' | 'purple' | 'gray' | 'white';
+export interface BoardRecord {
+  id: string; world_id: string; name: string; view_cx: number; view_cy: number; view_zoom: number;
+  created_at: string; updated_at: string;
+}
+export interface BoardSummary { id: string; name: string; item_count: number; link_count: number; updated_at: string }
+export interface BoardItem {
+  id: string; board_id: string; kind: BoardItemKind; x: number; y: number; width: number; height: number; z: number;
+  text: string | null; color: BoardColor | null;
+  entry_id: string | null; entry_name: string | null; entry_type: EntryType | null; entry_slug: string | null;
+  entry_summary: string | null;
+  asset_id: string | null; asset_alt: string | null; asset_width: number | null; asset_height: number | null;
+}
+export interface BoardLink { id: string; board_id: string; from_item_id: string; to_item_id: string; label: string | null }
+/** Items come back in stacking order, back to front. */
+export interface BoardDetail { board: BoardRecord; items: BoardItem[]; links: BoardLink[] }
+export interface BoardItemInput {
+  kind: BoardItemKind; x: number; y: number; width?: number; height?: number; text?: string | null;
+  color?: BoardColor | null; entry_id?: string | null; asset_id?: string | null;
+}
+/** Omitted keys are unchanged; null clears text or colour. */
+export interface BoardItemUpdate {
+  x?: number; y?: number; width?: number; height?: number; z?: number; text?: string | null; color?: BoardColor | null;
+}
+export interface BoardUpdate { name?: string; view_cx?: number; view_cy?: number; view_zoom?: number }
+export interface ItemMove { id: string; x: number; y: number }
+export interface EntryBoardRef { id: string; name: string }
 
 // ---- Wiki: templates, links, tags, index, search ----
 export type FieldKind = 'text' | 'longtext' | 'number' | 'entry-link' | 'select' | 'list';

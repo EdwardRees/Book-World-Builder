@@ -16,7 +16,7 @@
   import type { WikiTarget } from '$lib/wiki/suggest';
   import { ENTRY_TYPES, chapterRefLabel, collisionMessage } from '$lib/world';
   import type {
-    AliasKind, AliasUpdate, Appearance, Asset, Entry, EntryMaps, EntrySummary, EntryType, EntryUpdate, PlaceRef, TemplateRecord
+    AliasKind, AliasUpdate, Appearance, Asset, Entry, EntryBoardRef, EntryMaps, EntrySummary, EntryType, EntryUpdate, PlaceRef, TemplateRecord
   } from '$lib/types';
 
   let {
@@ -42,6 +42,7 @@
   let profile = $state<{ asset: Asset; url: string | null } | null>(null);
   let imageBusy = $state(false);
   let mapLinks = $state<EntryMaps>({ maps: [], items: [] });
+  let boardRefs = $state<EntryBoardRef[]>([]);
   let customTemplates = $state<TemplateRecord[]>([]);
   /** Names and aliases a [[wiki link]] can point at. */
   let targets = $state<WikiTarget[]>([]);
@@ -87,6 +88,7 @@
       entry = await data.getEntry(entryId);
       appearances = await data.entryAppearances(entryId);
       mapLinks = await data.mapsForEntry(entryId);
+      boardRefs = await data.boardsForEntry(entryId);
       customTemplates = await data.listTemplates(entry.world_id);
       await loadTargets(entry.world_id);
     } catch (e) {
@@ -458,6 +460,17 @@
       </section>
     {/if}
 
+    {#if boardRefs.length}
+      <section aria-labelledby="boards-h">
+        <h3 id="boards-h">On boards</h3>
+        <ul class="appears" aria-label="Boards that include this entry">
+          {#each boardRefs as b (b.id)}
+            <li><a href="/boards?board={encodeURIComponent(b.id)}">{b.name}</a></li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
     <section aria-label="Notes and body">
       <div class="tabs" role="group" aria-label="Rich text">
         <button type="button" aria-pressed={tab === 'notes'} onclick={() => switchTab('notes')}>Private notes</button>
@@ -476,7 +489,7 @@
 
     <section class="danger">
       {#if confirmDelete}
-        <span>Delete “{entry.name}” and its aliases? This can't be undone.</span>
+        <span>Delete “{entry.name}” and its aliases?{boardRefs.length ? ` Its card will also be removed from ${boardRefs.length === 1 ? 'one board' : `${boardRefs.length} boards`}.` : ''} This can't be undone.</span>
         <button type="button" onclick={remove}>Yes, delete</button>
         <button type="button" onclick={() => (confirmDelete = false)}>Cancel</button>
       {:else}

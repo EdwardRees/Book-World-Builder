@@ -2,7 +2,7 @@ use super::*;
 use crate::audit::run_audit;
 use crate::calendar::{AgeStatus, Date, Direction, Era, Month};
 use crate::commands::chapters::{create_chapter, ensure_default_book, BookInfo};
-use crate::commands::entries::{create_entry, delete_entry, get_entry};
+use crate::commands::entries::{create_entry, delete_entry, get_entry, update_entry};
 use crate::db::open_in_memory;
 
 fn setup() -> (Connection, BookInfo) {
@@ -389,4 +389,27 @@ fn removed_dates_keep_derived_data_rebuildable() {
     moved.eras[1] = Era { id: fa, name: "Fourth Age".into(), direction: Direction::Up, offset: 4000 };
     update_calendar(&conn, &c.id, moved).unwrap();
     assert_eq!(titles(&list_timeline(&conn, w, None, None).unwrap()), ["In Third", "In Fourth"]);
+}
+
+#[test]
+fn a_stale_fields_save_cannot_drop_reserved_life_dates() {
+    let (conn, b) = setup();
+    let aria = ent(&conn, &b, "character", "Aria");
+    update_entry(&conn, &aria, EntryUpdate { fields: Some(json!({"role": "Queen"})), ..Default::default() }).unwrap();
+    let life = set_life_dates(&conn, &aria, None, Some(Date::year(10)), Some(Date::year(80))).unwrap();
+    // An infobox that loaded its fields before the dates were set sends an object without them.
+    update_entry(&conn, &aria, EntryUpdate { fields: Some(json!({"role": "Regent", "_custom": 1})), ..Default::default() }).unwrap();
+    let e = get_entry(&conn, &aria).unwrap();
+    assert_eq!(e.fields["role"], "Regent");
+    assert_eq!(get_life_dates(&conn, &aria).unwrap(), life, "dates survive");
+    // An incoming value for a reserved key is still validated and wins over the stored one.
+    let mut f = e.fields.clone();
+    f["_born"] = json!({"calendar_id": life.born.as_ref().unwrap().calendar_id, "year": 12});
+    update_entry(&conn, &aria, EntryUpdate { fields: Some(f), ..Default::default() }).unwrap();
+    assert_eq!(get_life_dates(&conn, &aria).unwrap().born.unwrap().date.year, 12);
+    // Only set_life_dates clears them.
+    set_life_dates(&conn, &aria, None, None, None).unwrap();
+    let e = get_entry(&conn, &aria).unwrap();
+    assert!(e.fields.get("_born").is_none() && e.fields.get("_died").is_none());
+    assert_eq!(e.fields["role"], "Regent");
 }

@@ -5,6 +5,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0001_init", include_str!("migrations/0001_init.sql")),
     ("0002_wiki", include_str!("migrations/0002_wiki.sql")),
     ("0003_timeline", include_str!("migrations/0003_timeline.sql")),
+    ("0004_boards", include_str!("migrations/0004_boards.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -164,5 +165,71 @@ pub(crate) mod tests {
         // A world delete cascades through the new tables.
         conn.execute("DELETE FROM worlds WHERE id='w'", []).unwrap();
         assert_eq!(conn.query_row("SELECT count(*) FROM calendars", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    /// A database as the previous release left it (version 3): the v2 data plus a calendar, a timeline event and a
+    /// structured birth date.
+    pub(crate) fn v3_database_with_data() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrate_to(&conn, 3).unwrap();
+        conn.execute_batch(
+            "INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w','My World','t','t');
+             INSERT INTO books (id, world_id, title, created_at, updated_at) VALUES ('b','w','Book','t','t');
+             INSERT INTO chapters (id, book_id, position, title, created_at, updated_at) VALUES ('c','b',1,'One','t','t');
+             INSERT INTO entries (id, world_id, type, name, slug, fields, created_at, updated_at)
+               VALUES ('e','w','character','Aria','aria','{\"role\":\"Queen\"}','t','t');
+             INSERT INTO calendars (id, world_id, name, months, is_default, created_at, updated_at)
+               VALUES ('cal','w','Reach','[{\"name\":\"Frost\",\"days\":30}]',1,'t','t');
+             INSERT INTO timeline_events (id, world_id, calendar_id, title, start_year, created_at, updated_at)
+               VALUES ('ev','w','cal','Coronation',30,'t','t');",
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn migration_0004_applies_to_a_v3_database_and_keeps_every_row() {
+        let conn = v3_database_with_data();
+        let has = |t: &str| -> bool {
+            conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [t], |r| r.get::<_, i64>(0)).unwrap() == 1
+        };
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        assert!(!has("boards") && !has("board_items") && !has("board_links"));
+        let snapshot = |c: &Connection| -> Vec<String> {
+            [
+                "SELECT id||name||slug||fields||body||created_at FROM entries",
+                "SELECT id||book_id||position||title FROM chapters",
+                "SELECT id||name FROM worlds",
+                "SELECT id||name||months FROM calendars",
+                "SELECT id||title||start_year FROM timeline_events",
+            ]
+            .iter()
+            .flat_map(|q| c.prepare(q).unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(|x| x.unwrap()).collect::<Vec<_>>())
+            .collect()
+        };
+        let before = snapshot(&conn);
+        assert_eq!(before.len(), 5);
+
+        migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
+        assert!(has("boards") && has("board_items") && has("board_links"));
+        assert_eq!(snapshot(&conn), before, "existing data is untouched");
+        assert_eq!(conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+        assert_eq!(conn.prepare("PRAGMA foreign_key_check").unwrap().query_map([], |_| Ok(())).unwrap().count(), 0);
+
+        // The new tables work with the old data, and running again changes nothing.
+        let b = crate::commands::boards::create_board(&conn, "w", "Ideas").unwrap();
+        let item = crate::commands::boards::create_item(
+            &conn,
+            &b.id,
+            crate::commands::boards::BoardItemInput { kind: "entry".into(), x: 0.0, y: 0.0, width: None, height: None, text: None, color: None, entry_id: Some("e".into()), asset_id: None },
+        )
+        .unwrap();
+        assert_eq!(item.entry_name.as_deref(), Some("Aria"));
+        migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM board_items", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        conn.execute("DELETE FROM worlds WHERE id='w'", []).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM boards", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 }

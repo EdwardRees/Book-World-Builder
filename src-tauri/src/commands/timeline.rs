@@ -6,7 +6,7 @@
 //! prefix keeps them out of the infobox), each `{calendar_id, era?, year, month?, day?}`. The free-text `born` and
 //! `died` fields are left alone.
 
-use super::entries::{get_entry, update_entry, EntryUpdate};
+use super::entries::{get_entry, update_entry_impl, EntryUpdate};
 use crate::calendar::{self, Calendar, Date};
 use crate::db::{new_id, now, DbError, DbResult};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -628,7 +628,7 @@ pub fn set_life_dates(conn: &Connection, entry_id: &str, calendar_id: Option<&st
             None => fields.remove(key),
         };
     }
-    let u = update_entry(conn, entry_id, EntryUpdate { fields: Some(Value::Object(fields)), ..Default::default() })?;
+    let u = update_entry_impl(conn, entry_id, EntryUpdate { fields: Some(Value::Object(fields)), ..Default::default() }, false)?;
     life_from_fields(conn, &u.fields)
 }
 

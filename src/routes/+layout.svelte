@@ -31,6 +31,7 @@
       <a href="/world" aria-current={page.url.pathname.startsWith('/world') ? 'page' : undefined}>World</a>
       <a href="/wiki" aria-current={page.url.pathname.startsWith('/wiki') ? 'page' : undefined}>Wiki</a>
       <a href="/atlas" aria-current={page.url.pathname.startsWith('/atlas') ? 'page' : undefined}>Atlas</a>
+      <a href="/boards" aria-current={page.url.pathname.startsWith('/boards') ? 'page' : undefined}>Boards</a>
       <a href="/timeline" aria-current={page.url.pathname.startsWith('/timeline') ? 'page' : undefined}>Timeline</a>
       <a href="/glossary" aria-current={page.url.pathname.startsWith('/glossary') ? 'page' : undefined}>Glossary</a>
       <a href="/graph" aria-current={page.url.pathname.startsWith('/graph') ? 'page' : undefined}>Graph</a>

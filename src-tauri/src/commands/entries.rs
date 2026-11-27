@@ -475,7 +475,14 @@ pub fn list_entries(conn: &Connection, world_id: &str, entry_type: Option<&str>)
     Ok(out)
 }
 
+/// Updates an entry. Keys of `fields` that start with `_` are reserved (structured life dates): when an incoming
+/// `fields` object lacks one, the stored value is kept, so a save made from stale form data cannot drop it. Only
+/// `timeline::set_life_dates` changes them.
 pub fn update_entry(conn: &Connection, id: &str, u: EntryUpdate) -> DbResult<Entry> {
+    update_entry_impl(conn, id, u, true)
+}
+
+pub(crate) fn update_entry_impl(conn: &Connection, id: &str, u: EntryUpdate, keep_reserved: bool) -> DbResult<Entry> {
     let cur = get_entry(conn, id)?;
     let world_id = cur.world_id.clone();
     let tx = conn.unchecked_transaction()?;
@@ -538,6 +545,14 @@ pub fn update_entry(conn: &Connection, id: &str, u: EntryUpdate) -> DbResult<Ent
         Some(f) => {
             validate_fields(&f)?;
             super::timeline::validate_life_fields(&tx, &world_id, &f)?;
+            let mut f = f;
+            if keep_reserved {
+                if let (Some(new), Some(old)) = (f.as_object_mut(), cur.fields.as_object()) {
+                    for (k, v) in old.iter().filter(|(k, _)| k.starts_with('_')) {
+                        new.entry(k.clone()).or_insert_with(|| v.clone());
+                    }
+                }
+            }
             f
         }
         None => cur.fields.clone(),

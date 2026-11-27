@@ -1,0 +1,147 @@
+<script lang="ts">
+  import { BOARD_COLORS, KIND_LABEL, MAX_COORD, MAX_SIZE, MIN_SIZE, clamp, clampSize, connectTargets, itemTitle, parseNumber } from '$lib/boards';
+  import { wikiHref } from '$lib/wiki';
+  import type { BoardColor, BoardItem, BoardItemUpdate, BoardLink } from '$lib/types';
+
+  let {
+    item,
+    items,
+    links,
+    confirmDelete,
+    onupdate,
+    onfront,
+    onconnect,
+    ondisconnect,
+    onlabel,
+    onrequestdelete,
+    oncanceldelete,
+    onconfirmdelete
+  }: {
+    item: BoardItem;
+    items: BoardItem[];
+    links: BoardLink[];
+    confirmDelete: boolean;
+    onupdate: (patch: BoardItemUpdate) => void;
+    onfront: () => void;
+    onconnect: (toId: string, label: string | null) => void;
+    ondisconnect: (linkId: string) => void;
+    onlabel: (linkId: string, label: string | null) => void;
+    onrequestdelete: () => void;
+    oncanceldelete: () => void;
+    onconfirmdelete: () => void;
+  } = $props();
+
+  const uid = $props.id();
+  let target = $state('');
+  let label = $state('');
+
+  const targets = $derived(connectTargets(item.id, items, links));
+  const mine = $derived(links.filter((l) => l.from_item_id === item.id || l.to_item_id === item.id));
+  const otherEnd = (l: BoardLink) => items.find((i) => i.id === (l.from_item_id === item.id ? l.to_item_id : l.from_item_id));
+
+  const limits = { x: [-MAX_COORD, MAX_COORD], y: [-MAX_COORD, MAX_COORD] };
+  function number(ev: Event, key: 'x' | 'y' | 'width' | 'height') {
+    const el = ev.currentTarget as HTMLInputElement;
+    const n = parseNumber(el.value);
+    if (n === null) { el.value = String(item[key]); return; } // not a number: put the old value back
+    const v = key === 'width' || key === 'height' ? clampSize(n) : clamp(n, limits[key][0], limits[key][1]);
+    el.value = String(v);
+    if (v !== item[key]) onupdate({ [key]: v });
+  }
+  function connect() {
+    if (!target) return;
+    onconnect(target, label.trim() || null);
+    target = '';
+    label = '';
+  }
+</script>
+
+<section class="inspector" aria-labelledby="{uid}-h">
+  <h2 id="{uid}-h">{KIND_LABEL[item.kind]}: {itemTitle(item)}</h2>
+  {#if item.kind === 'entry' && item.entry_slug}
+    <p><a href={wikiHref(item.entry_slug)}>Open the entry “{item.entry_name}”</a></p>
+  {/if}
+
+  <div class="grid">
+    <label>X <input type="number" step="10" value={item.x} onchange={(e) => number(e, 'x')} /></label>
+    <label>Y <input type="number" step="10" value={item.y} onchange={(e) => number(e, 'y')} /></label>
+    <label>Width <input type="number" step="10" min={MIN_SIZE} max={MAX_SIZE} value={item.width} onchange={(e) => number(e, 'width')} /></label>
+    <label>Height <input type="number" step="10" min={MIN_SIZE} max={MAX_SIZE} value={item.height} onchange={(e) => number(e, 'height')} /></label>
+  </div>
+  <p class="hint">Arrow keys move the item on the board (Shift for larger steps). Size is {MIN_SIZE} to {MAX_SIZE}.</p>
+
+  <label class="block">{item.kind === 'note' ? 'Text' : 'Caption'}
+    <textarea rows={item.kind === 'note' ? 5 : 2} maxlength="5000" value={item.text ?? ''}
+              oninput={(e) => onupdate({ text: e.currentTarget.value.trim() ? e.currentTarget.value : null })}></textarea>
+  </label>
+
+  <label class="block">Colour
+    <select value={item.color ?? ''} onchange={(e) => onupdate({ color: (e.currentTarget.value || null) as BoardColor | null })}>
+      <option value="">Default</option>
+      {#each BOARD_COLORS as c (c)}<option value={c}>{c}</option>{/each}
+    </select>
+  </label>
+
+  <p><button type="button" onclick={onfront}>Bring to front</button></p>
+
+  <fieldset>
+    <legend>Connections</legend>
+    {#if mine.length}
+      <ul>
+        {#each mine as l (l.id)}
+          {@const o = otherEnd(l)}
+          <li>
+            <span>{l.from_item_id === item.id ? 'To' : 'From'} {o ? itemTitle(o) : 'a deleted item'}</span>
+            <label class="inline">Label
+              <input type="text" maxlength="120" value={l.label ?? ''} onchange={(e) => onlabel(l.id, e.currentTarget.value.trim() || null)} />
+            </label>
+            <button type="button" onclick={() => ondisconnect(l.id)}>Disconnect from {o ? itemTitle(o) : 'deleted item'}</button>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="hint">Not connected to anything.</p>
+    {/if}
+    {#if targets.length}
+      <div class="connect">
+        <label>Connect to…
+          <select bind:value={target}>
+            <option value="">Choose an item</option>
+            {#each targets as t (t.id)}<option value={t.id}>{KIND_LABEL[t.kind]}: {itemTitle(t)}</option>{/each}
+          </select>
+        </label>
+        <label>Label (optional) <input type="text" maxlength="120" bind:value={label} /></label>
+        <button type="button" disabled={!target} onclick={connect}>Connect</button>
+      </div>
+    {:else}
+      <p class="hint">There is nothing else on the board to connect to.</p>
+    {/if}
+  </fieldset>
+
+  <p class="danger">
+    {#if confirmDelete}
+      <span role="alert">Delete this {KIND_LABEL[item.kind].toLowerCase()}{mine.length ? ` and its ${mine.length === 1 ? 'connection' : `${mine.length} connections`}` : ''}?
+        {item.kind === 'entry' ? 'The entry itself is kept.' : item.kind === 'image' ? 'The image file is kept.' : ''}</span>
+      <button type="button" onclick={onconfirmdelete}>Yes, delete</button>
+      <button type="button" onclick={oncanceldelete}>Cancel</button>
+    {:else}
+      <button type="button" onclick={onrequestdelete}>Delete {KIND_LABEL[item.kind].toLowerCase()}…</button>
+    {/if}
+  </p>
+</section>
+
+<style>
+  .inspector { display: flex; flex-direction: column; gap: 0.6rem; }
+  h2 { font-size: 1rem; margin: 0; overflow-wrap: anywhere; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+  label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.85rem; }
+  label.inline { flex-direction: row; align-items: center; }
+  input, select, textarea { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.4rem; font: inherit; }
+  .hint { color: var(--muted); font-size: 0.8rem; margin: 0; }
+  fieldset { border: 1px solid var(--border); border-radius: 6px; display: flex; flex-direction: column; gap: 0.5rem; }
+  ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.5rem; }
+  li { display: flex; flex-direction: column; gap: 0.25rem; }
+  .connect { display: flex; flex-direction: column; gap: 0.4rem; }
+  p { margin: 0; }
+  .danger { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+</style>
