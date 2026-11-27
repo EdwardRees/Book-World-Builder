@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bibleCsv, bibleTable, bibleText, cellFor, cellState, cellSummary, csvField, filterBible, sortBible } from './bible';
+import { bibleTable, bibleText, cellFor, cellState, cellSummary, filterBible, sortBible } from './bible';
 import type { BibleCell, BibleRow } from './types';
 
 const cell = (book_id: string, over: Partial<BibleCell> = {}): BibleCell => ({ book_id, mention_count: 0, chapter_count: 0, role: null, status: null, has_summary: false, ...over });
@@ -48,36 +48,19 @@ describe('bible helpers', () => {
   });
 });
 
-describe('CSV and text export', () => {
+describe('table and text export', () => {
   const books = [{ book_id: 'b1', title: 'One', series_order: 1 }, { book_id: 'b2', title: 'Two, the sequel', series_order: 2 }];
-  it('escapes fields per RFC 4180', () => {
-    expect(csvField('plain')).toBe('plain');
-    expect(csvField('a,b')).toBe('"a,b"');
-    expect(csvField('say "hi"')).toBe('"say ""hi"""');
-    expect(csvField('line1\nline2')).toBe('"line1\nline2"');
-    expect(csvField('a\r\nb')).toBe('"a\r\nb"');
-    expect(csvField('')).toBe('');
-    expect(csvField(' padded')).toBe('" padded"');
-  });
-  it('neutralises spreadsheet formulas with a leading single quote', () => {
-    for (const s of ['=1+1', '+SUM(A1)', '-2+3', '@cmd', '\tx', '\rx']) {
-      const f = csvField(s);
-      expect(f.replace(/^"/, '').startsWith("'")).toBe(true);
-    }
-    expect(csvField('=HYPERLINK("http://x","y")')).toBe('"\'=HYPERLINK(""http://x"",""y"")"');
-    expect(csvField('a=b')).toBe('a=b');
-  });
-  it('writes a header, one line per row in the given order, CRLF line ends and per-book columns', () => {
+  it('builds a header and one line per row in the given order with per-book columns (escaping is done in Rust)', () => {
     const r = [
       row('1', 'Bram', { first: first(4), cells: [cell('b1', { role: 'cameo', status: 'dead', mention_count: 2, chapter_count: 1 })] }),
       row('2', '=Evil', { aliases: ['A', 'B'], type: 'place' })
     ];
-    const csv = bibleCsv({ books }, r);
-    const lines = csv.split('\r\n');
-    expect(lines.at(-1)).toBe('');
-    expect(lines[0]).toBe('Entry,Type,Aliases,First appearance,1. One: Role,1. One: Status,1. One: Mentions,1. One: Chapters,"2. Two, the sequel: Role","2. Two, the sequel: Status","2. Two, the sequel: Mentions","2. Two, the sequel: Chapters"');
-    expect(lines[1]).toBe('Bram,Character,,"One, Chapter 4. t",cameo,dead,2,1,,,,');
-    expect(lines[2]).toBe("'=Evil,Place,A; B,,,,,,,,,");
+    const { header, body } = bibleTable({ books }, r);
+    expect(header).toEqual(['Entry', 'Type', 'Aliases', 'First appearance', '1. One: Role', '1. One: Status', '1. One: Mentions', '1. One: Chapters',
+      '2. Two, the sequel: Role', '2. Two, the sequel: Status', '2. Two, the sequel: Mentions', '2. Two, the sequel: Chapters']);
+    expect(body[0]).toEqual(['Bram', 'Character', '', 'One, Chapter 4. t', 'cameo', 'dead', '2', '1', '', '', '', '']);
+    expect(body[1]).toEqual(['=Evil', 'Place', 'A; B', '', '', '', '', '', '', '', '', '']);
+    for (const l of body) expect(l).toHaveLength(header.length);
   });
   it('writes tab-separated text with cells flattened', () => {
     const r = [row('1', 'A\tB', { aliases: ['x\ny'] })];

@@ -262,16 +262,52 @@ impl Drop for Tmp {
     }
 }
 
+fn v(xs: &[&str]) -> Vec<String> {
+    xs.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn csv_fields_follow_rfc_4180() {
+    assert_eq!(csv_field("plain"), "plain");
+    assert_eq!(csv_field(""), "");
+    assert_eq!(csv_field("a,b"), "\"a,b\"");
+    assert_eq!(csv_field("say \"hi\""), "\"say \"\"hi\"\"\"");
+    assert_eq!(csv_field("l1\nl2"), "\"l1\nl2\"");
+    assert_eq!(csv_field("a\r\nb"), "\"a\r\nb\"");
+    assert_eq!(csv_field(" padded"), "\" padded\"");
+    assert_eq!(csv_field("padded "), "\"padded \"");
+    assert_eq!(csv_field("Zoë, 名前"), "\"Zoë, 名前\"");
+}
+
+#[test]
+fn csv_fields_that_could_be_formulas_get_a_leading_quote() {
+    for s in ["=1+1", "+SUM(A1)", "-2+3", "@cmd", "\tx", "\rx"] {
+        let f = csv_field(s);
+        assert!(f.trim_start_matches('"').starts_with('\''), "{s:?} -> {f:?}");
+    }
+    assert_eq!(csv_field("=HYPERLINK(\"http://x\",\"y\")"), "\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")\"");
+    assert_eq!(csv_field("a=b+c-d@e"), "a=b+c-d@e");
+    assert_eq!(csv_field("'=already"), "'=already");
+}
+
+#[test]
+fn csv_text_has_crlf_after_every_line_and_checks_row_widths() {
+    let t = csv_text(&v(&["A", "B"]), &[v(&["1", "x,y"]), v(&["=2", ""])]).unwrap();
+    assert_eq!(t, "A,B\r\n1,\"x,y\"\r\n'=2,\r\n");
+    assert_eq!(csv_text(&v(&["A"]), &[]).unwrap(), "A\r\n");
+    assert!(csv_text(&v(&["A", "B"]), &[v(&["only"])]).is_err());
+}
+
 #[test]
 fn bible_csv_is_written_atomically_with_a_bom_and_replaces_a_file() {
     let t = Tmp::new();
     let dest = t.0.join("bible.CSV");
-    let n = write_bible_csv(&dest, "Entry,Type\r\n\"A, B\",x\r\n").unwrap();
+    let n = write_bible_csv(&dest, &v(&["Entry", "Type"]), &[v(&["A, B", "x"])]).unwrap();
     let bytes = std::fs::read(&dest).unwrap();
     assert_eq!(n as usize, bytes.len());
     assert_eq!(&bytes[..3], &[0xEF, 0xBB, 0xBF]);
     assert_eq!(std::str::from_utf8(&bytes[3..]).unwrap(), "Entry,Type\r\n\"A, B\",x\r\n");
-    write_bible_csv(&dest, "second\r\n").unwrap();
+    write_bible_csv(&dest, &v(&["second"]), &[]).unwrap();
     assert_eq!(std::fs::read(&dest).unwrap()[3..], *b"second\r\n");
     // no temporary file is left behind
     let names: Vec<String> = std::fs::read_dir(&t.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -281,14 +317,19 @@ fn bible_csv_is_written_atomically_with_a_bom_and_replaces_a_file() {
 #[test]
 fn bible_csv_destination_is_validated() {
     let t = Tmp::new();
-    assert!(write_bible_csv(std::path::Path::new("relative.csv"), "x").is_err());
-    assert!(write_bible_csv(&t.0.join("bible.txt"), "x").is_err());
-    assert!(write_bible_csv(&t.0.join(".csv"), "x").is_err());
-    assert!(write_bible_csv(&t.0.join("missing").join("b.csv"), "x").is_err());
-    assert!(write_bible_csv(&t.0.join("a").join("..").join("b.csv"), "x").is_err());
+    let h = v(&["x"]);
+    assert!(write_bible_csv(std::path::Path::new("relative.csv"), &h, &[]).is_err());
+    assert!(write_bible_csv(&t.0.join("bible.txt"), &h, &[]).is_err());
+    assert!(write_bible_csv(&t.0.join(".csv"), &h, &[]).is_err());
+    assert!(write_bible_csv(&t.0.join("missing").join("b.csv"), &h, &[]).is_err());
+    assert!(write_bible_csv(&t.0.join("a").join("..").join("b.csv"), &h, &[]).is_err());
     std::fs::create_dir(t.0.join("dir.csv")).unwrap();
-    assert!(write_bible_csv(&t.0.join("dir.csv"), "x").is_err());
-    assert!(write_bible_csv(&t.0.join("nul.csv"), "a\0b").is_err());
+    assert!(write_bible_csv(&t.0.join("dir.csv"), &h, &[]).is_err());
+    assert!(write_bible_csv(&t.0.join("nul.csv"), &h, &[v(&["a\0b"])]).is_err());
     assert!(!t.0.join("nul.csv").exists());
-    assert!(write_bible_csv(&t.0.join("big.csv"), &"x".repeat(MAX_CSV_BYTES + 1)).is_err());
+    assert!(write_bible_csv(&t.0.join("ragged.csv"), &v(&["a", "b"]), &[v(&["1"])]).is_err());
+    assert!(!t.0.join("ragged.csv").exists());
+    let big_rows = vec![vec!["x".repeat(1024 * 1024)]; 17]; // 17 MB of cells
+    assert!(write_bible_csv(&t.0.join("big.csv"), &h, &big_rows).is_err());
+    assert!(!t.0.join("big.csv").exists());
 }

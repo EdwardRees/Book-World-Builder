@@ -265,8 +265,8 @@ export interface DataAdapter {
   seriesBible(worldId: string): Promise<SeriesBible>;
   /** The chapter (with its book) an entry is revealed at, or null when it has none (revealed from the start). */
   entryRevealPoint(entryId: string): Promise<RevealPoint | null>;
-  /** Writes CSV text (built by the page) to a `.csv` path from the save dialog; returns the bytes written. */
-  exportBibleCsv(destPath: string, text: string): Promise<number>;
+  /** Writes the table (header and rows as shown) to a `.csv` path from the save dialog; Rust does the CSV escaping. Returns the bytes written. */
+  exportBibleCsv(destPath: string, header: string[], rows: string[][]): Promise<number>;
 
   // ---- Story lens: who knows what ----
   /** Every fact of the world by text, with its subject's name and how many characters know it. */

@@ -1209,10 +1209,11 @@ pub fn entry_reveal_point_cmd(db: State<Db>, entry_id: String) -> DbResult<Optio
     db.with(|c| book_states::entry_reveal_point(c, &entry_id))
 }
 
-/// Saves the Bible table as CSV text to a path chosen with the save dialog. Returns the bytes written.
+/// Saves the Bible table (header and rows, escaped here) as a CSV file at a path chosen with the save dialog.
+/// Returns the bytes written.
 #[tauri::command]
-pub fn export_bible_csv_cmd(dest_path: String, text: String) -> DbResult<u64> {
-    book_states::write_bible_csv(std::path::Path::new(&dest_path), &text)
+pub fn export_bible_csv_cmd(dest_path: String, header: Vec<String>, rows: Vec<Vec<String>>) -> DbResult<u64> {
+    book_states::write_bible_csv(std::path::Path::new(&dest_path), &header, &rows)
 }
 
 #[tauri::command]

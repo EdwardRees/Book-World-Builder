@@ -13,7 +13,7 @@ const bible: SeriesBible = {
     { entry_id: 'e3', name: 'Tower', slug: 'tower', type: 'place', aliases: [], first: null, cells: [] }
   ] satisfies BibleRow[]
 };
-const api = vi.hoisted(() => ({ seriesBible: vi.fn(), exportBibleCsv: vi.fn(async (_dest: string, _text: string) => 2048) }));
+const api = vi.hoisted(() => ({ seriesBible: vi.fn(), exportBibleCsv: vi.fn(async (_dest: string, _header: string[], _rows: string[][]) => 2048) }));
 const dialog = vi.hoisted(() => ({ save: vi.fn(async (_o?: unknown) => '/tmp/bible.csv' as string | null) }));
 const clip = vi.hoisted(() => ({ writeText: vi.fn(async (_t: string) => {}) }));
 vi.mock('$lib/data', () => ({ data: api }));
@@ -91,12 +91,11 @@ describe('series bible page', () => {
     button('Export CSV').click();
     await settle();
     expect(dialog.save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: 'series-bible.csv' }));
-    const [dest, text] = api.exportBibleCsv.mock.calls[0];
+    const [dest, header, rows] = api.exportBibleCsv.mock.calls[0];
     expect(dest).toBe('/tmp/bible.csv');
-    const lines = (text as string).split('\r\n');
-    expect(lines).toHaveLength(4); // header, Bram, Aria, trailing empty
-    expect(lines[1].startsWith('Bram,')).toBe(true);
-    expect(lines[2].startsWith('Aria,')).toBe(true);
+    expect(header.slice(0, 4)).toEqual(['Entry', 'Type', 'Aliases', 'First appearance']);
+    expect(rows.map((r) => r[0])).toEqual(['Bram', 'Aria']); // characters only, name descending
+    expect(rows.every((r) => r.length === header.length)).toBe(true);
     expect(document.body.textContent).toContain('Saved 2 entries');
   });
   it('adds .csv when the dialog returns a name without it, does nothing when cancelled, and shows save errors without hiding the table', async () => {

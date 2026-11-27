@@ -56,7 +56,7 @@ export function cellFor(row: BibleRow, bookId: string): BibleCell | undefined {
   return row.cells.find((c) => c.book_id === bookId);
 }
 
-// ---- export: CSV and tab-separated text ----
+// ---- export: CSV (escaped in Rust) and tab-separated text ----
 
 /** The header and body of the table as plain strings, in the order shown (the caller passes the filtered, sorted rows). */
 export function bibleTable(bible: Pick<SeriesBible, 'books'>, rows: BibleRow[]): { header: string[]; body: string[][] } {
@@ -75,22 +75,6 @@ export function bibleTable(bible: Pick<SeriesBible, 'books'>, rows: BibleRow[]):
     return line;
   });
   return { header, body };
-}
-
-/**
- * One CSV field (RFC 4180): quoted when it holds a comma, quote, CR or LF (or starts/ends with a space), with quotes doubled.
- * A cell a spreadsheet could read as a formula (first character = + - @ tab or CR) gets a leading single quote.
- */
-export function csvField(value: string): string {
-  let v = value;
-  if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
-  return /[",\r\n]|^ | $/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-}
-
-/** CSV text with CRLF line endings and no trailing blank line beyond the final CRLF. */
-export function bibleCsv(bible: Pick<SeriesBible, 'books'>, rows: BibleRow[]): string {
-  const { header, body } = bibleTable(bible, rows);
-  return [header, ...body].map((l) => l.map(csvField).join(',')).join('\r\n') + '\r\n';
 }
 
 /** Tab-separated text for pasting into a document or spreadsheet; tabs and line breaks inside a cell become spaces. */

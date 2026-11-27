@@ -3,7 +3,7 @@
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { save } from '@tauri-apps/plugin-dialog';
-  import { BIBLE_CSV_NAME, bibleCsv, bibleText, cellFor, cellState, cellSummary, filterBible, sortBible, type BibleSortKey, type SortDir } from '$lib/bible';
+  import { BIBLE_CSV_NAME, bibleTable, bibleText, cellFor, cellState, cellSummary, filterBible, sortBible, type BibleSortKey, type SortDir } from '$lib/bible';
   import { ENTRY_TYPES, chapterRefLabel, typeLabel } from '$lib/world';
   import type { EntryType, SeriesBible } from '$lib/types';
 
@@ -49,7 +49,8 @@
       let dest = await save({ defaultPath: BIBLE_CSV_NAME, filters: [{ name: 'CSV (spreadsheet)', extensions: ['csv'] }] });
       if (!dest) return;
       if (!dest.toLowerCase().endsWith('.csv')) dest += '.csv';
-      const bytes = await data.exportBibleCsv(dest, bibleCsv(bible, rows));
+      const { header, body } = bibleTable(bible, rows);
+      const bytes = await data.exportBibleCsv(dest, header, body);
       notice = `Saved ${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} (${Math.max(1, Math.round(bytes / 1024))} KB) to ${dest}`;
     } catch (e) {
       saveError = String(e instanceof Error ? e.message : e);
