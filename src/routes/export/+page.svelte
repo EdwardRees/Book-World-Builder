@@ -184,6 +184,7 @@
 <main>
   <h1>Export</h1>
   {#if manuscript.book}<p class="lead">Exporting <strong>{manuscript.book.title}</strong> only. Switch books from the header to export another.</p>{/if}
+  <p class="lead">Looking to share the world instead? <a href="/export/wiki">Publish wiki</a> writes a spoiler-aware static wiki that readers can browse offline.</p>
   <fieldset class="format">
     <legend>Format</legend>
     <label class="inline"><input type="radio" name="format" value="docx" bind:group={format} /> Word (.docx)</label>

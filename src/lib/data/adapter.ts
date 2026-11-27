@@ -15,7 +15,7 @@ import type {
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
   AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
-  Asset, AssetUsage, ThemeList, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -320,6 +320,12 @@ export interface DataAdapter {
   openPrintWindow(bookId: string, options: PrintOptions): Promise<void>;
   /** Opens the system print dialog for the calling (print) window. The user picks a printer or "Save as PDF" there. */
   printWindow(): Promise<void>;
+  /** What the published wiki would contain at a spoiler horizon: counts, withheld entries (names for the author only) and warnings. Writes nothing. */
+  wikiSitePreview(worldId: string, options: WikiSiteOptions): Promise<WikiSiteReport>;
+  /** Writes the spoiler-aware static wiki to a new or empty folder, or to a .zip file when the path ends in .zip. */
+  exportWikiSite(worldId: string, destPath: string, options: WikiSiteOptions): Promise<WikiExportResult>;
+  /** Sets (or with null clears) the chapter at which an entry is revealed in the published wiki. */
+  setEntryReveal(entryId: string, chapterId: string | null): Promise<void>;
 
   // ---- Backup and restore ----
   /** Last backup times and the automatic/pre-restore backups in the app's backups folder (newest first). */

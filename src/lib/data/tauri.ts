@@ -179,6 +179,9 @@ export const tauriAdapter: DataAdapter = {
   printDocument: (bookId, options) => invoke('print_document_cmd', { bookId, options }),
   openPrintWindow: (bookId, options) => invoke('open_print_window_cmd', { bookId, options }),
   printWindow: () => invoke('print_window_cmd'),
+  wikiSitePreview: (worldId, options) => invoke('wiki_site_preview_cmd', { worldId, options }),
+  exportWikiSite: (worldId, destPath, options) => invoke('export_wiki_site_cmd', { worldId, destPath, options }),
+  setEntryReveal: (entryId, chapterId) => invoke('set_entry_reveal_cmd', { entryId, chapterId }),
 
   backupStatus: () => invoke('backup_status_cmd'),
   createBackup: (destPath) => invoke('create_backup_cmd', { destPath }),

@@ -923,6 +923,38 @@ pub fn epub_preview_cmd(db: State<Db>, dir: State<AppDir>, book_id: String, chap
     db.with(|c| crate::export::epub_preview(c, &dir.0, &book_id, chapter_ids.as_deref()))
 }
 
+/// What the published wiki would contain at a spoiler horizon (counts, withheld entries, warnings). Writes nothing.
+/// The report names withheld entries: it is for the author's eyes in the app and is never written into the site.
+#[tauri::command]
+pub fn wiki_site_preview_cmd(db: State<Db>, dir: State<AppDir>, world_id: String, options: crate::export::wiki_site::WikiSiteOptions) -> DbResult<crate::export::wiki_site::WikiSiteReport> {
+    db.with(|c| {
+        let theme = crate::export::wiki_site::resolve_theme(&dir.0, &options.theme)?;
+        Ok(crate::export::wiki_site::build_site(c, &world_id, &options, &theme, &mut crate::export::wiki_site::NoImages)?.report)
+    })
+}
+
+/// Writes the spoiler-aware static wiki to `dest_path`: a `.zip` file, or a new or empty folder.
+#[tauri::command]
+pub fn export_wiki_site_cmd(
+    db: State<Db>,
+    dir: State<AppDir>,
+    world_id: String,
+    dest_path: String,
+    options: crate::export::wiki_site::WikiSiteOptions,
+) -> DbResult<crate::export::wiki_site::WikiExportResult> {
+    db.with(|c| {
+        let theme = crate::export::wiki_site::resolve_theme(&dir.0, &options.theme)?;
+        let mut images = crate::export::DbImages::new(c, &dir.0);
+        crate::export::wiki_site::export_wiki_site(c, &mut images, &world_id, std::path::Path::new(&dest_path), &options, &theme)
+    })
+}
+
+/// Sets or clears the chapter at which an entry is revealed (the published wiki hides it before that point).
+#[tauri::command]
+pub fn set_entry_reveal_cmd(db: State<Db>, entry_id: String, chapter_id: Option<String>) -> DbResult<()> {
+    db.with(|c| entries::set_entry_reveal(c, &entry_id, chapter_id.as_deref()))
+}
+
 /// The print document (standalone HTML with CSS paged-media rules, plus page geometry). Writes nothing.
 #[tauri::command]
 pub fn print_document_cmd(db: State<Db>, dir: State<AppDir>, book_id: String, options: crate::export::print::PrintOptions) -> DbResult<crate::export::print::PrintDocument> {

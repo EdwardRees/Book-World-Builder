@@ -7,6 +7,7 @@ pub mod epub;
 pub mod print;
 pub mod style;
 pub mod styles;
+pub mod wiki_site;
 
 use crate::commands::assets::{images_missing_alt, resolve_asset_path, sniff_mime, MissingAlt, MAX_ASSET_BYTES};
 use crate::commands::book_styles::get_style_settings;

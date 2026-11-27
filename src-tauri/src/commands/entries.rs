@@ -752,6 +752,24 @@ pub fn delete_alias(conn: &Connection, alias_id: &str) -> DbResult<Entry> {
 // Mention queries
 // ---------------------------------------------------------------
 
+/// Sets (or, with `None`, clears) the chapter at which an entry becomes public in the published wiki. The chapter
+/// must belong to the entry's world. NULL means "revealed from the start".
+pub fn set_entry_reveal(conn: &Connection, entry_id: &str, chapter_id: Option<&str>) -> DbResult<()> {
+    let world_id = entry_world(conn, entry_id)?;
+    if let Some(c) = chapter_id {
+        let ok: i64 = conn.query_row(
+            "SELECT count(*) FROM chapters c JOIN books b ON b.id = c.book_id WHERE c.id=?1 AND b.world_id=?2",
+            params![c, world_id],
+            |r| r.get(0),
+        )?;
+        if ok == 0 {
+            return Err(DbError::Invalid("That chapter isn't in this entry's world.".into()));
+        }
+    }
+    conn.execute("UPDATE entries SET reveal_chapter_id=?1 WHERE id=?2", params![chapter_id, entry_id])?;
+    Ok(())
+}
+
 /// Chapters an entry appears in, in reading order (book order, then position).
 pub fn entry_appearances(conn: &Connection, entry_id: &str) -> DbResult<Vec<Appearance>> {
     entry_world(conn, entry_id)?;

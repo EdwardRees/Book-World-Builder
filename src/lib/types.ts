@@ -314,6 +314,36 @@ export interface PrintDocument {
   chapters: number;
   warnings: string[];
 }
+// ---- Published wiki (spoiler-aware static site) ----
+export type WikiHorizon = { kind: 'everything' } | { kind: 'book'; id: string } | { kind: 'chapter'; id: string };
+export interface WikiSiteOptions {
+  horizon: WikiHorizon;
+  /** Per-book entry state text (author-facing; off unless chosen). */
+  include_states: boolean;
+  include_relationships: boolean;
+  include_timeline: boolean;
+  /** A theme id: built in or from the themes folder. */
+  theme: string;
+}
+export interface WikiEntryStatus { id: string; name: string; type: EntryType; reveal_chapter_id: string | null; included: boolean }
+export interface WikiNameMention { withheld_name: string; pages: string[] }
+/** What the site would contain. Names of withheld entries are for the author only and are never written into the site. */
+export interface WikiSiteReport {
+  horizon_label: string;
+  entries: WikiEntryStatus[];
+  included: number; withheld: number;
+  relationships_included: number; relationships_withheld: number;
+  memberships_included: number; memberships_withheld: number;
+  events_included: number; events_withheld: number;
+  states_included: number;
+  name_mentions: WikiNameMention[];
+  warnings: string[];
+  pages: number; files: number; bytes: number;
+}
+export interface WikiExportResult {
+  path: string; kind: 'folder' | 'zip'; files: number; bytes: number; included: number; withheld: number; warnings: string[];
+}
+
 export interface ExportResult {
   /** False when nothing was written because images lack alt text (see `missing_alt`). */
   saved: boolean;
