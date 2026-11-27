@@ -398,15 +398,19 @@ fn a_stale_fields_save_cannot_drop_reserved_life_dates() {
     update_entry(&conn, &aria, EntryUpdate { fields: Some(json!({"role": "Queen"})), ..Default::default() }).unwrap();
     let life = set_life_dates(&conn, &aria, None, Some(Date::year(10)), Some(Date::year(80))).unwrap();
     // An infobox that loaded its fields before the dates were set sends an object without them.
-    update_entry(&conn, &aria, EntryUpdate { fields: Some(json!({"role": "Regent", "_custom": 1})), ..Default::default() }).unwrap();
+    update_entry(&conn, &aria, EntryUpdate { fields: Some(json!({"role": "Regent"})), ..Default::default() }).unwrap();
     let e = get_entry(&conn, &aria).unwrap();
     assert_eq!(e.fields["role"], "Regent");
     assert_eq!(get_life_dates(&conn, &aria).unwrap(), life, "dates survive");
-    // An incoming value for a reserved key is still validated and wins over the stored one.
-    let mut f = e.fields.clone();
-    f["_born"] = json!({"calendar_id": life.born.as_ref().unwrap().calendar_id, "year": 12});
+    // A stale value for a reserved key (the form loaded _born before the date changed) cannot revert it.
+    let stale = e.fields.clone();
+    let newer = set_life_dates(&conn, &aria, None, Some(Date::year(12)), Some(Date::year(80))).unwrap();
+    let mut f = stale;
+    f["_born"] = json!({"calendar_id": life.born.as_ref().unwrap().calendar_id, "year": 10});
+    f["_invented"] = json!(1);
     update_entry(&conn, &aria, EntryUpdate { fields: Some(f), ..Default::default() }).unwrap();
-    assert_eq!(get_life_dates(&conn, &aria).unwrap().born.unwrap().date.year, 12);
+    assert_eq!(get_life_dates(&conn, &aria).unwrap(), newer, "the stored date wins over a stale one");
+    assert!(get_entry(&conn, &aria).unwrap().fields.get("_invented").is_none(), "a reserved key cannot be added through update_entry");
     // Only set_life_dates clears them.
     set_life_dates(&conn, &aria, None, None, None).unwrap();
     let e = get_entry(&conn, &aria).unwrap();

@@ -475,9 +475,9 @@ pub fn list_entries(conn: &Connection, world_id: &str, entry_type: Option<&str>)
     Ok(out)
 }
 
-/// Updates an entry. Keys of `fields` that start with `_` are reserved (structured life dates): when an incoming
-/// `fields` object lacks one, the stored value is kept, so a save made from stale form data cannot drop it. Only
-/// `timeline::set_life_dates` changes them.
+/// Updates an entry. Keys of `fields` that start with `_` are reserved (structured life dates) and belong to
+/// `timeline::set_life_dates`: incoming values are still validated, but the stored ones always win (a missing one is
+/// kept, a stale or different one is ignored), so a save made from stale form data can neither drop nor revert them.
 pub fn update_entry(conn: &Connection, id: &str, u: EntryUpdate) -> DbResult<Entry> {
     update_entry_impl(conn, id, u, true)
 }
@@ -547,9 +547,13 @@ pub(crate) fn update_entry_impl(conn: &Connection, id: &str, u: EntryUpdate, kee
             super::timeline::validate_life_fields(&tx, &world_id, &f)?;
             let mut f = f;
             if keep_reserved {
-                if let (Some(new), Some(old)) = (f.as_object_mut(), cur.fields.as_object()) {
-                    for (k, v) in old.iter().filter(|(k, _)| k.starts_with('_')) {
-                        new.entry(k.clone()).or_insert_with(|| v.clone());
+                if let Some(new) = f.as_object_mut() {
+                    // The stored reserved keys are authoritative: an incoming value (stale or not) is dropped.
+                    new.retain(|k, _| !k.starts_with('_'));
+                    if let Some(old) = cur.fields.as_object() {
+                        for (k, v) in old.iter().filter(|(k, _)| k.starts_with('_')) {
+                            new.insert(k.clone(), v.clone());
+                        }
                     }
                 }
             }
