@@ -122,11 +122,16 @@ pub struct BoardItemUpdate {
     pub color: Option<Option<String>>,
 }
 
+/// A position change; a resize sends the new size too (both or neither is not required: each is optional).
 #[derive(Debug, Deserialize, Clone)]
 pub struct ItemMove {
     pub id: String,
     pub x: f64,
     pub y: f64,
+    #[serde(default)]
+    pub width: Option<f64>,
+    #[serde(default)]
+    pub height: Option<f64>,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -442,8 +447,8 @@ pub fn update_item(conn: &Connection, id: &str, u: BoardItemUpdate) -> DbResult<
     get_item(conn, id)
 }
 
-/// Moves several items of one board in one transaction (a drag, or a keyboard nudge flushed after a pause).
-/// All or nothing: one bad id or position rejects the whole batch.
+/// Moves (and optionally resizes) several items of one board in one transaction (a drag, a resize, or a keyboard
+/// nudge flushed after a pause). All or nothing: one bad id, position or size rejects the whole batch.
 pub fn move_items(conn: &Connection, board_id: &str, moves: &[ItemMove]) -> DbResult<()> {
     board_world(conn, board_id)?;
     if moves.len() > MAX_BATCH {
@@ -452,13 +457,20 @@ pub fn move_items(conn: &Connection, board_id: &str, moves: &[ItemMove]) -> DbRe
     for m in moves {
         check_coord(m.x, "x")?;
         check_coord(m.y, "y")?;
+        if let Some(w) = m.width {
+            check_size(w, "Width")?;
+        }
+        if let Some(h) = m.height {
+            check_size(h, "Height")?;
+        }
     }
     let tx = conn.unchecked_transaction()?;
     let ts = now();
     for m in moves {
         let n = tx.execute(
-            "UPDATE board_items SET x=?1, y=?2, updated_at=?3 WHERE id=?4 AND board_id=?5",
-            params![m.x, m.y, ts, m.id, board_id],
+            "UPDATE board_items SET x=?1, y=?2, width=coalesce(?3, width), height=coalesce(?4, height), updated_at=?5
+             WHERE id=?6 AND board_id=?7",
+            params![m.x, m.y, m.width, m.height, ts, m.id, board_id],
         )?;
         if n == 0 {
             return Err(DbError::NotFound(format!("board item {} on this board", m.id)));

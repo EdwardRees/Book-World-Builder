@@ -10,6 +10,8 @@
   import EntryPicker from '$lib/components/EntryPicker.svelte';
   import { createMoveQueue, debounced, fitView, itemTitle, nextFront, placeNew, viewOf, zoomAt } from '$lib/boards';
   import type { View } from '$lib/boards';
+  import { sizeSentence } from '$lib/boardResize';
+  import type { Box } from '$lib/boardResize';
   import type { BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardSummary, EntrySummary } from '$lib/types';
 
   const worldId = $derived(manuscript.book?.world_id ?? null);
@@ -30,6 +32,8 @@
   let confirmItemDelete = $state(false);
   let stageW = $state(800);
   let stageH = $state(600);
+  /** Images keep their proportions when resized; Shift locks any item while dragging a handle. */
+  let lockImages = $state(true);
 
   const board = $derived(detail?.board ?? null);
   const selected = $derived(detail?.items.find((i) => i.id === selectedId) ?? null);
@@ -98,6 +102,17 @@
     patchLocal(id, { x, y });
     moves.set(id, x, y);
     if (commit) void flushAll();
+  }
+
+  /** A resize (handle drag or Alt+arrow): applied at once, sent with the position batch after a pause. */
+  function onresize(id: string, box: Box, commit: boolean, via: 'pointer' | 'key') {
+    patchLocal(id, box);
+    moves.set(id, box.x, box.y, box.width, box.height);
+    if (commit) void flushAll();
+    if (commit || via === 'key') {
+      const it = detail?.items.find((i) => i.id === id);
+      if (it) say(sizeSentence(itemTitle(it), box));
+    }
   }
 
   function onupdate(patch: BoardItemUpdate) {
@@ -345,13 +360,13 @@
 
     <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
       {#if mode === 'canvas'}
-        <BoardCanvas items={detail.items} links={detail.links} selectedId={selectedId} {imageUrls} bind:view
-                     onselect={select} {onmove} ondelete={(id) => void requestDelete(id)} />
+        <BoardCanvas items={detail.items} links={detail.links} selectedId={selectedId} {imageUrls} bind:view {lockImages}
+                     onselect={select} {onmove} {onresize} ondelete={(id) => void requestDelete(id)} />
       {:else}
         <BoardList items={detail.items} links={detail.links} {selectedId} onselect={select} ondisconnect={(id) => void disconnect(id)} />
       {/if}
     </div>
-    <p class="hint">Drag to move items and to pan. Keyboard: Tab moves between items, arrow keys move the selected item (Shift for larger steps), Delete removes it. The list view and the panel on the right do everything without dragging.</p>
+    <p class="hint">Drag to move items and to pan; drag a handle on the selected item to resize it (Shift keeps proportions). Keyboard: Tab moves between items, arrow keys move the selected item, Alt plus arrow keys resize it (Shift for larger steps), Delete removes it. The list view and the panel on the right do everything without dragging.</p>
   {/if}
 </main>
 
@@ -359,7 +374,7 @@
   {#if detail && selected}
     {#key selected.id}
       <BoardInspector item={selected} items={detail.items} links={detail.links} confirmDelete={confirmItemDelete}
-                      {onupdate} onfront={front} onconnect={(to, l) => void connect(to, l)} ondisconnect={(id) => void disconnect(id)}
+                      {lockImages} onlockimages={(v) => (lockImages = v)} {onupdate} onfront={front} onconnect={(to, l) => void connect(to, l)} ondisconnect={(id) => void disconnect(id)}
                       onlabel={(id, l) => void relabel(id, l)} onrequestdelete={() => (confirmItemDelete = true)}
                       oncanceldelete={() => (confirmItemDelete = false)} onconfirmdelete={() => void confirmDelete()} />
     {/key}

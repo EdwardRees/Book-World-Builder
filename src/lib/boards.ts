@@ -203,8 +203,9 @@ export function debounced<A extends unknown[]>(fn: (...a: A) => Promise<void> | 
 }
 
 /**
- * Collects item positions while someone drags or nudges and sends them as one batch after `ms` of quiet.
- * Only the latest position of each item is sent. A failed send keeps the positions so the next flush retries.
+ * Collects item positions (and sizes, for a resize) while someone drags, resizes or nudges and sends them as one
+ * batch after `ms` of quiet. Only the latest position of each item is sent; a size that is still waiting is kept when
+ * a later plain move of the same item replaces the entry. A failed send keeps everything so the next flush retries.
  */
 export function createMoveQueue(send: (moves: ItemMove[]) => Promise<void>, ms = 400, onError: (e: unknown) => void = () => {}) {
   const pending = new Map<string, ItemMove>();
@@ -215,7 +216,12 @@ export function createMoveQueue(send: (moves: ItemMove[]) => Promise<void>, ms =
     for (const m of batch) if (pending.get(m.id) === m) pending.delete(m.id);
   }, ms, onError);
   return {
-    set(id: string, x: number, y: number) { pending.set(id, { id, x, y }); d.call(); },
+    set(id: string, x: number, y: number, width?: number, height?: number) {
+      const prev = pending.get(id);
+      const size = width !== undefined && height !== undefined ? { width, height } : prev && prev.width !== undefined ? { width: prev.width, height: prev.height } : {};
+      pending.set(id, { id, x, y, ...size });
+      d.call();
+    },
     forget(id: string) { pending.delete(id); },
     flush: d.flush,
     cancel() { d.cancel(); pending.clear(); },

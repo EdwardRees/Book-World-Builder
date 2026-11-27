@@ -6,6 +6,8 @@
   } from '$lib/boards';
   import type { View } from '$lib/boards';
   import { wikiHref } from '$lib/wiki';
+  import { HANDLES, HANDLE_LABEL, createResizeDrag, keyResize, sameBox } from '$lib/boardResize';
+  import type { Box } from '$lib/boardResize';
   import type { BoardItem, BoardLink } from '$lib/types';
 
   let {
@@ -14,8 +16,10 @@
     selectedId,
     imageUrls,
     view = $bindable(),
+    lockImages = true,
     onselect,
     onmove,
+    onresize,
     ondelete
   }: {
     items: BoardItem[];
@@ -24,9 +28,13 @@
     /** Display URLs of image assets, by asset id (loaded by the page). */
     imageUrls: Record<string, string>;
     view: View;
+    /** Images keep their proportions when resized (Shift locks any item while dragging). */
+    lockImages?: boolean;
     onselect: (id: string | null) => void;
     /** An item moved (drag or arrow keys); `commit` is true when a drag ended. */
     onmove: (id: string, x: number, y: number, commit: boolean) => void;
+    /** An item was resized with a handle (`via` pointer; `commit` on release) or Alt+arrow (`via` key). */
+    onresize?: (id: string, box: Box, commit: boolean, via: 'pointer' | 'key') => void;
     /** The Delete key was pressed on an item (the page asks for confirmation). */
     ondelete: (id: string) => void;
   } = $props();
@@ -103,6 +111,15 @@
     } else if (!g.moved) onselect(null);
   }
 
+  // ---- resize handles (shown on the selected item) ----
+  const resizing = createResizeDrag({
+    box: (id) => { const i = byId.get(id); return i ? { x: i.x, y: i.y, width: i.width, height: i.height } : null; },
+    zoom: () => view.zoom,
+    lock: (id) => lockImages && byId.get(id)?.kind === 'image',
+    resize: (id, box, _ev, commit) => onresize?.(id, box, commit, 'pointer')
+  });
+  const handled = $derived(selectedId ? (byId.get(selectedId) ?? null) : null);
+
   // ---- keyboard ----
   function focusItem(id: string) {
     viewport?.querySelector<HTMLElement>(`[data-item="${id}"]`)?.focus();
@@ -110,6 +127,15 @@
 
   function itemKey(ev: KeyboardEvent, it: BoardItem) {
     if (ev.target !== ev.currentTarget) return; // keys inside a link or field are theirs
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+      const cur: Box = { x: it.x, y: it.y, width: it.width, height: it.height };
+      const next = keyResize(ev.key, ev.shiftKey, cur, { lockAspect: lockImages && it.kind === 'image' });
+      if (next) {
+        ev.preventDefault(); ev.stopPropagation();
+        if (!sameBox(cur, next)) onresize?.(it.id, next, false, 'key');
+        return;
+      }
+    }
     if (ev.key === 'Tab' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
       const i = order.findIndex((x) => x.id === it.id);
       const next = order[i + (ev.shiftKey ? -1 : 1)];
@@ -157,7 +183,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
 <div bind:this={viewport} bind:clientWidth={w} bind:clientHeight={h} class="viewport" role="application" tabindex="0"
      aria-roledescription="board"
-     aria-label="Board canvas. Plus and minus zoom, arrow keys pan. Tab moves between items; arrow keys move the selected item, Shift for larger steps; Delete removes it."
+     aria-label="Board canvas. Plus and minus zoom, arrow keys pan. Tab moves between items; arrow keys move the selected item, Alt plus arrow keys resize it, Shift for larger steps; Delete removes it."
      onpointerdown={downBackground} onpointermove={move} onpointerup={up} onpointercancel={() => (gesture = null)}
      onkeydown={canvasKey}>
   <div class="world" style="transform: {viewTransform(view, size)}">
@@ -192,6 +218,18 @@
         {/if}
       </div>
     {/each}
+    {#if handled && onresize}
+      <!-- Resize handles are a pointer convenience: the keyboard alternative is Alt+arrow on the item, the size fields are in the panel. -->
+      <div class="handles" aria-hidden="true"
+           style="left: {handled.x}px; top: {handled.y}px; width: {handled.width}px; height: {handled.height}px; --hs: {12 / view.zoom}px">
+        {#each HANDLES as hd (hd)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <span class="handle {hd}" data-handle={hd} title="Resize from the {HANDLE_LABEL[hd]}"
+                onpointerdown={(e) => resizing.down(e, handled.id, hd)} onpointermove={resizing.move}
+                onpointerup={resizing.up} onpointercancel={resizing.cancel}></span>
+        {/each}
+      </div>
+    {/if}
   </div>
 </div>
 
@@ -204,6 +242,16 @@
   .link-label { fill: var(--fg); paint-order: stroke; stroke: var(--surface); stroke-linejoin: round; }
   .item { position: absolute; box-sizing: border-box; overflow: hidden; padding: 0.5rem; border-radius: calc(var(--radius) * 1.5); background: var(--fill, #fff); color: #1b1b1b; border: 1px solid rgb(0 0 0 / 0.25); box-shadow: 0 2px 6px rgb(0 0 0 / 0.2); cursor: move; font-size: 14px; line-height: 1.35; }
   .item.selected { outline: 3px solid var(--accent); outline-offset: 1px; }
+  .handles { position: absolute; z-index: 1000000; pointer-events: none; }
+  .handle { position: absolute; width: var(--hs); height: var(--hs); box-sizing: border-box; background: var(--bg); border: 2px solid var(--accent); border-radius: 2px; pointer-events: auto; touch-action: none; }
+  .handle.nw { left: calc(var(--hs) / -2); top: calc(var(--hs) / -2); cursor: nwse-resize; }
+  .handle.n { left: calc(50% - var(--hs) / 2); top: calc(var(--hs) / -2); cursor: ns-resize; }
+  .handle.ne { right: calc(var(--hs) / -2); top: calc(var(--hs) / -2); cursor: nesw-resize; }
+  .handle.e { right: calc(var(--hs) / -2); top: calc(50% - var(--hs) / 2); cursor: ew-resize; }
+  .handle.se { right: calc(var(--hs) / -2); bottom: calc(var(--hs) / -2); cursor: nwse-resize; }
+  .handle.s { left: calc(50% - var(--hs) / 2); bottom: calc(var(--hs) / -2); cursor: ns-resize; }
+  .handle.sw { left: calc(var(--hs) / -2); bottom: calc(var(--hs) / -2); cursor: nesw-resize; }
+  .handle.w { left: calc(var(--hs) / -2); top: calc(50% - var(--hs) / 2); cursor: ew-resize; }
   .item:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
   .item.entry { background: var(--fill, #fff); border-left: 5px solid var(--accent); display: flex; flex-direction: column; gap: 0.15rem; }
   .item.image { padding: 0; display: flex; flex-direction: column; background: #fff; }

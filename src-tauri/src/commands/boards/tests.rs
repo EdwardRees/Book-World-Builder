@@ -166,20 +166,53 @@ fn batch_moves_are_atomic_and_scoped_to_the_board() {
     let a = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
     let a2 = create_item(&c, &b.id, note(1.0, 1.0, "b")).unwrap();
     let foreign = create_item(&c, &other.id, note(7.0, 7.0, "c")).unwrap();
-    move_items(&c, &b.id, &[ItemMove { id: a.id.clone(), x: 50.0, y: -5.5 }, ItemMove { id: a2.id.clone(), x: 9.0, y: 9.0 }]).unwrap();
+    move_items(&c, &b.id, &[mv(&a.id, 50.0, -5.5), mv(&a2.id, 9.0, 9.0)]).unwrap();
     let d = get_board(&c, &b.id).unwrap();
     assert_eq!((d.items[0].x, d.items[0].y, d.items[1].x), (50.0, -5.5, 9.0));
+    assert_eq!((d.items[0].width, d.items[0].height), (200.0, 160.0), "a plain move keeps the size");
     // A bad member rejects everything, including the good moves before it.
-    let r = move_items(&c, &b.id, &[ItemMove { id: a.id.clone(), x: 1.0, y: 1.0 }, ItemMove { id: foreign.id.clone(), x: 0.0, y: 0.0 }]);
+    let r = move_items(&c, &b.id, &[mv(&a.id, 1.0, 1.0), mv(&foreign.id, 0.0, 0.0)]);
     assert!(err(r).contains("not found"));
     assert_eq!(get_board(&c, &b.id).unwrap().items[0].x, 50.0, "rolled back");
     assert_eq!(get_board(&c, &other.id).unwrap().items[0].x, 7.0);
-    assert!(err(move_items(&c, &b.id, &[ItemMove { id: a.id.clone(), x: f64::NAN, y: 0.0 }])).contains("between"));
-    assert!(err(move_items(&c, &b.id, &[ItemMove { id: a.id.clone(), x: 2e5, y: 0.0 }])).contains("between"));
-    let many: Vec<ItemMove> = (0..1001).map(|_| ItemMove { id: a.id.clone(), x: 0.0, y: 0.0 }).collect();
+    assert!(err(move_items(&c, &b.id, &[mv(&a.id, f64::NAN, 0.0)])).contains("between"));
+    assert!(err(move_items(&c, &b.id, &[mv(&a.id, 2e5, 0.0)])).contains("between"));
+    let many: Vec<ItemMove> = (0..1001).map(|_| mv(&a.id, 0.0, 0.0)).collect();
     assert!(err(move_items(&c, &b.id, &many)).contains("At most"));
     move_items(&c, &b.id, &[]).unwrap();
     assert!(err(move_items(&c, "nope", &[])).contains("not found"));
+}
+
+fn mv(id: &str, x: f64, y: f64) -> ItemMove {
+    ItemMove { id: id.into(), x, y, width: None, height: None }
+}
+
+#[test]
+fn batch_moves_can_resize_and_validate_the_size() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let a = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    let a2 = create_item(&c, &b.id, note(1.0, 1.0, "b")).unwrap();
+    let sized = ItemMove { id: a.id.clone(), x: -20.0, y: -10.0, width: Some(300.0), height: Some(90.0) };
+    let width_only = ItemMove { id: a2.id.clone(), x: 1.0, y: 1.0, width: Some(55.0), height: None };
+    move_items(&c, &b.id, &[sized, width_only]).unwrap();
+    let d = get_board(&c, &b.id).unwrap();
+    assert_eq!((d.items[0].x, d.items[0].y, d.items[0].width, d.items[0].height), (-20.0, -10.0, 300.0, 90.0));
+    assert_eq!((d.items[1].width, d.items[1].height), (55.0, 160.0), "an omitted size is unchanged");
+    for bad in [Some(39.0), Some(2001.0), Some(f64::NAN), Some(f64::INFINITY)] {
+        let m = ItemMove { id: a.id.clone(), x: 0.0, y: 0.0, width: bad, height: None };
+        assert!(err(move_items(&c, &b.id, &[m])).contains("Width"), "{bad:?}");
+        let m = ItemMove { id: a.id.clone(), x: 0.0, y: 0.0, width: None, height: bad };
+        assert!(err(move_items(&c, &b.id, &[m])).contains("Height"), "{bad:?}");
+    }
+    // A bad size in the batch rejects the good move before it.
+    let ok = ItemMove { id: a2.id.clone(), x: 500.0, y: 500.0, width: None, height: None };
+    let bad = ItemMove { id: a.id.clone(), x: 0.0, y: 0.0, width: Some(5.0), height: None };
+    assert!(move_items(&c, &b.id, &[ok, bad]).is_err());
+    assert_eq!(get_board(&c, &b.id).unwrap().items[1].x, 1.0);
+    // The JSON from the UI may leave the sizes out entirely.
+    let m: ItemMove = serde_json::from_str(r#"{"id":"x","x":1,"y":2}"#).unwrap();
+    assert_eq!((m.width, m.height), (None, None));
 }
 
 #[test]

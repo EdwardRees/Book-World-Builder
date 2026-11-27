@@ -464,7 +464,8 @@ export interface BoardItemUpdate {
   x?: number; y?: number; width?: number; height?: number; z?: number; text?: string | null; color?: BoardColor | null;
 }
 export interface BoardUpdate { name?: string; view_cx?: number; view_cy?: number; view_zoom?: number }
-export interface ItemMove { id: string; x: number; y: number }
+/** A position change; a resize also carries the new size. */
+export interface ItemMove { id: string; x: number; y: number; width?: number; height?: number }
 export interface EntryBoardRef { id: string; name: string }
 
 // ---- Draggable graph and family tree (manual node positions, keyed by entry id) ----

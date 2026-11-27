@@ -8,6 +8,8 @@
     items,
     links,
     confirmDelete,
+    lockImages = true,
+    onlockimages = () => {},
     onupdate,
     onfront,
     onconnect,
@@ -21,6 +23,9 @@
     items: BoardItem[];
     links: BoardLink[];
     confirmDelete: boolean;
+    /** Resizing an image (by handle, Alt+arrow or the size fields) keeps its proportions. */
+    lockImages?: boolean;
+    onlockimages?: (lock: boolean) => void;
     onupdate: (patch: BoardItemUpdate) => void;
     onfront: () => void;
     onconnect: (toId: string, label: string | null) => void;
@@ -46,7 +51,14 @@
     if (n === null) { el.value = String(item[key]); return; } // not a number: put the old value back
     const v = key === 'width' || key === 'height' ? clampSize(n) : clamp(n, limits[key][0], limits[key][1]);
     el.value = String(v);
-    if (v !== item[key]) onupdate({ [key]: v });
+    if (v === item[key]) return;
+    if (item.kind === 'image' && lockImages && (key === 'width' || key === 'height') && item.width > 0 && item.height > 0) {
+      // Keep the proportion: the other dimension follows (and both stay within the size limits).
+      const other = key === 'width' ? 'height' : 'width';
+      const ratio = key === 'width' ? item.height / item.width : item.width / item.height;
+      const o = clampSize(Math.round(v * ratio));
+      onupdate({ [key]: v, [other]: o });
+    } else onupdate({ [key]: v });
   }
   function connect() {
     if (!target) return;
@@ -68,7 +80,10 @@
     <label>Width <input type="number" step="10" min={MIN_SIZE} max={MAX_SIZE} value={item.width} onchange={(e) => number(e, 'width')} /></label>
     <label>Height <input type="number" step="10" min={MIN_SIZE} max={MAX_SIZE} value={item.height} onchange={(e) => number(e, 'height')} /></label>
   </div>
-  <p class="hint">Arrow keys move the item on the board (Shift for larger steps). Size is {MIN_SIZE} to {MAX_SIZE}.</p>
+  {#if item.kind === 'image'}
+    <label class="check"><input type="checkbox" checked={lockImages} onchange={(e) => onlockimages(e.currentTarget.checked)} /> Keep proportions when resizing</label>
+  {/if}
+  <p class="hint">Arrow keys move the item on the board and Alt plus arrow keys resize it (Shift for larger steps). Drag a handle to resize; hold Shift to keep proportions. Size is {MIN_SIZE} to {MAX_SIZE}.</p>
 
   <label class="block">{item.kind === 'note' ? 'Text' : 'Caption'}
     <textarea rows={item.kind === 'note' ? 5 : 2} maxlength="5000" value={item.text ?? ''}
@@ -136,6 +151,7 @@
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.85rem; }
   label.inline { flex-direction: row; align-items: center; }
+  label.check { flex-direction: row; align-items: center; gap: 0.4rem; }
   input, select, textarea { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.4rem; font: inherit; }
   .hint { color: var(--muted); font-size: 0.8rem; margin: 0; }
   fieldset { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); display: flex; flex-direction: column; gap: calc(0.5rem * var(--density)); }

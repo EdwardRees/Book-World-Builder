@@ -201,6 +201,19 @@ describe('debouncing', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it('sends a size with the position only for a resize, and keeps a waiting size when the item is moved again', async () => {
+    const send = vi.fn(async () => {});
+    const q = createMoveQueue(send, 400);
+    q.set('a', 1, 1, 300, 90);
+    q.set('a', 5, 5); // a nudge after the resize: the size still goes out
+    q.set('b', 2, 2);
+    await q.flush();
+    expect(send).toHaveBeenCalledWith([{ id: 'a', x: 5, y: 5, width: 300, height: 90 }, { id: 'b', x: 2, y: 2 }]);
+    q.set('a', 6, 6);
+    await q.flush();
+    expect(send).toHaveBeenLastCalledWith([{ id: 'a', x: 6, y: 6 }]); // sent once, not repeated
+  });
+
   it('keeps positions queued when a send fails so the next flush retries', async () => {
     let fail = true;
     const send = vi.fn(async () => { if (fail) throw new Error('disk full'); });

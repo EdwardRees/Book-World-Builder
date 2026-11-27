@@ -90,6 +90,59 @@ describe('boards page', () => {
     expect(api.updateBoardItem).toHaveBeenCalledWith('a', { width: 300 });
   });
 
+  it('Alt+arrow resizes the focused item, announces it and sends the size with the move batch', async () => {
+    await open();
+    item('a').focus();
+    await settle();
+    key(item('a'), 'ArrowRight', { altKey: true });
+    key(item('a'), 'ArrowRight', { altKey: true });
+    key(item('a'), 'ArrowDown', { altKey: true, shiftKey: true });
+    expect(item('a').style.width).toBe('220px');
+    expect(item('a').style.height).toBe('210px');
+    expect(document.querySelector('[aria-live=polite]')!.textContent).toBe('Alpha resized to 220 by 210');
+    expect(api.moveBoardItems).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(api.moveBoardItems).toHaveBeenCalledTimes(1);
+    expect(api.moveBoardItems).toHaveBeenCalledWith('b1', [{ id: 'a', x: 0, y: 0, width: 220, height: 210 }]);
+    expect(api.updateBoardItem).not.toHaveBeenCalled();
+  });
+
+  it('a resize with a handle is saved when the pointer is released', async () => {
+    await open();
+    item('b').focus();
+    await settle();
+    const h = document.querySelector<HTMLElement>('[data-handle="se"]')!;
+    const ptr = (type: string, x: number, y: number) => { h.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 })); flushSync(); };
+    ptr('pointerdown', 0, 0);
+    ptr('pointermove', 30, 20);
+    ptr('pointerup', 30, 20);
+    await settle();
+    expect(item('b').style.width).toBe('230px');
+    expect(api.moveBoardItems).toHaveBeenCalledWith('b1', [{ id: 'b', x: 400, y: 0, width: 230, height: 180 }]);
+  });
+
+  it('keeps an image in proportion from the size fields while the lock is on', async () => {
+    detail.items.push(mk('p', { kind: 'image', asset_id: 'as', text: null, width: 240, height: 120, x: 900 }));
+    await open();
+    item('p').focus();
+    await settle();
+    const w = field('Width');
+    w.value = '480';
+    w.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    expect(item('p').style.height).toBe('240px');
+    await vi.advanceTimersByTimeAsync(600);
+    expect(api.updateBoardItem).toHaveBeenCalledWith('p', { width: 480, height: 240 });
+    (field('Keep proportions') as HTMLInputElement).click();
+    flushSync();
+    const h = field('Height');
+    h.value = '100';
+    h.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    expect(item('p').style.width).toBe('480px');
+    expect(item('p').style.height).toBe('100px');
+  });
+
   it('flushes pending changes when the page is closed', async () => {
     await open();
     item('b').focus();
