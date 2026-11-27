@@ -12,7 +12,7 @@ V1 is built (all 17 steps of the IDEA.md build order). It has automated test cov
 
 ## Features
 
-- **Writing**: chapter editor with outline, word counts, autosave, revision history, and block moving (drag handle or Alt+↑/↓). Tab indents; Esc then Tab leaves the editor.
+- **Writing**: chapter editor with outline, word counts, autosave, revision history, and block moving (drag handle or Alt+↑/↓), and custom blocks: letters (Ctrl/Cmd+Alt+L) and text threads (Ctrl/Cmd+Alt+T; Enter adds a message, Ctrl/Cmd+Alt+S switches side, Ctrl/Cmd+Alt+Backspace removes one). They export to DOCX as styled, indented paragraphs. Tab indents; Esc then Tab leaves the editor.
 - **Spell-check and autocorrect**: bundled Hunspell-compatible dictionary. Names and glossary terms are never "corrected".
 - **Import and export**: DOCX and ODT import with chapter detection and a review screen. DOCX export.
 - **World entries**: aliases, templates, tags, chapter breakdowns, relationships, memberships, and a mention index with highlights in the reading view.

@@ -148,6 +148,7 @@ fn para(p: PPr, content: &str) -> String {
 #[derive(Clone, Copy, Default)]
 struct Ctx {
     quote: bool,
+    letter: bool,
     list_depth: u32,
 }
 
@@ -222,6 +223,8 @@ impl<'a> Builder<'a> {
         let num = self.pending_num.take();
         let style = if num.is_some() || ctx.list_depth > 0 {
             "ListParagraph"
+        } else if ctx.letter {
+            "Letter"
         } else if ctx.quote {
             "Quote"
         } else {
@@ -241,6 +244,9 @@ impl<'a> Builder<'a> {
                 self.body.push_str(&para(PPr { style: Some(style), ..Default::default() }, &content));
             }
             Some("blockquote") => self.blocks(Self::children(n), Ctx { quote: true, ..ctx }),
+            // Custom blocks have no Word equivalent: styled, indented paragraph groups.
+            Some("letter") => self.blocks(Self::children(n), Ctx { letter: true, ..ctx }),
+            Some("textThread") => self.text_thread(n),
             Some("bulletList") => self.list(n, ctx, None),
             Some("orderedList") => {
                 let start = n.pointer("/attrs/start").and_then(Value::as_i64).filter(|s| *s >= 0).unwrap_or(1);
@@ -271,6 +277,21 @@ impl<'a> Builder<'a> {
                     self.blocks(kids, ctx);
                 }
             }
+        }
+    }
+
+    /// One paragraph per message: bold "Sender: " then the body. Right-side messages are indented further.
+    fn text_thread(&mut self, n: &Value) {
+        for msg in Self::children(n) {
+            let parts = Self::children(msg);
+            let sender: String = parts.first().map(extract_plain_text).unwrap_or_default().trim().to_string();
+            let body = parts.get(1).map(|b| self.inline(Self::children(b))).unwrap_or_default();
+            if sender.is_empty() && body.is_empty() {
+                continue;
+            }
+            let style = if msg.pointer("/attrs/side").and_then(Value::as_str) == Some("right") { "TextThreadRight" } else { "TextThread" };
+            let label = if sender.is_empty() { String::new() } else { run(&format!("{sender}: "), Marks { bold: true, ..Marks::default() }) };
+            self.body.push_str(&para(PPr { style: Some(style), ..Default::default() }, &format!("{label}{body}")));
         }
     }
 

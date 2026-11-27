@@ -6,6 +6,8 @@
   import { SmallCaps } from '$lib/editor/extensions/smallCaps';
   import { SceneBreak } from '$lib/editor/extensions/sceneBreak';
   import { Image } from '$lib/editor/extensions/image';
+  import { Letter } from '$lib/editor/extensions/letter';
+  import { TextThreadBlock } from '$lib/editor/extensions/textThread';
   import { assetUrl } from '$lib/assets';
   import { data } from '$lib/data';
   import { bookStyle } from '$lib/stores/bookStyle.svelte';
@@ -44,6 +46,7 @@
       extensions: [StarterKit.configure({ heading: { levels: [1, 2, 3] } }), Typography, SmallCaps,
         SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl }),
         Image.configure({ resolveSrc: assetUrl, resolveAlt: async (id) => (await data.getAsset(id)).alt_text }),
+        Letter, ...TextThreadBlock,
         Mentions],
       editorProps: { attributes: { class: 'prose', 'aria-label': label, 'aria-readonly': 'true' } }
     });
@@ -91,6 +94,15 @@
   .reader :global(.wf-image.broken)::before { content: 'Image unavailable'; display: block; padding: 1rem; border: 1px dashed var(--border); color: var(--muted); font-size: 0.85rem; }
   .reader :global(.wf-image figcaption) { font-size: 0.85rem; color: var(--muted); margin-top: 0.3em; }
   .reader :global(.prose blockquote) { border-left: 3px solid var(--border); margin-left: 0; padding-left: 1rem; color: var(--muted); }
+
+  /* Custom blocks (letters, text threads); colours come from the theme variables. */
+  .reader :global(.letter) { margin: 1.2em 0; padding: 0.9em 1.4em 0.3em; margin-left: 2rem; margin-right: 2rem; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 3px; }
+  .reader :global(.letter p) { text-indent: 0; }
+  .reader :global(.text-thread) { margin: 1.2em 0; display: flex; flex-direction: column; gap: 0.5rem; font-family: var(--font-ui, inherit); font-size: 0.95em; line-height: 1.4; }
+  .reader :global(.thread-message) { max-width: 75%; padding: 0.4rem 0.8rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); align-self: flex-start; }
+  .reader :global(.thread-message[data-side='right']) { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent); }
+  .reader :global(.thread-sender) { font-weight: 700; font-size: 0.8em; color: var(--muted); min-height: 1.2em; }
+  .reader :global(.thread-body) { min-height: 1.4em; }
 
   /* Type groups differ by underline style as well as colour. */
   .reader :global(.mention) { cursor: pointer; text-decoration-line: underline; text-decoration-thickness: 2px; text-underline-offset: 0.2em; border-radius: 2px; }

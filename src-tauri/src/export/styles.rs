@@ -87,6 +87,11 @@ pub fn styles_xml(l: &Layout, lang: &str) -> String {
     // Block quote: indented both sides.
     let quote_rpr = if l.name == "clean" { "<w:i/><w:iCs/>" } else { "" };
     s.push_str(&style("Quote", "Quote", Some("Normal"), None, r#"<w:ind w:left="720" w:right="720"/>"#, quote_rpr, "<w:uiPriority w:val=\"29\"/><w:qFormat/>"));
+    // Custom blocks: a letter is an indented block set in italics-free body text; thread messages
+    // ("Sender: text") are indented, the right-hand side further than the left.
+    s.push_str(&style("Letter", "Letter", Some("Normal"), None, &format!(r#"<w:ind w:left="720" w:right="720"/>{}"#, spacing(0, l.after.max(120), l.line)), "", "<w:qFormat/>"));
+    s.push_str(&style("TextThread", "Text Thread", Some("Normal"), None, &format!(r#"<w:ind w:left="720" w:right="1440"/>{}"#, spacing(0, 80, 240)), "", "<w:qFormat/>"));
+    s.push_str(&style("TextThreadRight", "Text Thread Right", Some("TextThread"), None, r#"<w:ind w:left="1440" w:right="720"/>"#, "", "<w:qFormat/>"));
     s.push_str(&style("ListParagraph", "List Paragraph", Some("Normal"), None, r#"<w:ind w:left="720"/>"#, "", "<w:uiPriority w:val=\"34\"/><w:qFormat/>"));
     s.push_str(&style("CodeBlock", "Code Block", Some("Normal"), None, &spacing(0, 0, 240), r#"<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>"#, ""));
     s.push_str(&style("SceneBreak", "Scene Break", Some("Normal"), Some("BodyText"), &format!("<w:keepLines/>{}<w:jc w:val=\"center\"/>", spacing(0, 0, l.line)), "", "<w:qFormat/>"));

@@ -322,6 +322,36 @@ fn scene_break_styles_resolve_like_the_editor() {
 }
 
 #[test]
+fn letters_and_text_threads_export_as_styled_paragraph_groups() {
+    let f = fx();
+    let msg = |side: &str, who: &str, body: Vec<Value>| json!({"type":"textMessage","attrs":{"side":side},"content":[
+        {"type":"textSender","content":if who.is_empty() { vec![] } else { vec![text(who)] }},
+        {"type":"textBody","content":body}]});
+    f.add("chapter", Some("1"), "Customs", doc(vec![
+        p(vec![text("Plain.")]),
+        json!({"type":"letter","content":[p(vec![text("Dear Mara,")]), p(vec![marked("Come ", &["italic"]), text("home & rest.")])]}),
+        json!({"type":"textThread","content":[
+            msg("left", "Mara", vec![text("On my way")]),
+            msg("right", "Jonas", vec![text("See you <soon>")]),
+            msg("left", "", vec![]),
+            msg("left", "", vec![text("no sender")])]}),
+    ]));
+    let bytes = f.export(&bare());
+    parse_all_xml(&bytes);
+    let d = part(&bytes, "word/document.xml").unwrap();
+    assert_eq!(d.matches(r#"<w:pStyle w:val="Letter"/>"#).count(), 2);
+    assert!(d.contains("Dear Mara,") && d.contains("home &amp; rest."));
+    assert_eq!(d.matches(r#"<w:pStyle w:val="TextThread"/>"#).count(), 2, "empty message dropped; left messages");
+    assert_eq!(d.matches(r#"<w:pStyle w:val="TextThreadRight"/>"#).count(), 1);
+    assert!(d.contains("Mara: ") && d.contains("Jonas: ") && d.contains("See you &lt;soon&gt;"));
+    assert!(d.contains("no sender") && !d.contains(": no sender"));
+    let st = part(&bytes, "word/styles.xml").unwrap();
+    for id in ["Letter", "TextThread", "TextThreadRight"] {
+        assert!(st.contains(&format!(r#"w:styleId="{id}""#)), "{id} style defined");
+    }
+}
+
+#[test]
 fn alt_text_gate_refuses_then_allows_with_override() {
     let f = fx();
     let bare_img = f.image("bare.png", "");

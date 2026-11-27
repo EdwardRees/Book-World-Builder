@@ -510,6 +510,44 @@ mod tests {
     }
 
     #[test]
+    fn plain_text_includes_letters_and_text_threads() {
+        let t = |s: &str| json!({"type":"text","text":s});
+        let d = json!({"type":"doc","content":[
+            {"type":"paragraph","content":[t("Before")]},
+            {"type":"letter","content":[
+                {"type":"paragraph","content":[t("Dear Mara,")]},
+                {"type":"paragraph","content":[t("Come home "),{"type":"text","text":"soon","marks":[{"type":"bold"}]}]}]},
+            {"type":"textThread","content":[
+                {"type":"textMessage","attrs":{"side":"left"},"content":[
+                    {"type":"textSender","content":[t("Mara")]},{"type":"textBody","content":[t("On my way")]}]},
+                {"type":"textMessage","attrs":{"side":"right"},"content":[
+                    {"type":"textSender","content":[t("Jonas")]},{"type":"textBody"}]}]},
+            {"type":"paragraph","content":[t("After")]}]});
+        let p = extract_plain_text(&d);
+        assert_eq!(p, "Before\nDear Mara,\nCome home soon\nMara\nOn my way\nJonas\nAfter");
+        assert_eq!(count_words(&p), 12);
+    }
+
+    #[test]
+    fn saving_custom_blocks_indexes_their_text() {
+        let (conn, b) = setup();
+        let ch = create_chapter(&conn, &b.book_id, "chapter", Some("1".into()), "A", None).unwrap();
+        let t = |s: &str| json!({"type":"text","text":s});
+        let d = json!({"type":"doc","content":[
+            {"type":"letter","content":[{"type":"paragraph","content":[t("Dearest Zephyrine")]}]},
+            {"type":"textThread","content":[{"type":"textMessage","attrs":{"side":"left"},"content":[
+                {"type":"textSender","content":[t("Quillon")]},{"type":"textBody","content":[t("hello")]}]}]}]});
+        save_chapter_content(&conn, &ch.id, &d.to_string(), 300).unwrap();
+        let (plain, words): (String, i64) = conn.query_row("SELECT plain_text, word_count FROM chapters WHERE id=?1", [&ch.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(plain, "Dearest Zephyrine\nQuillon\nhello");
+        assert_eq!(words, 4);
+        for w in ["Zephyrine", "Quillon"] {
+            let n: i64 = conn.query_row("SELECT count(*) FROM chapters_fts WHERE chapters_fts MATCH ?1", [w], |r| r.get(0)).unwrap();
+            assert_eq!(n, 1, "{w} is searchable");
+        }
+    }
+
+    #[test]
     fn create_insert_reorder_delete() {
         let (conn, b) = setup();
         let a = create_chapter(&conn, &b.book_id, "chapter", Some("1".into()), "A", None).unwrap();

@@ -3,7 +3,7 @@
    * Renders one node of a TipTap/ProseMirror JSON document as plain HTML (no editor, no scripts beyond the
    * link-preview callbacks), so the same markup can be produced for the V2 static export.
    * Supported: paragraphs, headings (shifted down one level under the page title), lists, quotes, code,
-   * rules, scene breaks, images, bold/italic/strike/code/link/small-caps marks, and wiki links
+   * rules, scene breaks, letters, text threads, images, bold/italic/strike/code/link/small-caps marks, and wiki links
    * (`wikiLink` nodes and plain `[[text]]`).
    */
   import DocNode from './DocNode.svelte';
@@ -54,6 +54,11 @@
 {:else if node.type === 'codeBlock'}<pre><code>{@render inner()}</code></pre>
 {:else if node.type === 'horizontalRule'}<hr />
 {:else if node.type === 'sceneBreak'}<div class="scene-break" role="separator">* * *</div>
+{:else if node.type === 'letter'}<div class="letter" role="group" aria-label="Letter">{@render inner()}</div>
+{:else if node.type === 'textThread'}<div class="text-thread" role="group" aria-label="Text thread">{@render inner()}</div>
+{:else if node.type === 'textMessage'}<div class="thread-message" data-side={node.attrs?.side === 'right' ? 'right' : 'left'}>{@render inner()}</div>
+{:else if node.type === 'textSender'}<div class="thread-sender">{@render inner()}</div>
+{:else if node.type === 'textBody'}<div class="thread-body">{@render inner()}</div>
 {:else if node.type === 'hardBreak'}<br />
 {:else if node.type === 'wikiLink'}
   <WikiLink target={String(node.attrs?.target ?? '')} entryId={typeof node.attrs?.entryId === 'string' ? node.attrs.entryId : null} {ctx} />
@@ -65,6 +70,11 @@
   .small-caps { font-variant-caps: small-caps; }
   .scene-break { text-align: center; letter-spacing: 0.5em; margin: 1.25rem 0; color: var(--muted); }
   blockquote { margin: 0.75rem 0; padding-left: 1rem; border-left: 3px solid var(--border); color: var(--muted); }
+  .letter { margin: 1rem 2rem; padding: 0.6rem 1.2rem 0.1rem; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 3px; }
+  .text-thread { margin: 1rem 0; display: flex; flex-direction: column; gap: 0.5rem; }
+  .thread-message { max-width: 75%; padding: 0.4rem 0.8rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); align-self: flex-start; }
+  .thread-message[data-side='right'] { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent); }
+  .thread-sender { font-weight: 700; font-size: 0.8em; color: var(--muted); }
   pre { background: var(--surface); padding: 0.6rem 0.8rem; border-radius: 4px; overflow: auto; }
   code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.9em; }
   a { color: var(--accent); }

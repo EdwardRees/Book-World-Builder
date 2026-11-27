@@ -6,6 +6,8 @@
   import { NodeSelection } from '@tiptap/pm/state';
   import { SceneBreak } from '$lib/editor/extensions/sceneBreak';
   import { Image } from '$lib/editor/extensions/image';
+  import { Letter } from '$lib/editor/extensions/letter';
+  import { TextThreadBlock } from '$lib/editor/extensions/textThread';
   import { assetUrl, pickAndImport } from '$lib/assets';
   import { bookStyle } from '$lib/stores/bookStyle.svelte';
   import type { SceneBreakStyle } from '$lib/types';
@@ -56,6 +58,7 @@
     const t = sel.node.type.name;
     return t === 'image' || t === 'sceneBreak' ? { type: t, attrs: sel.node.attrs as Record<string, unknown> } : null;
   });
+  const inThread = $derived.by(() => { void tick; return editor?.isActive('textThread') ?? false; });
   const active = (name: string, attrs?: object) => {
     void tick; // re-evaluate on every transaction
     return editor?.isActive(name, attrs) ?? false;
@@ -82,6 +85,8 @@
         WikiLink.configure({ enabled: () => !!wikiLinks, getTargets: () => wikiLinks?.targets() ?? [], onSuggest: (ui) => (suggest = ui), listId }),
         SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl }),
         Image.configure({ resolveSrc: assetUrl, resolveAlt: assetAlt }),
+        Letter,
+        ...TextThreadBlock,
         Indent.configure({ enabled: () => tabIndent ?? settings.tabIndent }),
         ...(compact ? [] : [BlockHandles]),
         Spellcheck.configure({
@@ -214,6 +219,8 @@
   <button class:on={active('orderedList')} onclick={() => editor?.chain().focus().toggleOrderedList().run()} aria-label="Numbered list">1.</button>
   <button class:on={active('blockquote')} onclick={() => editor?.chain().focus().toggleBlockquote().run()} aria-label="Quote">❝</button>
   <button onclick={() => editor?.chain().focus().insertSceneBreak().run()} aria-label="Scene break">* * *</button>
+  <button class:on={active('letter')} onclick={() => editor?.chain().focus().insertLetter().run()} aria-label="Letter (Ctrl/Cmd+Alt+L)" title="Letter (Ctrl/Cmd+Alt+L)">Letter</button>
+  <button class:on={inThread} onclick={() => editor?.chain().focus().insertTextThread().run()} aria-label="Text thread (Ctrl/Cmd+Alt+T)" title="Text thread (Ctrl/Cmd+Alt+T)">Thread</button>
   {#if !compact}
     <button onclick={insertImage} aria-label="Insert image">Image</button>
     <span class="sep"></span>
@@ -222,6 +229,14 @@
   {/if}
   <span class="hint">Esc, then Tab to leave the editor{compact ? '' : ' · Alt+↑/↓ moves a block, or drag its handle'}{spell && settings.spellcheck ? ' · Ctrl/Cmd+. for spelling' : ''}</span>
 </div>
+{#if inThread}
+  <div class="options" role="group" aria-label="Text thread options">
+    <span>Enter: next line or message · Enter on an empty message leaves the thread</span>
+    <button type="button" onclick={() => editor?.chain().focus().addThreadMessage().run()}>Add message</button>
+    <button type="button" onclick={() => editor?.chain().focus().switchThreadSide().run()} title="Ctrl/Cmd+Alt+S">Switch side</button>
+    <button type="button" onclick={() => editor?.chain().focus().removeThreadMessage().run()} title="Ctrl/Cmd+Alt+Backspace">Remove message</button>
+  </div>
+{/if}
 {#if selected?.type === 'image'}
   <div class="options" role="group" aria-label="Image options">
     <label>Alt text (required for export)
@@ -292,6 +307,16 @@
   .editor :global(.wf-image.no-alt) { outline: 2px dashed var(--accent); outline-offset: 4px; }
   .editor :global(.wf-image.no-alt)::after { content: 'Alt text missing'; display: block; font-size: 0.75rem; color: var(--muted); }
   .editor :global(.wf-image figcaption) { font-size: 0.85rem; color: var(--muted); margin-top: 0.3em; }
+  /* Custom blocks (letters, text threads); colours come from the theme variables. */
+  .editor :global(.letter) { margin: 1.2em 0; padding: 0.9em 1.4em 0.3em; margin-left: 2rem; margin-right: 2rem; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 3px; }
+  .editor :global(.letter p) { text-indent: 0; }
+  .editor :global(.text-thread) { margin: 1.2em 0; display: flex; flex-direction: column; gap: 0.5rem; font-family: var(--font-ui, inherit); font-size: 0.95em; line-height: 1.4; }
+  .editor :global(.thread-message) { max-width: 75%; padding: 0.4rem 0.8rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); align-self: flex-start; }
+  .editor :global(.thread-message[data-side='right']) { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent); }
+  .editor :global(.thread-sender) { font-weight: 700; font-size: 0.8em; color: var(--muted); min-height: 1.2em; }
+  .editor :global(.thread-body) { min-height: 1.4em; }
+  .editor :global(.thread-sender:has(> .ProseMirror-trailingBreak:only-child))::before,
+  .editor :global(.thread-body:has(> .ProseMirror-trailingBreak:only-child))::before { content: attr(data-placeholder); color: var(--muted); font-weight: 400; font-style: italic; position: absolute; pointer-events: none; }
   /* Wiki links: a link-like chip; broken ones are dashed and carry a "?" so colour is not the only cue. */
   .editor :global(.wikilink) { color: var(--accent); background: var(--accent-soft); border-radius: 3px; padding: 0 0.15em; cursor: default; }
   .editor :global(.wikilink-broken) { color: var(--muted); background: none; text-decoration: underline dashed; }
