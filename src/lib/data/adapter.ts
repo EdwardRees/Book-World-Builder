@@ -15,7 +15,7 @@ import type {
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
   AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
-  Asset, AssetUsage, ThemeList, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, EpubOptions, EpubPreview, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -314,6 +314,12 @@ export interface DataAdapter {
   exportEpub(bookId: string, destPath: string, options: EpubOptions): Promise<ExportResult>;
   /** The EPUB's pages and stylesheet for the in-app e-reader preview. Writes nothing. Null chapter ids means all. */
   epubPreview(bookId: string, chapterIds: string[] | null): Promise<EpubPreview>;
+  /** The print document (standalone HTML with paged-media CSS, plus page geometry) for the page preview and the print window. Writes nothing. */
+  printDocument(bookId: string, options: PrintOptions): Promise<PrintDocument>;
+  /** Opens the separate print window, which loads the same document and shows only it. */
+  openPrintWindow(bookId: string, options: PrintOptions): Promise<void>;
+  /** Opens the system print dialog for the calling (print) window. The user picks a printer or "Save as PDF" there. */
+  printWindow(): Promise<void>;
 
   // ---- Backup and restore ----
   /** Last backup times and the automatic/pre-restore backups in the app's backups folder (newest first). */

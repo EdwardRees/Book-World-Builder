@@ -4,6 +4,7 @@
 
 pub mod docx;
 pub mod epub;
+pub mod print;
 pub mod style;
 pub mod styles;
 
@@ -318,6 +319,16 @@ pub fn epub_preview(conn: &Connection, data_dir: &Path, book_id: &str, chapter_i
     let chapters = load_chapters(conn, book_id, chapter_ids)?;
     let mut images = DbImages::new(conn, data_dir);
     epub::preview(&book, &chapters, &mut images)
+}
+
+/// The print document (standalone HTML plus page geometry) for the print preview and the print window. Writes
+/// nothing. The book style always applies (defaults when none was saved). The alt-text gate is not applied: it
+/// exists for accessible formats, and paper has no alt text.
+pub fn print_document(conn: &Connection, data_dir: &Path, book_id: &str, opts: &print::PrintOptions) -> DbResult<print::PrintDocument> {
+    let book = load_book(conn, book_id, true)?;
+    let chapters = load_chapters(conn, book_id, opts.chapter_ids.as_deref())?;
+    let mut images = DbImages::new(conn, data_dir);
+    print::build(&book, &chapters, opts, &mut images)
 }
 
 #[cfg(test)]

@@ -6,12 +6,17 @@
   import { manuscript, chapterLabel } from '$lib/stores/manuscript.svelte';
   import { chapterRefLabel } from '$lib/world';
   import EReaderPreview from '$lib/components/EReaderPreview.svelte';
-  import type { EpubOptions, EpubPreview, ExportOptions, ExportResult, MissingAlt } from '$lib/types';
+  import PrintPreview from '$lib/components/PrintPreview.svelte';
+  import type { EpubOptions, EpubPreview, ExportOptions, ExportResult, MissingAlt, PrintDocument } from '$lib/types';
 
   const chapters = $derived(manuscript.chapters);
   let selected = $state<string[]>([]);
   let seededFor = '';
-  let format = $state<'docx' | 'epub'>('docx');
+  let format = $state<'docx' | 'epub' | 'pdf'>('docx');
+  let printDoc = $state<PrintDocument | null>(null);
+  let printBusy = $state(false);
+  let printToc = $state(true);
+  let printNumbers = $state(true);
   let preview = $state<EpubPreview | null>(null);
   let previewBusy = $state(false);
   let titlePage = $state(true);
@@ -67,8 +72,9 @@
 
   const missing = $derived(allMissing.filter((m) => selected.includes(m.chapter_id)));
   const allSelected = $derived(chapters.length > 0 && selected.length === chapters.length);
-  const blockedByAlt = $derived(missing.length > 0 && !allowMissingAlt);
-  const cannotExport = $derived(busy || selected.length === 0 || blockedByAlt);
+  // Paper has no alt text, so the gate applies to the file formats only.
+  const blockedByAlt = $derived(format !== 'pdf' && missing.length > 0 && !allowMissingAlt);
+  const cannotExport = $derived(busy || printBusy || selected.length === 0 || blockedByAlt);
 
   function toggle(id: string, on: boolean) {
     selected = on ? [...selected, id] : selected.filter((s) => s !== id);
@@ -100,17 +106,49 @@
       previewBusy = false;
     }
   }
+  const printOptions = () => ({ chapter_ids: allSelected ? null : selected, toc: printToc, page_numbers: printNumbers });
+  async function showPrintPreview() {
+    const book = manuscript.book;
+    if (!book) return;
+    error = null;
+    printBusy = true;
+    try {
+      await manuscript.flush();
+      printDoc = await data.printDocument(book.book_id, printOptions());
+    } catch (e) {
+      error = String(e);
+    } finally {
+      printBusy = false;
+    }
+  }
+  async function openPrint() {
+    const book = manuscript.book;
+    if (!book) return;
+    error = null;
+    printBusy = true;
+    try {
+      await manuscript.flush();
+      await data.openPrintWindow(book.book_id, printOptions());
+    } catch (e) {
+      error = String(e);
+    } finally {
+      printBusy = false;
+    }
+  }
   // A preview of other chapters (or another book, or the other format) would mislead; drop it.
   $effect(() => {
     void selected;
     void format;
     void manuscript.book?.book_id;
-    untrack(() => (preview = null));
+    void printToc;
+    void printNumbers;
+    untrack(() => { preview = null; printDoc = null; });
   });
 
   async function doExport() {
     const book = manuscript.book;
     if (!book) return;
+    if (format === 'pdf') return openPrint();
     error = null;
     result = null;
     busy = true;
@@ -150,10 +188,15 @@
     <legend>Format</legend>
     <label class="inline"><input type="radio" name="format" value="docx" bind:group={format} /> Word (.docx)</label>
     <label class="inline"><input type="radio" name="format" value="epub" bind:group={format} /> EPUB e-book (.epub)</label>
+    <label class="inline"><input type="radio" name="format" value="pdf" bind:group={format} /> Print / PDF (paged preview, then “Save as PDF” in the print dialog)</label>
   </fieldset>
   {#if format === 'docx'}
     <p class="lead">Write the book as a Word (.docx) file. Chapter headings use real Heading 1 styles and each chapter
       starts on a new page. Mentions, highlights and other app-only marks are never written.</p>
+  {:else if format === 'pdf'}
+    <p class="lead">Print the book from this book’s <a href="/export/style">Book style</a> (trim size, mirrored margins, fonts, chapter
+      headings, front and back matter). A separate window opens with only the book, then the system print dialog, where you choose a
+      printer or “Save as PDF”. The app does not write the PDF itself. See the README for what each platform’s print engine supports.</p>
   {:else}
     <p class="lead">Write the book as a reflowable EPUB 3 file. It uses this book’s <a href="/export/style">Book style</a>
       (font, paragraph style, scene-break symbol, chapter headings, title page, front and back matter); page size and
@@ -194,6 +237,14 @@
       {/if}
     </fieldset>
 
+    {#if format === 'pdf'}
+    <fieldset>
+      <legend>Print options</legend>
+      <label class="inline"><input type="checkbox" bind:checked={printToc} /> Table of contents (titles only; page numbers cannot be filled in)</label>
+      <label class="inline"><input type="checkbox" bind:checked={printNumbers} /> Running page numbers (only drawn by print engines that support page margin boxes)</label>
+    </fieldset>
+    {/if}
+
     {#if format === 'docx'}
     <fieldset>
       <legend>Front of the book</legend>
@@ -227,7 +278,7 @@
     </fieldset>
     {/if}
 
-    {#if missing.length}
+    {#if missing.length && format !== 'pdf'}
       <section class="warn" aria-labelledby="alt-h">
         <h2 id="alt-h"><span aria-hidden="true">⚠</span> Images missing alt text</h2>
         <p>Every image needs alt text before export. Open the chapter, select the image and describe it.</p>
@@ -245,8 +296,13 @@
 
     <div class="row">
       <button class="primary" type="submit" disabled={cannotExport} aria-describedby="export-help">
-        {busy ? 'Exporting…' : 'Export…'}
+        {#if format === 'pdf'}{printBusy ? 'Opening…' : 'Print / Save as PDF…'}{:else}{busy ? 'Exporting…' : 'Export…'}{/if}
       </button>
+      {#if format === 'pdf'}
+        <button type="button" onclick={() => void showPrintPreview()} disabled={printBusy || selected.length === 0}>
+          {printBusy ? 'Building preview…' : 'Show page preview'}
+        </button>
+      {/if}
       {#if format === 'epub'}
         <button type="button" onclick={() => void showPreview()} disabled={previewBusy || selected.length === 0}>
           {previewBusy ? 'Building preview…' : 'Preview in e-reader'}
@@ -259,6 +315,13 @@
       </span>
     </div>
   </form>
+
+  {#if format === 'pdf' && printDoc}
+    <section aria-labelledby="print-h" class="previewbox">
+      <h2 id="print-h">Page preview</h2>
+      <PrintPreview doc={printDoc} onprint={() => void openPrint()} printing={printBusy} />
+    </section>
+  {/if}
 
   {#if format === 'epub' && preview}
     <section aria-labelledby="preview-h" class="previewbox">

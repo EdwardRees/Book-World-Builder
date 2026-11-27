@@ -176,6 +176,9 @@ export const tauriAdapter: DataAdapter = {
   exportDocx: (bookId, destPath, options) => invoke('export_docx_cmd', { bookId, destPath, options }),
   exportEpub: (bookId, destPath, options) => invoke('export_epub_cmd', { bookId, destPath, options }),
   epubPreview: (bookId, chapterIds) => invoke('epub_preview_cmd', { bookId, chapterIds }),
+  printDocument: (bookId, options) => invoke('print_document_cmd', { bookId, options }),
+  openPrintWindow: (bookId, options) => invoke('open_print_window_cmd', { bookId, options }),
+  printWindow: () => invoke('print_window_cmd'),
 
   backupStatus: () => invoke('backup_status_cmd'),
   createBackup: (destPath) => invoke('create_backup_cmd', { destPath }),

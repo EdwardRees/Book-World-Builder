@@ -30,6 +30,9 @@
   });
 </script>
 
+{#if page.url.pathname.startsWith('/print')}
+  {@render children()}
+{:else}
 <div class="app">
   <header>
     <BookSwitcher books={manuscript.books} activeId={manuscript.book?.book_id ?? null}
@@ -61,6 +64,7 @@
   {#if manuscript.error}<div class="err" role="alert">{manuscript.error}</div>{/if}
   <div class="body">{@render children()}</div>
 </div>
+{/if}
 
 <style>
   .app { display: flex; flex-direction: column; height: 100vh; }

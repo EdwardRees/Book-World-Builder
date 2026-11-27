@@ -7,7 +7,9 @@ const api = vi.hoisted(() => ({
   imagesMissingAlt: vi.fn(async () => [] as unknown[]),
   exportDocx: vi.fn(),
   exportEpub: vi.fn(),
-  epubPreview: vi.fn()
+  epubPreview: vi.fn(),
+  printDocument: vi.fn(),
+  openPrintWindow: vi.fn()
 }));
 const chapters = [
   { id: 'c1', kind: 'chapter', number_label: '1', title: 'One', word_count: 10 },
@@ -44,6 +46,9 @@ beforeEach(async () => {
     { id: 'chapter001', kind: 'chapter', title: 'Chapter 1. One', html: '<p>Hello</p>' },
     { id: 'chapter002', kind: 'chapter', title: 'Chapter 2. Two', html: '<p>World</p>' }
   ] });
+  api.printDocument.mockReset().mockResolvedValue({ title: 'The Tide', html: '<!doctype html><html><head></head><body><p>Printed</p></body></html>', page_w_mm: 127, page_h_mm: 203.2,
+    margin_inner_mm: 20, margin_outer_mm: 12, margin_top_mm: 18, margin_bottom_mm: 18, chapters: 2, warnings: [] });
+  api.openPrintWindow.mockReset().mockResolvedValue(undefined);
   saveDialog.mockReset().mockResolvedValue('/tmp/The Tide');
   app = mount(Page, { target: document.body });
   await settle();
@@ -108,5 +113,34 @@ describe('export page formats', () => {
     document.querySelectorAll<HTMLInputElement>('.checks input')[0].click();
     await settle();
     expect(document.querySelector('iframe')).toBeNull();
+  });
+
+  it('previews the print pages and opens the print window with the same options, without the save dialog', async () => {
+    await pick('pdf');
+    expect(document.body.textContent).toContain('The app does not write the PDF itself');
+    button('Show page preview')!.click();
+    await settle();
+    expect(api.printDocument).toHaveBeenCalledWith('b1', { chapter_ids: null, toc: true, page_numbers: true });
+    expect(document.querySelector<HTMLIFrameElement>('iframe')!.getAttribute('srcdoc')).toContain('<p>Printed</p>');
+    document.querySelector<HTMLInputElement>('input[type="checkbox"]:not(.checks input)')!.click();
+    await settle();
+    expect(document.querySelector('iframe')).toBeNull();
+    button('Print / Save as PDF')!.click();
+    await settle();
+    expect(api.openPrintWindow).toHaveBeenCalledTimes(1);
+    expect(api.openPrintWindow.mock.calls[0][1].toc).toBe(false);
+    expect(saveDialog).not.toHaveBeenCalled();
+  });
+
+  it('does not block printing on missing alt text', async () => {
+    api.imagesMissingAlt.mockResolvedValue([{ chapter_id: 'c1', chapter_kind: 'chapter', chapter_number_label: '1', chapter_title: 'One', asset_id: 'a', file_name: 'x.png', count: 1, reason: 'no_alt' }]);
+    app && unmount(app);
+    document.body.innerHTML = '';
+    app = mount(Page, { target: document.body });
+    await settle();
+    await pick('pdf');
+    expect(button('Print / Save as PDF')!.disabled).toBe(false);
+    expect(document.body.textContent).not.toContain('Images missing alt text');
+    api.imagesMissingAlt.mockResolvedValue([]);
   });
 });

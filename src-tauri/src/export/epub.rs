@@ -30,27 +30,40 @@ pub enum PageKind {
 }
 
 #[derive(Debug, Clone)]
-struct Page {
-    id: String,
-    file: String,
-    kind: PageKind,
-    title: String,
+pub(super) struct Page {
+    pub(super) id: String,
+    pub(super) file: String,
+    pub(super) kind: PageKind,
+    pub(super) title: String,
     /// Listed in the table of contents.
-    toc: bool,
+    pub(super) toc: bool,
     /// The `<section>` markup; images point at `../images/<file>`.
-    body: String,
+    pub(super) body: String,
 }
 
-struct ImageFile {
+pub(super) struct ImageFile {
     name: String,
     data: Rc<ImageData>,
 }
 
-struct Package {
-    pages: Vec<Page>,
+pub(super) struct Package {
+    pub(super) pages: Vec<Page>,
     images: Vec<ImageFile>,
-    css: String,
-    warnings: Vec<String>,
+    pub(super) css: String,
+    pub(super) warnings: Vec<String>,
+}
+
+impl Package {
+    /// A page's markup with its `../images/<file>` references replaced by `data:` URLs, so it needs no other files.
+    pub(super) fn inline_images(&self, body: &str) -> String {
+        use base64::Engine;
+        let mut html = body.to_string();
+        for i in &self.images {
+            let uri = format!("data:{};base64,{}", mime_of(i.data.ext), base64::engine::general_purpose::STANDARD.encode(&i.data.bytes));
+            html = html.replace(&format!("src=\"../images/{}\"", i.name), &format!("src=\"{uri}\""));
+        }
+        html
+    }
 }
 
 /// What the e-reader preview shows: the pages in reading order and the stylesheet they share.
@@ -386,7 +399,7 @@ fn title_section(book: &ExportBook) -> String {
 
 // ---------------------------------------------------------------- stylesheet
 
-fn num(v: f64) -> String {
+pub(super) fn num(v: f64) -> String {
     let s = format!("{v:.3}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
@@ -442,19 +455,19 @@ pub fn stylesheet(s: &ResolvedStyle) -> String {
 // ---------------------------------------------------------------- package assembly
 
 /// A BCP 47-ish tag, or "en".
-fn language(l: &str) -> String {
+pub(super) fn language(l: &str) -> String {
     let l = l.trim();
     let ok = !l.is_empty() && l.len() <= 35 && l.split('-').all(|p| !p.is_empty() && p.len() <= 8 && p.chars().all(|c| c.is_ascii_alphanumeric())) && l.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
     if ok { l.to_string() } else { "en".to_string() }
 }
 
 /// The book title for metadata; an empty `dc:title` is invalid.
-fn book_title(book: &ExportBook) -> String {
+pub(super) fn book_title(book: &ExportBook) -> String {
     let t = book.title.trim();
     if t.is_empty() { "Untitled".to_string() } else { t.to_string() }
 }
 
-fn assemble(book: &ExportBook, chapters: &[ExportChapter], images: &mut dyn ImageSource) -> DbResult<Package> {
+pub(super) fn assemble(book: &ExportBook, chapters: &[ExportChapter], images: &mut dyn ImageSource) -> DbResult<Package> {
     let fallback = style::resolve(&Default::default());
     let rs: &ResolvedStyle = book.style.as_ref().unwrap_or(&fallback);
     let mut r = Renderer { book, style: rs, images, media: vec![], media_name: HashMap::new(), webp: 0, unreadable: 0 };
@@ -617,20 +630,8 @@ pub fn build(book: &ExportBook, chapters: &[ExportChapter], identifier: &str, mo
 
 /// The same pages and stylesheet as `build`, for the in-app e-reader. Images become `data:` URLs.
 pub fn preview(book: &ExportBook, chapters: &[ExportChapter], images: &mut dyn ImageSource) -> DbResult<Preview> {
-    use base64::Engine;
     let pkg = assemble(book, chapters, images)?;
-    let pages = pkg
-        .pages
-        .iter()
-        .map(|p| {
-            let mut html = p.body.clone();
-            for i in &pkg.images {
-                let uri = format!("data:{};base64,{}", mime_of(i.data.ext), base64::engine::general_purpose::STANDARD.encode(&i.data.bytes));
-                html = html.replace(&format!("src=\"../images/{}\"", i.name), &format!("src=\"{uri}\""));
-            }
-            PreviewPage { id: p.id.clone(), kind: p.kind, title: p.title.clone(), html }
-        })
-        .collect();
+    let pages = pkg.pages.iter().map(|p| PreviewPage { id: p.id.clone(), kind: p.kind, title: p.title.clone(), html: pkg.inline_images(&p.body) }).collect();
     Ok(Preview { css: pkg.css, pages })
 }
 

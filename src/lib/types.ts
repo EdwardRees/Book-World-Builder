@@ -293,6 +293,27 @@ export interface EpubPreview {
   css: string;
   pages: EpubPreviewPage[];
 }
+export interface PrintOptions {
+  /** Null prints the whole book. */
+  chapter_ids: string[] | null;
+  /** A table of contents (titles and links, no page numbers). */
+  toc: boolean;
+  /** Running page numbers through @page margin boxes (only engines that support them draw them). */
+  page_numbers: boolean;
+}
+export interface PrintDocument {
+  title: string;
+  /** A complete, standalone HTML document (CSS paged media, images as data: URLs, CSP). */
+  html: string;
+  page_w_mm: number;
+  page_h_mm: number;
+  margin_inner_mm: number;
+  margin_outer_mm: number;
+  margin_top_mm: number;
+  margin_bottom_mm: number;
+  chapters: number;
+  warnings: string[];
+}
 export interface ExportResult {
   /** False when nothing was written because images lack alt text (see `missing_alt`). */
   saved: boolean;

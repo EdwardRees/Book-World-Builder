@@ -923,6 +923,45 @@ pub fn epub_preview_cmd(db: State<Db>, dir: State<AppDir>, book_id: String, chap
     db.with(|c| crate::export::epub_preview(c, &dir.0, &book_id, chapter_ids.as_deref()))
 }
 
+/// The print document (standalone HTML with CSS paged-media rules, plus page geometry). Writes nothing.
+#[tauri::command]
+pub fn print_document_cmd(db: State<Db>, dir: State<AppDir>, book_id: String, options: crate::export::print::PrintOptions) -> DbResult<crate::export::print::PrintDocument> {
+    db.with(|c| crate::export::print_document(c, &dir.0, &book_id, &options))
+}
+
+/// Opens (or reuses) the "print" window, which shows only the print document so printing it does not print the app.
+/// The request travels as an initialization script: a JSON literal, never string-built JavaScript.
+#[tauri::command]
+pub async fn open_print_window_cmd(app: tauri::AppHandle, book_id: String, options: crate::export::print::PrintOptions) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("print") {
+        let _ = w.close();
+    }
+    let req = serde_json::json!({ "book_id": book_id, "chapter_ids": options.chapter_ids, "toc": options.toc, "page_numbers": options.page_numbers });
+    let script = format!("window.__PRINT_REQUEST__ = {};", req);
+    tauri::WebviewWindowBuilder::new(&app, "print", tauri::WebviewUrl::App("print".into()))
+        .title("Print preview")
+        .inner_size(900.0, 800.0)
+        .initialization_script(script)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Opens the system print dialog for the calling window (macOS: the native print operation; elsewhere: `window.print()`).
+/// The user chooses a printer or "Save as PDF" there.
+#[tauri::command]
+pub fn print_window_cmd(window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        window.print().map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        window.eval("window.print()").map_err(|e| e.to_string())
+    }
+}
+
 // ---------------------------------------------------------------
 // Backup and restore
 // ---------------------------------------------------------------
