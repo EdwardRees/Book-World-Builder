@@ -490,6 +490,11 @@ export interface BookState {
   id: string; entry_id: string; book_id: string; book_title: string; series_order: number;
   role: string | null; summary: string | null; status: string | null; created_at: string; updated_at: string;
 }
+/** The chapter an entry is revealed at (its reveal point), with the book it is in. */
+export interface RevealPoint {
+  chapter_id: string; book_id: string; book_title: string; series_order: number;
+  kind: ChapterKind; number_label: string | null; title: string;
+}
 /** The same state seen from the book's side. */
 export interface BookEntryState {
   id: string; entry_id: string; entry_name: string; entry_slug: string; entry_type: EntryType; book_id: string;

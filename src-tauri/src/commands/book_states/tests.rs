@@ -234,6 +234,20 @@ fn bible_ranks_use_story_order_after_books_are_reordered() {
     assert_eq!(after.books[0].book_id, b2.book_id);
 }
 
+#[test]
+fn reveal_point_reports_the_chapter_and_its_book_or_none() {
+    let (c, b) = setup();
+    let e = entry(&c, &b.world_id, "character", "Aria");
+    assert_eq!(entry_reveal_point(&c, &e).unwrap(), None);
+    let ch = write(&c, &b.book_id, "Twist", "x");
+    crate::commands::entries::set_entry_reveal(&c, &e, Some(&ch)).unwrap();
+    let p = entry_reveal_point(&c, &e).unwrap().unwrap();
+    assert_eq!((p.chapter_id.as_str(), p.book_id.as_str(), p.title.as_str()), (ch.as_str(), b.book_id.as_str(), "Twist"));
+    crate::commands::entries::set_entry_reveal(&c, &e, None).unwrap();
+    assert_eq!(entry_reveal_point(&c, &e).unwrap(), None);
+    assert!(entry_reveal_point(&c, "nope").is_err());
+}
+
 struct Tmp(std::path::PathBuf);
 impl Tmp {
     fn new() -> Tmp {

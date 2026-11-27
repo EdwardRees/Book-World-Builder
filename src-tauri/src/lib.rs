@@ -175,6 +175,7 @@ pub fn run() {
             delete_book_state_cmd,
             series_bible_cmd,
             export_bible_csv_cmd,
+            entry_reveal_point_cmd,
             list_facts_cmd,
             create_fact_cmd,
             update_fact_cmd,

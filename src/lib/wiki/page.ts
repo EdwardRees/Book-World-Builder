@@ -1,6 +1,6 @@
 import type {
   Appearance, Backlink, CharacterMembership, CharacterRelatives, EntryLinkRow, EntryMaps, EntryRelationship, EntryType,
-  GroupMember, PlaceChild, PlaceConnections, PlaceRef, Tag
+  BookState, GroupMember, PlaceChild, PlaceConnections, PlaceRef, Tag
 } from '$lib/types';
 import type { EntryTemplate } from '$lib/templates';
 import type { ResolvedLink } from './links';
@@ -16,6 +16,21 @@ export interface PlacePageData {
   basedHere: PlaceConnections['based_here'];
   /** Maps attached to the place, and pins/regions/paths linked to it, each with a position. */
   maps: EntryMaps;
+}
+
+/** The "In each book" section: already filtered by the host (the pure component only draws it). */
+export interface BookStatesSectionData {
+  items: BookState[];
+  showNotes: boolean;
+  includeLater: boolean;
+  /** States hidden only because notes are switched off. */
+  hiddenNow: number;
+  /** States in books after the active one that are left out. */
+  laterCount: number;
+  /** Why notes start hidden (a reveal risk), or null. */
+  reason: string | null;
+  ontogglenotes: (on: boolean) => void;
+  ontogglelater: (on: boolean) => void;
 }
 
 /**

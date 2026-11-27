@@ -1204,6 +1204,11 @@ pub fn series_bible_cmd(db: State<Db>, world_id: String) -> DbResult<SeriesBible
     db.with(|c| book_states::series_bible(c, &world_id))
 }
 
+#[tauri::command]
+pub fn entry_reveal_point_cmd(db: State<Db>, entry_id: String) -> DbResult<Option<book_states::RevealPoint>> {
+    db.with(|c| book_states::entry_reveal_point(c, &entry_id))
+}
+
 /// Saves the Bible table as CSV text to a path chosen with the save dialog. Returns the bytes written.
 #[tauri::command]
 pub fn export_bible_csv_cmd(dest_path: String, text: String) -> DbResult<u64> {

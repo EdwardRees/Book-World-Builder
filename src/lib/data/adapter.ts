@@ -10,7 +10,7 @@ import type {
   EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate,
   PinInput, PinUpdate, RegionInput, RegionUpdate,
   BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardLink, BoardLinkRestore, BoardRecord, BoardRestored, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, LinkDirection, LayoutView, NodePosition,
-  BookEntryState, BookState, SeriesBible,
+  BookEntryState, BookState, RevealPoint, SeriesBible,
   CharacterKnowledge, Fact, FactEdit, FactKnowers, IronyGap, Knowledge, KnowledgeEdit,
   CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
@@ -263,6 +263,8 @@ export interface DataAdapter {
   deleteBookState(entryId: string, bookId: string): Promise<void>;
   /** Every entry against every book (mention counts, role, status) plus first appearances. */
   seriesBible(worldId: string): Promise<SeriesBible>;
+  /** The chapter (with its book) an entry is revealed at, or null when it has none (revealed from the start). */
+  entryRevealPoint(entryId: string): Promise<RevealPoint | null>;
   /** Writes CSV text (built by the page) to a `.csv` path from the save dialog; returns the bytes written. */
   exportBibleCsv(destPath: string, text: string): Promise<number>;
 

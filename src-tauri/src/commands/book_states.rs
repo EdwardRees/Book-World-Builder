@@ -348,6 +348,43 @@ pub fn series_bible(conn: &Connection, world_id: &str) -> DbResult<SeriesBible> 
     Ok(SeriesBible { books, rows })
 }
 
+/// Where an entry's reveal chapter sits (the chapter chosen as its "reveal point" for the published wiki).
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct RevealPoint {
+    pub chapter_id: String,
+    pub book_id: String,
+    pub book_title: String,
+    pub series_order: i64,
+    pub kind: String,
+    pub number_label: Option<String>,
+    pub title: String,
+}
+
+/// The entry's reveal chapter with its book, or `None` when it has none (revealed from the start). Used by the
+/// in-app wiki page to decide whether per-book notes risk a spoiler.
+pub fn entry_reveal_point(conn: &Connection, entry_id: &str) -> DbResult<Option<RevealPoint>> {
+    entry_world(conn, entry_id)?;
+    Ok(conn
+        .query_row(
+            "SELECT c.id, b.id, b.title, b.series_order, c.kind, c.number_label, c.title
+             FROM entries e JOIN chapters c ON c.id = e.reveal_chapter_id JOIN books b ON b.id = c.book_id
+             WHERE e.id=?1",
+            [entry_id],
+            |r| {
+                Ok(RevealPoint {
+                    chapter_id: r.get(0)?,
+                    book_id: r.get(1)?,
+                    book_title: r.get(2)?,
+                    series_order: r.get(3)?,
+                    kind: r.get(4)?,
+                    number_label: r.get(5)?,
+                    title: r.get(6)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
 /// Largest Bible CSV accepted (the page builds it from the table shown).
 const MAX_CSV_BYTES: usize = 16 * 1024 * 1024;
 

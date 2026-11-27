@@ -6,8 +6,9 @@
   import EntryPage from '$lib/wiki/EntryPage.svelte';
   import { wikiHref } from '$lib/wiki';
   import { loadWikiPage, resolveBodyImage } from '$lib/wikiData';
-  import type { WikiPageData } from '$lib/wiki/page';
-  import type { Tag } from '$lib/types';
+  import { bookStatesView, riskReason } from '$lib/bookStatesView';
+  import type { BookStatesSectionData, WikiPageData } from '$lib/wiki/page';
+  import type { BookState, RevealPoint, Tag } from '$lib/types';
 
   const slug = $derived(page.params.slug ?? '');
   const worldId = $derived(manuscript.book?.world_id ?? null);
@@ -16,6 +17,31 @@
   let slugs = $state<Record<string, string>>({});
   let missing = $state(false);
   let error = $state<string | null>(null);
+
+  // "In each book": hidden by default when the entry's reveal chapter is in the active book or later, and only
+  // books up to the active book unless the reader asks for the rest.
+  let states = $state<BookState[]>([]);
+  let reveal = $state<RevealPoint | null>(null);
+  let notesChoice = $state<boolean | null>(null); // null = the safe default
+  let includeLater = $state(false);
+  const activeOrder = $derived(manuscript.books.find((b) => b.book_id === manuscript.book?.book_id)?.series_order ?? null);
+  const baseView = $derived(bookStatesView({ states, reveal, activeOrder, showNotes: true, includeLater }));
+  const showNotes = $derived(notesChoice ?? baseView.defaultShowNotes);
+  const statesView = $derived(bookStatesView({ states, reveal, activeOrder, showNotes, includeLater }));
+  const bookStates = $derived<BookStatesSectionData | null>(
+    states.length === 0
+      ? null
+      : {
+          items: statesView.items,
+          showNotes,
+          includeLater,
+          hiddenNow: statesView.hiddenNow,
+          laterCount: statesView.laterCount,
+          reason: riskReason(reveal, statesView),
+          ontogglenotes: (on) => (notesChoice = on),
+          ontogglelater: (on) => (includeLater = on)
+        }
+  );
 
   $effect(() => {
     const s = slug;
@@ -37,7 +63,13 @@
         }
         const loaded = await loadWikiPage(hit.entry_id);
         if (!live) return;
+        const [bs, rp] = await Promise.all([data.listEntryBookStates(loaded.id), data.entryRevealPoint(loaded.id)]);
+        if (!live) return;
         slugs = Object.fromEntries(Object.values(loaded.entries).map((e) => [e.id, e.slug]));
+        states = bs;
+        reveal = rp;
+        notesChoice = null;
+        includeLater = false;
         entry = loaded;
       } catch (e) {
         if (live) error = String(e);
@@ -73,7 +105,7 @@
 {:else if entry}
   <EntryPage page={entry} {href} {tagHref} editHref={`/world?entry=${encodeURIComponent(entry.id)}`}
              onopenchapter={openChapter} resolveImage={resolveBodyImage}
-             familyHref={`/family?entry=${encodeURIComponent(entry.id)}`} {atlasHref} />
+             familyHref={`/family?entry=${encodeURIComponent(entry.id)}`} {atlasHref} {bookStates} />
 {:else}
   <p class="muted" role="status">Loading…</p>
 {/if}

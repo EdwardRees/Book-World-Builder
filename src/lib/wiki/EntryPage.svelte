@@ -7,6 +7,7 @@
    *  - `lead`: right under the title block.
    *  - `aside`: in the side column under the infobox.
    *  - `sections`: after relationships, before appearances.
+   * `bookStates` is plain data for the "In each book" section (the route decides what may be shown).
    * The built-in family (characters, step 14) and place (step 15) sections are rendered from `page.relatives`
    * and `page.place`; the snippets remain for hosts that want to add more.
    */
@@ -23,7 +24,8 @@
   import PlaceSections from './PlaceSections.svelte';
   import { normalizeTarget, type ResolvedLink } from './links';
   import { typeLabel } from '$lib/world';
-  import type { WikiPageData } from './page';
+  import BookStatesSection from './BookStatesSection.svelte';
+  import type { BookStatesSectionData, WikiPageData } from './page';
   import type { Tag } from '$lib/types';
 
   let {
@@ -35,6 +37,7 @@
     resolveImage,
     familyHref = null,
     atlasHref = null,
+    bookStates = null,
     lead,
     aside,
     sections
@@ -51,6 +54,8 @@
     familyHref?: string | null;
     /** URL of the atlas at a map and optionally an item on it (null hides the "Open in atlas" links). */
     atlasHref?: ((mapId: string, itemId?: string) => string) | null;
+    /** The "In each book" section, built (and filtered for spoilers) by the host; null hides it. */
+    bookStates?: BookStatesSectionData | null;
     lead?: Snippet;
     aside?: Snippet;
     sections?: Snippet;
@@ -89,6 +94,7 @@
 
       {#if page.place}<PlaceSections place={page.place} {href} {atlasHref} />{/if}
       {#if page.relatives}<FamilySection relatives={page.relatives} name={page.name} {href} {familyHref} />{/if}
+      {#if bookStates}<BookStatesSection section={bookStates} />{/if}
       {#if sections}{@render sections()}{/if}
 
       <AppearsIn appearances={page.appearances} first={page.firstAppearance} onopen={onopenchapter} />
