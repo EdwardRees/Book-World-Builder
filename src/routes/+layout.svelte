@@ -10,7 +10,8 @@
   import SettingsMenu from '$lib/components/SettingsMenu.svelte';
   import BookSwitcher from '$lib/components/BookSwitcher.svelte';
   import SideNav from '$lib/components/SideNav.svelte';
-  import { NAV, locate } from '$lib/nav';
+  import { goto } from '$app/navigation';
+  import { NAV, areaTarget, locate } from '$lib/nav';
 
   let { children } = $props();
 
@@ -30,6 +31,18 @@
     else void settings.setNavCollapsed(!v);
   }
   $effect(() => { page.url.pathname; untrack(() => (sheetOpen = false)); });
+
+  // Remember the last page visited in each area (once the settings are read, so nothing stored is overwritten),
+  // and open it when an area's tab is clicked.
+  $effect(() => {
+    const path = page.url.pathname;
+    if (settings.loaded) untrack(() => void settings.visit(path));
+  });
+  function openArea(areaId: string) {
+    if (narrow) return; // the tab opens the page-list sheet there, which is how you pick a page
+    const href = areaTarget(areaId, settings.lastPages);
+    if (href) void goto(href);
+  }
 
   onMount(() => {
     const mq = window.matchMedia('(max-width: 639px)');
@@ -68,7 +81,8 @@
   {#if manuscript.error}<div class="err" role="alert">{manuscript.error}</div>{/if}
   <div class="shell">
     <SideNav areas={NAV} activeAreaId={here?.area.id ?? null} activeHref={here?.page.href ?? null}
-             open={listOpen} {narrow} onopenchange={setListOpen} onnavigate={() => { if (narrow) sheetOpen = false; }} />
+             open={listOpen} {narrow} onopenchange={setListOpen} onnavigate={() => { if (narrow) sheetOpen = false; }}
+             lastPages={settings.lastPages} onopenarea={openArea} />
     <div class="body">{@render children()}</div>
   </div>
 </div>

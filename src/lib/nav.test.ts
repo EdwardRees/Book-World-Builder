@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHROMELESS_ROUTES, NAV, claimedRoutes, locate } from './nav';
+import { CHROMELESS_ROUTES, NAV, areaTarget, claimedRoutes, locate, parseLastPages, withVisit } from './nav';
 
 /** Route patterns of every real page under src/routes, e.g. `/wiki/[slug]`. */
 function realRoutes(): string[] {
@@ -42,5 +42,41 @@ describe('nav config', () => {
     expect(locate('/backup')?.area.id).toBe('system');
     expect(locate('/worldly')).toBeNull();
     expect(locate('/print')).toBeNull();
+  });
+});
+
+describe('last page per area', () => {
+  it('records the page of the visited path in its area, by page href', () => {
+    const a = withVisit({}, '/wiki/some-slug');
+    expect(a).toEqual({ world: '/wiki' });
+    const b = withVisit(a, '/export/style');
+    expect(b).toEqual({ world: '/wiki', publish: '/export/style' });
+    expect(withVisit(b, '/world/templates').world).toBe('/world');
+  });
+  it('leaves the map alone (same object) for unknown, chrome-less or already remembered paths', () => {
+    const m = { world: '/wiki' };
+    expect(withVisit(m, '/print')).toBe(m);
+    expect(withVisit(m, '/nowhere')).toBe(m);
+    expect(withVisit(m, '/wiki/x')).toBe(m);
+  });
+  it('opens the remembered page, falling back to the first page of the area', () => {
+    expect(areaTarget('world', { world: '/timeline' })).toBe('/timeline');
+    expect(areaTarget('world', {})).toBe('/world');
+    expect(areaTarget('write', { world: '/timeline' })).toBe('/write');
+    expect(areaTarget('nope', {})).toBeNull();
+  });
+  it('ignores a remembered page that is not in the area any more', () => {
+    expect(areaTarget('world', { world: '/removed-page' })).toBe('/world');
+    expect(areaTarget('world', { world: '/write' })).toBe('/world'); // a page of another area
+  });
+  it('parses the stored value and drops stale or malformed entries', () => {
+    expect(parseLastPages(JSON.stringify({ world: '/atlas', publish: '/export/style' }))).toEqual({ world: '/atlas', publish: '/export/style' });
+    expect(parseLastPages(JSON.stringify({ world: '/gone', ghost: '/write', book: 5, write: '/world' }))).toEqual({});
+    for (const bad of [null, undefined, '', 'not json', '[]', '"x"', '12']) expect(parseLastPages(bad)).toEqual({});
+  });
+  it('every page of the config round-trips', () => {
+    for (const a of NAV) for (const p of a.pages) {
+      expect(areaTarget(a.id, parseLastPages(JSON.stringify({ [a.id]: p.href })))).toBe(p.href);
+    }
   });
 });

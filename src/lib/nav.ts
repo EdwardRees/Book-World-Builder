@@ -80,6 +80,43 @@ export function claimedRoutes(nav: NavArea[] = NAV): { route: string; area: stri
 const prefixOf = (route: string) => route.split('/[')[0] || '/';
 const within = (path: string, prefix: string) => path === prefix || path.startsWith(prefix + '/');
 
+/** Area id to the `href` of the page last visited in it. */
+export type LastPages = Record<string, string>;
+
+/** The setting key the map is stored under (JSON). */
+export const LAST_PAGES_SETTING = 'nav_last_pages';
+
+/**
+ * Reads the stored map. Anything unreadable, and any entry whose area or page is not in the config (a page that
+ * was renamed or removed since), is dropped, so a stale value can never send the user to a dead route.
+ */
+export function parseLastPages(raw: string | null | undefined, nav: NavArea[] = NAV): LastPages {
+  let value: unknown;
+  try { value = raw ? JSON.parse(raw) : null; } catch { return {}; }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out: LastPages = {};
+  for (const area of nav) {
+    const href = (value as Record<string, unknown>)[area.id];
+    if (typeof href === 'string' && area.pages.some((p) => p.href === href)) out[area.id] = href;
+  }
+  return out;
+}
+
+/** The map after visiting `pathname`: unchanged (same object) when the path is outside the nav or already remembered. */
+export function withVisit(last: LastPages, pathname: string, nav: NavArea[] = NAV): LastPages {
+  const here = locate(pathname, nav);
+  if (!here || last[here.area.id] === here.page.href) return last;
+  return { ...last, [here.area.id]: here.page.href };
+}
+
+/** Where clicking an area's tab goes: its last visited page if that is still in the config, else its first page. */
+export function areaTarget(areaId: string, last: LastPages, nav: NavArea[] = NAV): string | null {
+  const area = nav.find((a) => a.id === areaId);
+  if (!area || area.pages.length === 0) return null;
+  const href = last[areaId];
+  return href && area.pages.some((p) => p.href === href) ? href : area.pages[0].href;
+}
+
 /** The area and page a pathname belongs to (longest matching route wins), or null. */
 export function locate(pathname: string, nav: NavArea[] = NAV): { area: NavArea; page: NavPage } | null {
   let best: { area: NavArea; page: NavPage; len: number } | null = null;

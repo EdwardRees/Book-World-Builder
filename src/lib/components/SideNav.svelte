@@ -10,7 +10,9 @@
     open,
     narrow = false,
     onopenchange,
-    onnavigate
+    onnavigate,
+    lastPages = {},
+    onopenarea
   }: {
     areas: NavArea[];
     /** Area of the current route (the viewed area follows it). */
@@ -23,6 +25,10 @@
     onopenchange: (open: boolean) => void;
     /** A page link was followed. */
     onnavigate?: (href: string) => void;
+    /** Area id to the page last visited there; the keyboard lands on it when entering that area's list. */
+    lastPages?: Record<string, string>;
+    /** A tab was clicked for an area other than the one being viewed in the app; the host opens its last page. */
+    onopenarea?: (areaId: string) => void;
   } = $props();
 
   let viewed = $state<string | null>(null);
@@ -40,7 +46,10 @@
   }
   async function enterList() {
     if (!open) { onopenchange(true); await tick(); }
-    (items().find((a) => a.getAttribute('aria-current') === 'page') ?? items()[0])?.focus();
+    const remembered = lastPages[viewedId];
+    (items().find((a) => a.getAttribute('aria-current') === 'page')
+      ?? items().find((a) => remembered && a.getAttribute('href') === remembered)
+      ?? items()[0])?.focus();
   }
   const focusTab = () => root.querySelector<HTMLElement>(`#sidenav-tab-${viewedId}`)?.focus();
 
@@ -74,6 +83,7 @@
   function pick(id: string) {
     view(id);
     if (!open) onopenchange(true);
+    if (id !== activeAreaId) onopenarea?.(id);
   }
 </script>
 

@@ -1,4 +1,5 @@
 import { data } from '$lib/data';
+import { LAST_PAGES_SETTING, parseLastPages, withVisit, type LastPages } from '$lib/nav';
 
 /** App settings kept in the `settings` table (IDEA.md section 7). Booleans are stored as 'true' / 'false'. */
 class Settings {
@@ -8,11 +9,14 @@ class Settings {
   spellcheck = $state(true);
   /** The navigation page-list column is hidden (tab strip only). */
   navCollapsed = $state(false);
+  /** The page last visited in each navigation area (area id to page href). */
+  lastPages = $state<LastPages>({});
   loaded = $state(false);
 
   async load() {
     try {
       const all = await data.listSettings();
+      this.lastPages = parseLastPages(all[LAST_PAGES_SETTING]);
       this.tabIndent = all.tab_indent !== 'false';
       this.spellcheck = all.spellcheck !== 'false';
       this.navCollapsed = all.nav_collapsed === 'true';
@@ -30,6 +34,14 @@ class Settings {
   async setNavCollapsed(v: boolean) {
     this.navCollapsed = v;
     try { await data.setSetting('nav_collapsed', String(v)); } catch { /* keep the in-memory value */ }
+  }
+
+  /** Remembers `pathname` as the last page of its area (ignored outside the nav, or when unchanged). */
+  async visit(pathname: string) {
+    const next = withVisit(this.lastPages, pathname);
+    if (next === this.lastPages) return;
+    this.lastPages = next;
+    try { await data.setSetting(LAST_PAGES_SETTING, JSON.stringify(next)); } catch { /* keep the in-memory value */ }
   }
 
   async setSpellcheck(v: boolean) {

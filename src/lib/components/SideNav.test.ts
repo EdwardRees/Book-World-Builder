@@ -130,6 +130,41 @@ describe('SideNav', () => {
     links()[1].click();
     expect(onnavigate).toHaveBeenCalledWith('/wiki');
   });
+  it('clicking the tab of another area asks the host to open its last page; the current area does not', () => {
+    const onopenarea = vi.fn();
+    render({ onopenarea });
+    tabs()[2].click();
+    expect(onopenarea).toHaveBeenCalledWith('book');
+    onopenarea.mockClear();
+    tabs()[1].click(); // the current area (World)
+    expect(onopenarea).not.toHaveBeenCalled();
+  });
+  it('arrow keys only browse areas; they never open a page', async () => {
+    const onopenarea = vi.fn();
+    render({ onopenarea });
+    tabs()[1].focus();
+    key(tabs()[1], 'ArrowDown');
+    await tick();
+    expect(onopenarea).not.toHaveBeenCalled();
+  });
+  it('entering another area by keyboard lands on its remembered page', async () => {
+    render({ lastPages: { book: '/glossary' } });
+    tabs()[1].focus();
+    key(tabs()[1], 'ArrowDown');
+    await tick();
+    key(tabs()[2], 'ArrowRight');
+    await tick();
+    expect(document.activeElement).toBe(links().find((a) => a.getAttribute('href') === '/glossary'));
+  });
+  it('falls back to the first page when the remembered one is not in the area', async () => {
+    render({ lastPages: { book: '/timeline' } });
+    tabs()[1].focus();
+    key(tabs()[1], 'ArrowDown');
+    await tick();
+    key(tabs()[2], 'ArrowRight');
+    await tick();
+    expect(document.activeElement).toBe(links()[0]);
+  });
   it('wide: Esc in the list returns to the tab without closing it', async () => {
     const { onopenchange } = render({ activeHref: '/world' });
     tabs()[1].focus();
