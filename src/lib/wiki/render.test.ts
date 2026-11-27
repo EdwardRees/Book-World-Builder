@@ -64,6 +64,22 @@ describe('EntryPage (pure wiki components)', () => {
     expect(document.querySelector('.aka')!.textContent).toContain('the Docks');
   });
 
+  it('renders list fields as lists with notes, skips empty ones, and keeps wikilinks in the body', () => {
+    render(page({
+      type: 'system', subtype: null, template: builtinById('builtin:system'),
+      fields: { who_can_use: 'Tide-born', costs: [{ text: 'A year of memory', note: 'per working' }, { text: 'Silence' }], limits: [] },
+      body: JSON.stringify({ type: 'doc', content: [para([{ type: 'text', text: 'Used by ' }, { type: 'wikiLink', attrs: { target: 'Mira', entryId: null } }])] })
+    }));
+    const box = document.querySelector('.infobox')!;
+    expect(box.textContent).toContain('Costs');
+    const items = [...box.querySelectorAll('ul.items li')].map((li) => li.textContent);
+    expect(items).toEqual(['A year of memory – per working', 'Silence']);
+    expect(box.textContent).not.toContain('Limits');
+    expect(box.textContent).toContain('Tide-born');
+    expect(document.body.textContent).not.toContain('[object Object]');
+    expect(document.querySelector('.wiki-entry a.wikilink')).not.toBeNull();
+  });
+
   it('shows a deleted link target in an infobox field as unknown, not as an id', () => {
     render(page({ entries: {} }));
     expect(document.querySelector('.infobox')!.textContent).toContain('Unknown or deleted entry');

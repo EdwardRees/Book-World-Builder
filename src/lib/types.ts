@@ -314,7 +314,9 @@ export interface EntryMapItem {
 export interface EntryMaps { maps: { id: string; name: string }[]; items: EntryMapItem[] }
 
 // ---- Wiki: templates, links, tags, index, search ----
-export type FieldKind = 'text' | 'longtext' | 'number' | 'entry-link' | 'select';
+export type FieldKind = 'text' | 'longtext' | 'number' | 'entry-link' | 'select' | 'list';
+/** One item of a 'list' field: short text and an optional note. Stored as an array in the entry's fields. */
+export interface ListItem { text: string; note?: string }
 export interface TemplateField {
   /** lowercase letters, digits and underscores; starts with a letter. */
   key: string;

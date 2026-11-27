@@ -1,0 +1,63 @@
+{
+  "id": "builtin:system",
+  "type": "system",
+  "name": "System / Rule",
+  "description": "Magic, technology, a law of nature or any rule of your world, with what it costs and where it stops.",
+  "default": true,
+  "fields": [
+    {
+      "key": "kind",
+      "label": "Kind",
+      "kind": "text",
+      "placeholder": "Magic, technology, law, custom…"
+    },
+    {
+      "key": "who_can_use",
+      "label": "Who can use it",
+      "kind": "text",
+      "placeholder": "Anyone, bloodline, trained, chosen…"
+    },
+    {
+      "key": "source",
+      "label": "Source or power",
+      "kind": "text",
+      "placeholder": "Where the power comes from"
+    },
+    {
+      "key": "costs",
+      "label": "Costs",
+      "kind": "list",
+      "help": "What using it takes from the user or the world."
+    },
+    {
+      "key": "limits",
+      "label": "Limits",
+      "kind": "list",
+      "help": "What it cannot do, and where it stops."
+    },
+    {
+      "key": "exceptions",
+      "label": "Exceptions",
+      "kind": "list",
+      "help": "Cases where the costs or limits do not apply."
+    }
+  ],
+  "sections": [
+    {
+      "title": "Overview",
+      "prompt": "Say what it is and what it does in a few sentences."
+    },
+    {
+      "title": "Practitioners",
+      "prompt": "Who uses it? Link characters and factions with [[their names]]; they will show up as backlinks."
+    },
+    {
+      "title": "How it works",
+      "prompt": "The rules in plain words. The costs and limits above are the short list; explain them here."
+    },
+    {
+      "title": "In the story",
+      "prompt": "Where has it mattered so far, and what must stay consistent?"
+    }
+  ]
+}

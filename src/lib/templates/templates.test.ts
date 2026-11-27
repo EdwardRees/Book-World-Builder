@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUILT_IN_TEMPLATES, builtinById, cleanDefinition, definitionProblem, fieldText, fromRecord, humanizeKey, keyFromLabel,
-  orphanFields, resolveTemplate, templateFor, templatesForType, validFieldKey, withField, withFieldValue
+  isListValue, listItems, listProblem, moveItem, orphanFields, resolveTemplate, toListItems, withListItems, MAX_LIST_ITEMS, MAX_LIST_TEXT, MAX_LIST_NOTE, templateFor, templatesForType, validFieldKey, withField, withFieldValue
 } from './index';
 import { ENTRY_TYPES } from '$lib/world';
 import type { TemplateDefinition, TemplateField, TemplateRecord } from '$lib/types';
@@ -15,10 +15,10 @@ const record = (over: Partial<TemplateRecord> = {}): TemplateRecord => ({
 });
 
 describe('built-in templates', () => {
-  it('ships the eleven starters from the spec', () => {
+  it('ships the eleven starters from the spec plus systems', () => {
     expect(BUILT_IN_TEMPLATES.map((t) => t.id).sort()).toEqual([
       'builtin:belief', 'builtin:character', 'builtin:city', 'builtin:concept', 'builtin:creature', 'builtin:event',
-      'builtin:faction', 'builtin:family', 'builtin:item', 'builtin:landmark', 'builtin:region'
+      'builtin:faction', 'builtin:family', 'builtin:item', 'builtin:landmark', 'builtin:region', 'builtin:system'
     ]);
   });
 
@@ -57,7 +57,7 @@ describe('choosing a template', () => {
     expect(templateFor('place')).toBeNull();
     expect(templateFor('concept')?.id).toBe('builtin:concept');
     expect(templateFor('concept', 'belief')?.id).toBe('builtin:belief');
-    expect(templateFor('system')).toBeNull();
+    expect(templateFor('other')).toBeNull();
   });
 
   it('resolves an explicit reference first, falling back when it is gone', () => {
@@ -155,5 +155,55 @@ describe('place templates (step 15)', () => {
     }
     // buildings and landmarks have an owner link instead of a ruler
     expect(builtinById('builtin:landmark')!.fields.find((f) => f.key === 'owner')!.kind).toBe('entry-link');
+  });
+});
+
+describe('system template and list fields (V1.5)', () => {
+  it('is the default for system entries with costs, limits and exceptions as lists', () => {
+    const t = templateFor('system', null)!;
+    expect(t.id).toBe('builtin:system');
+    for (const k of ['costs', 'limits', 'exceptions']) expect(t.fields.find((f) => f.key === k)?.kind).toBe('list');
+    expect(t.fields.map((f) => f.key)).toEqual(expect.arrayContaining(['who_can_use', 'source']));
+    expect(t.sections.map((s) => s.title)).toContain('Practitioners');
+  });
+
+  it('cleans, reads and sets list items', () => {
+    expect(toListItems([{ text: ' Memory ', note: ' a year ' }, { text: ' ' }, { note: 'x' }, 'str', null, { text: 'B', note: '' }]))
+      .toEqual([{ text: 'Memory', note: 'a year' }, { text: 'B' }]);
+    expect(toListItems('nope')).toEqual([]);
+    expect(withListItems({ a: '1' }, 'costs', [{ text: ' x ' }, { text: '' }])).toEqual({ a: '1', costs: [{ text: 'x' }] });
+    expect(withListItems({ costs: [{ text: 'x' }], a: '1' }, 'costs', [{ text: ' ' }])).toEqual({ a: '1' });
+    expect(listItems({ l: [{ text: 'z' }] }, 'l')).toEqual([{ text: 'z' }]);
+    expect(isListValue([{ text: 'a' }])).toBe(true);
+    expect(isListValue(['a'])).toBe(false);
+  });
+
+  it('reads list values as text and never as [object Object]', () => {
+    expect(fieldText({ l: [{ text: 'A', note: 'n' }, { text: 'B' }] }, 'l')).toBe('A (n); B');
+    const t = builtinById('builtin:system')!;
+    expect(orphanFields({ legacy_list: [{ text: 'A' }], costs: [{ text: 'known' }] }, t)).toEqual([['legacy_list', 'A']]);
+  });
+
+  it('validates list drafts with the backend limits', () => {
+    expect(listProblem([{ text: 'a' }, { text: '', note: '' }])).toBeNull();
+    expect(listProblem([{ text: ' ', note: 'orphan note' }])).toMatch(/needs some text/);
+    expect(listProblem([{ text: 'x'.repeat(MAX_LIST_TEXT + 1) }])).toMatch(/too long/);
+    expect(listProblem([{ text: 'x', note: 'n'.repeat(MAX_LIST_NOTE + 1) }])).toMatch(/note is too long/);
+    expect(listProblem(Array.from({ length: MAX_LIST_ITEMS + 1 }, (_, i) => ({ text: `t${i}` })))).toMatch(/at most 50/);
+  });
+
+  it('reorders without mutating and clamps', () => {
+    const a = [1, 2, 3];
+    expect(moveItem(a, 0, 1)).toEqual([2, 1, 3]);
+    expect(moveItem(a, 2, 0)).toEqual([3, 1, 2]);
+    expect(moveItem(a, 2, 5)).toBe(a);
+    expect(moveItem(a, 9, 0)).toBe(a);
+    expect(a).toEqual([1, 2, 3]);
+  });
+
+  it('accepts a list field in an author template', () => {
+    expect(definitionProblem(def([{ kind: 'list' }]))).toBeNull();
+    expect(cleanDefinition(def([{ kind: 'list', options: ['x'], entry_types: ['place'], help: ' h ' }])).fields)
+      .toEqual([{ key: 'k', label: 'K', kind: 'list', help: 'h' }]);
   });
 });

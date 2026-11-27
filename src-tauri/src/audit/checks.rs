@@ -20,6 +20,7 @@ pub const DATE_ORDER: &str = "date_order";
 pub const ISOLATED_ENTRY: &str = "isolated_entry";
 pub const MISSING_ALT: &str = "missing_alt";
 pub const AMBIGUOUS_ALIASES: &str = "ambiguous_aliases";
+pub const SYSTEM_NO_LIMITS: &str = "system_no_limits";
 
 /// Entry types that are not expected to be named in the prose (ideas, rules, miscellany), so
 /// `unmentioned_entry` does not report them.
@@ -281,6 +282,32 @@ pub fn isolated_entry(conn: &Connection, world_id: &str) -> DbResult<Vec<Finding
                 SEVERITY_INFO,
                 format!("{name} has no connections"),
                 format!("The {t} “{name}” has no relationships, memberships, family, links, places or map markers."),
+                Target::Entry { entry_id: id },
+            )
+        })
+        .collect())
+}
+
+/// System entries with no items in their `limits` list (a rule with no limits is usually unfinished).
+/// Subject: the entry id.
+pub fn system_no_limits(conn: &Connection, world_id: &str) -> DbResult<Vec<Finding>> {
+    let mut st = conn.prepare("SELECT id, name, fields FROM entries WHERE world_id=?1 AND type='system' ORDER BY name COLLATE NOCASE, id")?;
+    let rows = st
+        .query_map([world_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, _, fields)| {
+            let v: serde_json::Value = serde_json::from_str(fields).unwrap_or_default();
+            !v.get("limits").and_then(|l| l.as_array()).is_some_and(|l| !l.is_empty())
+        })
+        .map(|(id, name, _)| {
+            finding(
+                SYSTEM_NO_LIMITS,
+                id.clone(),
+                SEVERITY_WARNING,
+                format!("{name} has no limits listed"),
+                format!("The system “{name}” has no limits. A rule that never stops tends to solve every plot problem; list what it cannot do."),
                 Target::Entry { entry_id: id },
             )
         })

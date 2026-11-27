@@ -135,6 +135,66 @@ pub fn body_plain_text(body: &str) -> String {
     serde_json::from_str::<Value>(body).map(|d| extract_plain_text(&d)).unwrap_or_default()
 }
 
+pub const MAX_LIST_ITEMS: usize = 50;
+pub const MAX_LIST_TEXT: usize = 200;
+pub const MAX_LIST_NOTE: usize = 500;
+
+/// A "list" field value is an array of `{text, note?}` objects. Any array that holds an object must be a valid
+/// list (other JSON is left alone, as before): at most 50 items, each with non-blank `text` (200 characters) and
+/// an optional `note` (500).
+fn validate_fields(fields: &Value) -> DbResult<()> {
+    let o = fields.as_object().ok_or_else(|| DbError::Invalid("fields must be a JSON object".into()))?;
+    for (key, v) in o {
+        let Some(items) = v.as_array().filter(|a| a.iter().any(Value::is_object)) else { continue };
+        let bad = |m: String| DbError::Invalid(format!("List '{key}': {m}"));
+        if items.len() > MAX_LIST_ITEMS {
+            return Err(bad(format!("at most {MAX_LIST_ITEMS} items")));
+        }
+        for (i, it) in items.iter().enumerate() {
+            let n = i + 1;
+            let obj = it.as_object().ok_or_else(|| bad(format!("item {n} must be an object with text")))?;
+            if let Some(k) = obj.keys().find(|k| *k != "text" && *k != "note") {
+                return Err(bad(format!("item {n} has an unknown property '{k}'")));
+            }
+            let text = obj.get("text").and_then(Value::as_str).map(str::trim).unwrap_or("");
+            if text.is_empty() {
+                return Err(bad(format!("item {n} needs some text")));
+            }
+            if text.chars().count() > MAX_LIST_TEXT {
+                return Err(bad(format!("item {n} is too long (max {MAX_LIST_TEXT} characters)")));
+            }
+            match obj.get("note") {
+                None | Some(Value::Null) => {}
+                Some(Value::String(note)) if note.chars().count() <= MAX_LIST_NOTE => {}
+                Some(Value::String(_)) => return Err(bad(format!("item {n}'s note is too long (max {MAX_LIST_NOTE} characters)"))),
+                Some(_) => return Err(bad(format!("item {n}'s note must be text"))),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The text of list-field items (`text` and `note`), one per line, so full-text search finds them.
+pub fn fields_search_text(fields: &Value) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for v in fields.as_object().into_iter().flat_map(|o| o.values()) {
+        for it in v.as_array().into_iter().flatten() {
+            for k in ["text", "note"] {
+                if let Some(t) = it.get(k).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+                    out.push(t);
+                }
+            }
+        }
+    }
+    out.join("\n")
+}
+
+/// What `entries.body_text` (and so the search index) holds: the body's plain text plus list-field items.
+fn index_text(body: &str, fields: &Value) -> String {
+    let (b, f) = (body_plain_text(body), fields_search_text(fields));
+    if f.is_empty() { b } else if b.is_empty() { f } else { format!("{b}\n{f}") }
+}
+
 /// Everything derived from names, aliases and the set of entries: mentions in chapters and wiki links.
 /// Call inside the changing transaction.
 fn world_changed(conn: &Connection, world_id: &str) -> DbResult<()> {
@@ -476,9 +536,7 @@ pub fn update_entry(conn: &Connection, id: &str, u: EntryUpdate) -> DbResult<Ent
     };
     let fields = match u.fields {
         Some(f) => {
-            if !f.is_object() {
-                return Err(DbError::Invalid("fields must be a JSON object".into()));
-            }
+            validate_fields(&f)?;
             f
         }
         None => cur.fields.clone(),
@@ -517,7 +575,7 @@ pub fn update_entry(conn: &Connection, id: &str, u: EntryUpdate) -> DbResult<Ent
         None => tx.query_row("SELECT template_id, builtin_template FROM entries WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?,
     };
     let body_changed = body != cur.body;
-    let body_text = if body_changed { body_plain_text(&body) } else { tx.query_row("SELECT body_text FROM entries WHERE id=?1", [id], |r| r.get(0))? };
+    let body_text = if body_changed || fields != cur.fields { index_text(&body, &fields) } else { tx.query_row("SELECT body_text FROM entries WHERE id=?1", [id], |r| r.get(0))? };
     tx.execute(
         "UPDATE entries SET name=?1, slug=?2, type=?3, subtype=?4, summary=?5, parent_id=?6, fields=?7, body=?8,
                 notes=?9, profile_asset_id=?10, template_id=?11, builtin_template=?12, body_text=?13, updated_at=?14 WHERE id=?15",
@@ -743,6 +801,7 @@ pub fn list_world_aliases(conn: &Connection, world_id: &str) -> DbResult<Vec<Wor
 mod tests {
     use super::*;
     use crate::commands::chapters::*;
+    use crate::commands::search::{search, SearchScope};
     use crate::db::open_in_memory;
     use serde_json::json;
 
@@ -797,6 +856,42 @@ mod tests {
         assert!(update_entry(&conn, &e.summary.id, EntryUpdate { entry_type: Some("zzz".into()), ..Default::default() }).is_err());
         assert!(update_entry(&conn, &e.summary.id, EntryUpdate { fields: Some(json!([1])), ..Default::default() }).is_err());
         assert!(update_entry(&conn, &e.summary.id, EntryUpdate { body: Some("{\"type\":\"p\"}".into()), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn list_fields_are_validated_stored_and_indexed() {
+        let (conn, b) = setup();
+        let e = create_entry(&conn, &b.world_id, "system", "Tidecalling").unwrap().summary.id;
+        let upd = |f: Value| update_entry(&conn, &e, EntryUpdate { fields: Some(f), ..Default::default() });
+        let msg = |f: Value| upd(f).unwrap_err().to_string();
+        assert!(msg(json!({"limits": [{"text": "  "}]})).contains("needs some text"));
+        assert!(msg(json!({"limits": [{"note": "x"}]})).contains("needs some text"));
+        assert!(msg(json!({"limits": [{"text": "x", "extra": 1}]})).contains("unknown property"));
+        assert!(msg(json!({"limits": [{"text": "x".repeat(MAX_LIST_TEXT + 1)}]})).contains("too long"));
+        assert!(msg(json!({"limits": [{"text": "x", "note": "n".repeat(MAX_LIST_NOTE + 1)}]})).contains("note is too long"));
+        assert!(msg(json!({"limits": [{"text": "x", "note": 5}]})).contains("must be text"));
+        assert!(msg(json!({"limits": [{"text": "x"}, "y"]})).contains("must be an object"));
+        let many: Vec<Value> = (0..=MAX_LIST_ITEMS).map(|i| json!({"text": format!("t{i}")})).collect();
+        assert!(msg(json!({"limits": many})).contains("at most 50"));
+        assert!(upd(json!({"died": ["x"], "empty": []})).is_ok(), "arrays without objects are left alone");
+
+        let u = upd(json!({"costs": [{"text": "A year of memory", "note": "per great working"}], "limits": [{"text": "Cannot cross running water"}]})).unwrap();
+        assert_eq!(u.fields["costs"][0]["note"], "per great working");
+        let w = &b.world_id;
+        let ids = |q: &str| search(&conn, w, q, SearchScope::Entries, 10).unwrap().entries.into_iter().map(|e| e.name).collect::<Vec<_>>();
+        assert_eq!(ids("memory"), ["Tidecalling"]);
+        assert_eq!(ids("great working"), ["Tidecalling"], "notes are searchable");
+        assert_eq!(ids("running water"), ["Tidecalling"]);
+        add_alias(&conn, &e, "the Pull", "nickname", false, false).unwrap();
+        assert_eq!(ids("pull"), ["Tidecalling"], "still found by alias");
+
+        // body edits keep the list text, list edits keep the body text
+        update_entry(&conn, &e, EntryUpdate { body: Some(doc("Moon-bound")), ..Default::default() }).unwrap();
+        assert_eq!(ids("water"), ["Tidecalling"]);
+        assert_eq!(ids("moon"), ["Tidecalling"]);
+        upd(json!({"costs": []})).unwrap();
+        assert!(ids("memory").is_empty(), "removed items leave the index");
+        assert_eq!(ids("moon"), ["Tidecalling"]);
     }
 
     #[test]

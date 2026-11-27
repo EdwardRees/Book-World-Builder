@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
-pub const FIELD_KINDS: &[&str] = &["text", "longtext", "number", "entry-link", "select"];
+pub const FIELD_KINDS: &[&str] = &["text", "longtext", "number", "entry-link", "select", "list"];
 pub const MAX_FIELDS: usize = 60;
 pub const MAX_SECTIONS: usize = 30;
 pub const MAX_OPTIONS: usize = 40;
@@ -433,6 +433,7 @@ mod tests {
         ("creature", include_str!("../../../src/lib/templates/creature.json")),
         ("belief", include_str!("../../../src/lib/templates/belief.json")),
         ("concept", include_str!("../../../src/lib/templates/concept.json")),
+        ("system", include_str!("../../../src/lib/templates/system.json")),
     ];
 
     #[test]
@@ -445,7 +446,17 @@ mod tests {
             assert!(ids.insert(v["id"].as_str().unwrap().to_string()));
             assert!(!v["sections"].as_array().unwrap().is_empty(), "{name} has prompting sections");
         }
-        assert_eq!(ids.len(), 11, "the starter set from IDEA.md 4.9.3");
+        assert_eq!(ids.len(), 12, "the starter set from IDEA.md 4.9.3 plus systems (V1.5)");
+    }
+
+    #[test]
+    fn system_template_has_structured_lists() {
+        let v: Value = serde_json::from_str(include_str!("../../../src/lib/templates/system.json")).unwrap();
+        assert_eq!(v["type"], "system");
+        let lists: Vec<&str> = v["fields"].as_array().unwrap().iter().filter(|f| f["kind"] == "list").map(|f| f["key"].as_str().unwrap()).collect();
+        assert_eq!(lists, ["costs", "limits", "exceptions"]);
+        ok(json!({"fields": [{"key":"costs","label":"Costs","kind":"list","help":"h"}]}));
+        assert!(err(json!({"fields": [{"key":"a","label":"A","kind":"list","options":["x"]}]})).contains("only applies to select"));
     }
 
     #[test]

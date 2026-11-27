@@ -1,5 +1,5 @@
 import type {
-  EntryType, FieldKind, TemplateDefinition, TemplateField, TemplateRecord, TemplateSection
+  EntryType, FieldKind, ListItem, TemplateDefinition, TemplateField, TemplateRecord, TemplateSection
 } from '$lib/types';
 
 /**
@@ -28,7 +28,8 @@ export const FIELD_KINDS: { kind: FieldKind; label: string }[] = [
   { kind: 'longtext', label: 'Long text' },
   { kind: 'number', label: 'Number' },
   { kind: 'entry-link', label: 'Link to an entry' },
-  { kind: 'select', label: 'Choice from a list' }
+  { kind: 'select', label: 'Choice from a list' },
+  { kind: 'list', label: 'List of items' }
 ];
 
 interface TemplateFile {
@@ -95,10 +96,69 @@ export function allTemplates(custom: TemplateRecord[]): EntryTemplate[] {
   return [...BUILT_IN_TEMPLATES, ...custom.map(fromRecord)];
 }
 
-/** Display value of a field; non-string JSON values are stringified. */
+export const MAX_LIST_ITEMS = 50;
+export const MAX_LIST_TEXT = 200;
+export const MAX_LIST_NOTE = 500;
+
+/** The items of a list value (an array of `{text, note?}`); anything else, and blank items, give none. */
+export function toListItems(v: unknown): ListItem[] {
+  if (!Array.isArray(v)) return [];
+  const out: ListItem[] = [];
+  for (const it of v) {
+    if (it == null || typeof it !== 'object') continue;
+    const o = it as Record<string, unknown>;
+    const text = typeof o.text === 'string' ? o.text.trim() : '';
+    if (!text) continue;
+    const note = typeof o.note === 'string' ? o.note.trim() : '';
+    out.push(note ? { text, note } : { text });
+  }
+  return out;
+}
+
+export const listItems = (fields: Record<string, unknown>, key: string): ListItem[] => toListItems(fields[key]);
+
+/** Whether a stored value is list-shaped (an array holding objects), as opposed to legacy or plain data. */
+export const isListValue = (v: unknown): boolean => Array.isArray(v) && v.some((x) => x != null && typeof x === 'object');
+
+/** First problem with draft list items, in plain words (the backend enforces the same limits), or null. Blank rows are ignored. */
+export function listProblem(items: ListItem[]): string | null {
+  const real = items.filter((i) => i.text.trim() || (i.note ?? '').trim());
+  if (real.length > MAX_LIST_ITEMS) return `A list can have at most ${MAX_LIST_ITEMS} items.`;
+  for (const [i, it] of real.entries()) {
+    if (!it.text.trim()) return `Item ${i + 1} needs some text (it has a note but no text).`;
+    if (it.text.trim().length > MAX_LIST_TEXT) return `Item ${i + 1} is too long (at most ${MAX_LIST_TEXT} characters).`;
+    if ((it.note ?? '').trim().length > MAX_LIST_NOTE) return `Item ${i + 1}'s note is too long (at most ${MAX_LIST_NOTE} characters).`;
+  }
+  return null;
+}
+
+/** Returns a new fields object with a list set from draft items: trimmed, blank items dropped, empty list removes the key. */
+export function withListItems(fields: Record<string, unknown>, key: string, items: ListItem[]): Record<string, unknown> {
+  const next = { ...fields };
+  const clean = toListItems(items);
+  if (clean.length === 0) delete next[key];
+  else next[key] = clean;
+  return next;
+}
+
+/** Moves item `from` to `to` (clamped); returns a new array. */
+export function moveItem<T>(items: T[], from: number, to: number): T[] {
+  if (from < 0 || from >= items.length) return items;
+  const t = Math.max(0, Math.min(items.length - 1, to));
+  if (t === from) return items;
+  const next = [...items];
+  const [it] = next.splice(from, 1);
+  next.splice(t, 0, it);
+  return next;
+}
+
+/** Display value of a field; list values read as "text (note); text", other non-string JSON values are stringified. */
 export function fieldText(fields: Record<string, unknown>, key: string): string {
   const v = fields[key];
-  return v == null ? '' : typeof v === 'string' ? v : String(v);
+  if (v == null) return '';
+  if (typeof v === 'string') return v;
+  if (isListValue(v)) return toListItems(v).map((i) => (i.note ? `${i.text} (${i.note})` : i.text)).join('; ');
+  return String(v);
 }
 
 /** Returns a new fields object with `key` set; blank values remove the key. Other keys are preserved. */
@@ -128,8 +188,8 @@ export function withFieldValue(fields: Record<string, unknown>, field: TemplateF
 export function orphanFields(fields: Record<string, unknown>, template: { fields: TemplateField[] } | null): [string, string][] {
   const known = new Set(template?.fields.map((f) => f.key) ?? []);
   return Object.entries(fields)
-    .filter(([k, v]) => !known.has(k) && !k.startsWith('_') && v != null && String(v).trim() !== '')
-    .map(([k, v]) => [k, typeof v === 'string' ? v : String(v)]);
+    .map(([k]) => [k, fieldText(fields, k)] as [string, string])
+    .filter(([k, t]) => !known.has(k) && !k.startsWith('_') && t.trim() !== '');
 }
 
 /** "first_appearance" -> "First appearance". */

@@ -1,7 +1,8 @@
 <script lang="ts">
   /** The editable infobox: one input per template field, by kind. Values are saved on change. */
   import EntryPicker from '$lib/components/EntryPicker.svelte';
-  import { fieldText, humanizeKey, orphanFields, withField, withFieldValue, type EntryTemplate } from '$lib/templates';
+  import ListFieldEditor from '$lib/components/ListFieldEditor.svelte';
+  import { fieldText, humanizeKey, isListValue, listItems, orphanFields, withField, withFieldValue, withListItems, type EntryTemplate } from '$lib/templates';
   import type { EntrySummary, TemplateField } from '$lib/types';
 
   let {
@@ -27,7 +28,10 @@
 <fieldset class="infobox">
   <legend>{template.name} details</legend>
   {#each template.fields as f (f.key)}
-    {#if f.kind === 'entry-link'}
+    {#if f.kind === 'list'}
+      <ListFieldEditor label={f.label} help={f.help} value={listItems(fields, f.key)}
+                       onchange={(items) => onchange(withListItems(fields, f.key, items))} />
+    {:else if f.kind === 'entry-link'}
       <div class="block">
         <EntryPicker label={f.label} entries={candidates(f)} value={fieldText(fields, f.key) || null}
                      placeholder={f.placeholder ?? 'None'} onchange={(id) => set(f, id ?? '')} />
@@ -61,7 +65,7 @@
     <p class="help">These details were filled in under another template. They are kept and still shown on the wiki page.</p>
     {#each orphans as [key, value] (key)}
       <label class="block" for="{uid}-x-{key}">{humanizeKey(key)}
-        <input id="{uid}-x-{key}" {value} onchange={(e) => onchange(withField(fields, key, e.currentTarget.value))} />
+        <input id="{uid}-x-{key}" {value} readonly={isListValue(fields[key])} onchange={(e) => onchange(withField(fields, key, e.currentTarget.value))} />
       </label>
     {/each}
   {/if}

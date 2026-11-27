@@ -25,6 +25,7 @@ pub const CHECKS: &[(&str, &str)] = &[
     (checks::UNMENTIONED_ENTRY, "Entries never mentioned"),
     (checks::ISOLATED_ENTRY, "Entries with no connections"),
     (checks::AMBIGUOUS_ALIASES, "Ambiguous aliases"),
+    (checks::SYSTEM_NO_LIMITS, "Systems with no limits"),
 ];
 
 /// A chapter, for "where it occurs" lists. `count` is the occurrences in that chapter (0 when n/a).
@@ -129,6 +130,7 @@ fn run_check(conn: &Connection, check_id: &str, world_id: &str) -> DbResult<Vec<
         checks::UNMENTIONED_ENTRY => checks::unmentioned_entry(conn, world_id),
         checks::ISOLATED_ENTRY => checks::isolated_entry(conn, world_id),
         checks::AMBIGUOUS_ALIASES => checks::ambiguous_aliases(conn, world_id),
+        checks::SYSTEM_NO_LIMITS => checks::system_no_limits(conn, world_id),
         other => Err(DbError::Invalid(format!("unknown audit check '{other}'"))),
     }
 }
@@ -449,6 +451,20 @@ mod tests {
         update_chapter_breakdown(&conn, &ch.id, BreakdownUpdate { pov_entry_id: Some(Some(povc.clone())), ..Default::default() }).unwrap();
         let f = findings(&conn, &b, "isolated_entry");
         assert_eq!(keys(&f), vec![lone], "{f:?}");
+    }
+
+    #[test]
+    fn systems_without_limits_are_warned_about() {
+        let (conn, b) = setup();
+        let bare = entry(&conn, &b, "system", "Bare");
+        let empty = entry(&conn, &b, "system", "Empty");
+        let done = entry(&conn, &b, "system", "Done");
+        entry(&conn, &b, "concept", "Not a system");
+        update_entry(&conn, &empty, EntryUpdate { fields: Some(serde_json::json!({"limits": []})), ..Default::default() }).unwrap();
+        update_entry(&conn, &done, EntryUpdate { fields: Some(serde_json::json!({"limits": [{"text": "No iron"}]})), ..Default::default() }).unwrap();
+        let f = findings(&conn, &b, "system_no_limits");
+        assert_eq!(keys(&f), vec![bare, empty]);
+        assert!(f.iter().all(|x| x.severity == "warning"));
     }
 
     #[test]
