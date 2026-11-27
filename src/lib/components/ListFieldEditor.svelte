@@ -94,7 +94,7 @@
 </fieldset>
 
 <style>
-  fieldset.list { border: 1px solid var(--border); border-radius: 6px; display: flex; flex-direction: column; gap: 0.4rem; margin: 0; }
+  fieldset.list { border: 1px solid var(--divider); border-radius: 6px; display: flex; flex-direction: column; gap: 0.4rem; margin: 0; }
   legend { font-size: 0.8rem; color: var(--muted); padding: 0 0.3rem; }
   ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
   li { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: flex-start; }

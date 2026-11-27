@@ -153,7 +153,7 @@
   h4 { margin: 0 0 0.25rem; font-size: 0.9rem; }
   .hint { color: var(--muted); font-size: 0.85rem; margin: 0.15rem 0 0.4rem; }
   ol.books { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
-  li { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.75rem; }
+  li { border: 1px solid var(--divider); border-radius: 6px; padding: 0.5rem 0.75rem; }
   form { display: flex; flex-direction: column; gap: 0.5rem; }
   .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: end; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }

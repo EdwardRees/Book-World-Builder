@@ -98,7 +98,7 @@
 </fieldset>
 
 <style>
-  fieldset.date { border: 1px solid var(--border); border-radius: 6px; margin: 0; padding: 0.4rem 0.6rem 0.6rem; }
+  fieldset.date { border: 1px solid var(--divider); border-radius: 6px; margin: 0; padding: 0.4rem 0.6rem 0.6rem; }
   legend { font-size: 0.8rem; color: var(--muted); padding: 0 0.3rem; }
   .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: flex-end; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }

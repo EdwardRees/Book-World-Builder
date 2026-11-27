@@ -1,9 +1,9 @@
 /** What the theme editor shows: variable labels, groups, font presets, and draft bookkeeping. Pure. */
-import { BUILTIN_THEMES, VARIABLE_NAMES, type ThemeDef } from './index';
+import { BUILTIN_THEMES, VARIABLE_NAMES, legacyDefault, type ThemeDef } from './index';
 import { validateName, validateVariable } from './validate';
 
 export const LABELS: Record<string, string> = {
-  '--bg': 'Page background', '--surface': 'Sidebar and cards', '--border': 'Borders', '--hover': 'Hover background',
+  '--bg': 'Page background', '--surface': 'Sidebar and cards', '--border': 'Control borders', '--divider': 'Dividers and card edges', '--hover': 'Hover background',
   '--fg': 'Text', '--muted': 'Muted text', '--accent': 'Accent', '--accent-soft': 'Selection background',
   '--m-character': 'Character mention', '--m-place': 'Place mention', '--m-group': 'Group mention',
   '--m-thing': 'Thing mention', '--m-ambiguous': 'Ambiguous mention', '--spell': 'Spelling mark',
@@ -13,7 +13,7 @@ export const LABELS: Record<string, string> = {
 export interface VarGroup { id: string; title: string; vars: string[]; open: boolean }
 
 export const GROUPS: VarGroup[] = [
-  { id: 'surfaces', title: 'Surfaces', vars: ['--bg', '--surface', '--border', '--hover'], open: true },
+  { id: 'surfaces', title: 'Surfaces', vars: ['--bg', '--surface', '--border', '--divider', '--hover'], open: true },
   { id: 'text', title: 'Text', vars: ['--fg', '--muted'], open: true },
   { id: 'accent', title: 'Accent', vars: ['--accent', '--accent-soft'], open: true },
   { id: 'entries', title: 'Entry types (mentions)', vars: ['--m-character', '--m-place', '--m-group', '--m-thing', '--m-ambiguous'], open: false },
@@ -39,7 +39,7 @@ const LIGHT = BUILTIN_THEMES[0];
 /** The complete variable map for a theme (missing ones come from Light, as when the theme is applied). */
 export function completeVariables(t: Pick<ThemeDef, 'variables'>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const n of VARIABLE_NAMES) out[n] = t.variables[n] ?? LIGHT.variables[n];
+  for (const n of VARIABLE_NAMES) out[n] = t.variables[n] ?? legacyDefault(t.variables, n) ?? LIGHT.variables[n];
   return out;
 }
 

@@ -114,7 +114,7 @@ describe('ThemeEditor', () => {
     const draft = draftOf(light);
     app = mount(ThemeEditor, { target: document.body, props: { draft, errors: {}, results, onedit } });
     flushSync();
-    expect(document.querySelectorAll('[data-var]')).toHaveLength(16);
+    expect(document.querySelectorAll('[data-var]')).toHaveLength(17);
     type(document.querySelector<HTMLInputElement>('#--accent-hex')!, '#000000');
     expect(onedit).toHaveBeenCalledWith('--accent', '#000000');
     const sel = document.querySelector<HTMLSelectElement>('#--font-prose-sel')!;

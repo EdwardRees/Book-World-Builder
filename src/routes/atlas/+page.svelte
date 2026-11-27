@@ -711,8 +711,8 @@
 
 <style>
   aside { flex: none; background: var(--surface); overflow: auto; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.6rem; }
-  aside:first-child { width: 17rem; border-right: 1px solid var(--border); }
-  .inspector { width: 19rem; border-left: 1px solid var(--border); }
+  aside:first-child { width: 17rem; border-right: 1px solid var(--divider); }
+  .inspector { width: 19rem; border-left: 1px solid var(--divider); }
   main { flex: 1; min-width: 0; overflow: auto; padding: 0.75rem 1rem 1.5rem; display: flex; flex-direction: column; gap: 0.5rem; }
   .head { display: flex; justify-content: space-between; align-items: center; }
   h2 { margin: 0; font-size: 1rem; }
@@ -739,7 +739,7 @@
   .top { display: flex; flex-direction: column; gap: 0.4rem; }
   .crumbs { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; font-size: 1rem; }
   .crumbs a { color: var(--accent); }
-  .settings { border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.7rem; background: var(--surface); }
+  .settings { border: 1px solid var(--divider); border-radius: 6px; padding: 0.4rem 0.7rem; background: var(--surface); }
   .settings summary { cursor: pointer; font-size: 0.85rem; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.6rem; margin: 0.6rem 0; }
   .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 0.4rem; }
@@ -747,12 +747,12 @@
   .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
   .group { display: flex; gap: 0.25rem; flex-wrap: wrap; }
   .drawbar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 6px; padding: 0.4rem 0.6rem; font-size: 0.9rem; }
-  .stage { height: 62vh; min-height: 20rem; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .stage { height: 62vh; min-height: 20rem; border: 1px solid var(--divider); border-radius: 6px; overflow: hidden; }
   .hint { color: var(--muted); font-size: 0.85rem; margin: 0; }
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0; margin: 0; font-size: 0.85rem; }
   .legend li { display: flex; align-items: center; gap: 0.3rem; }
   .lists table, .pts { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--border); font-size: 0.85rem; font-weight: normal; vertical-align: middle; }
+  th, td { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--divider); font-size: 0.85rem; font-weight: normal; vertical-align: middle; }
   thead th { font-weight: 600; color: var(--muted); font-size: 0.75rem; }
   tbody th { font-weight: 600; }
   tr.sel { background: var(--accent-soft); }

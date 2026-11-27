@@ -220,7 +220,7 @@
   button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   button.danger { background: #b3261e; color: #fff; border-color: #b3261e; }
   table { border-collapse: collapse; width: 100%; font-size: 0.9rem; margin: 0.5rem 0; }
-  th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--border); font-weight: normal; }
+  th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--divider); font-weight: normal; }
   thead th { font-weight: 600; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

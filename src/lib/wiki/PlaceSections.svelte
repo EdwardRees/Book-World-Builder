@@ -75,8 +75,8 @@
         <li class="card">
           <svg viewBox="0 0 120 80" width="120" height="80" role="img"
                aria-label="Locator: about {pct(i.x)}% from the left and {pct(i.y)}% from the top of {i.map_name}">
-            <rect x="1" y="1" width="118" height="78" rx="4" style="fill: var(--bg); stroke: var(--border)" />
-            <path d="M{1 + i.x * 118} 1V79M1 {1 + i.y * 78}H119" style="stroke: var(--border); stroke-dasharray: 2 3" />
+            <rect x="1" y="1" width="118" height="78" rx="4" style="fill: var(--bg); stroke: var(--divider)" />
+            <path d="M{1 + i.x * 118} 1V79M1 {1 + i.y * 78}H119" style="stroke: var(--divider); stroke-dasharray: 2 3" />
             <circle cx={1 + i.x * 118} cy={1 + i.y * 78} r="5" style="fill: var(--accent); stroke: var(--bg); stroke-width: 1.5" />
           </svg>
           <div>
@@ -104,6 +104,6 @@
   .sum { margin: 0.1rem 0 0; font-size: 0.9rem; color: var(--muted); }
   a { color: var(--accent); }
   .cards { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.75rem; }
-  .card { display: flex; gap: 0.75rem; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 0.5rem 0.75rem; }
+  .card { display: flex; gap: 0.75rem; align-items: center; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); padding: 0.5rem 0.75rem; }
   .what { margin: 0 0 0.2rem; }
 </style>

@@ -94,7 +94,7 @@
 </section>
 
 <style>
-  .bd { border-bottom: 1px solid var(--border); background: var(--surface); }
+  .bd { border-bottom: 1px solid var(--divider); background: var(--surface); }
   .head { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 0.4rem 1rem; cursor: pointer; font-size: 0.85rem; color: var(--muted); }
   .head:hover { background: var(--hover); }
   .body { max-height: 45vh; overflow: auto; padding: 0.25rem 1rem 0.75rem; }

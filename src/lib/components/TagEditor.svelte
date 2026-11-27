@@ -76,7 +76,7 @@
 <style>
   h3 { margin: 0.5rem 0 0.25rem; font-size: 1rem; }
   .tags { list-style: none; margin: 0 0 0.5rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
-  .chip { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.1rem 0.2rem 0.1rem 0.6rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 0.85rem; }
+  .chip { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.1rem 0.2rem 0.1rem 0.6rem; border: 1px solid var(--divider); border-radius: 999px; background: var(--surface); font-size: 0.85rem; }
   .chip button { border: none; background: none; cursor: pointer; padding: 0 0.35rem; border-radius: 999px; color: var(--fg); }
   .chip button:hover { background: var(--hover); }
   .add { display: flex; gap: 0.5rem; align-items: end; flex-wrap: wrap; }

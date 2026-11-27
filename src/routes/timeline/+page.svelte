@@ -237,7 +237,7 @@
   .filters label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
   select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; color: var(--fg); }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
-  li { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.7rem; background: var(--surface); }
+  li { border: 1px solid var(--divider); border-radius: 6px; padding: 0.5rem 0.7rem; background: var(--surface); }
   .row { display: flex; justify-content: space-between; gap: 0.8rem; flex-wrap: wrap; }
   .main { min-width: 0; flex: 1 1 18rem; }
   .main p { margin: 0.15rem 0 0; }
@@ -249,7 +249,7 @@
   button:disabled { opacity: 0.45; cursor: default; }
   .linkbtn { border: none; background: none; padding: 0; text-decoration: underline; color: var(--accent); }
   .empty { color: var(--muted); }
-  .cals { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 0.8rem; }
+  .cals { margin-top: 1rem; border-top: 1px solid var(--divider); padding-top: 0.8rem; }
   .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: 4px; }
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 </style>

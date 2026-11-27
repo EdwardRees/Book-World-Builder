@@ -159,7 +159,7 @@
 </main>
 
 <style>
-  aside { width: 18rem; flex: none; border-right: 1px solid var(--border); background: var(--surface); overflow: auto; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.6rem; }
+  aside { width: 18rem; flex: none; border-right: 1px solid var(--divider); background: var(--surface); overflow: auto; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.6rem; }
   main { flex: 1; min-width: 0; overflow: auto; }
   .head { display: flex; justify-content: space-between; align-items: center; }
   h2 { margin: 0; font-size: 1rem; }

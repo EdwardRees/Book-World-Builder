@@ -27,7 +27,7 @@
 {/if}
 
 <style>
-  .suggest { position: fixed; z-index: 50; width: 18rem; max-height: 14rem; overflow: auto; margin: 0; padding: 0.25rem; list-style: none; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.2); font-family: var(--font-ui); }
+  .suggest { position: fixed; z-index: 50; width: 18rem; max-height: 14rem; overflow: auto; margin: 0; padding: 0.25rem; list-style: none; background: var(--bg); border: 1px solid var(--divider); border-radius: 6px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.2); font-family: var(--font-ui); }
   li { display: flex; flex-direction: column; padding: 0.25rem 0.5rem; border-radius: 4px; cursor: pointer; }
   li.active { background: var(--accent-soft); outline: 1px solid var(--accent); }
   .d { font-size: 0.75rem; color: var(--muted); }

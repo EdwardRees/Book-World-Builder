@@ -61,7 +61,7 @@
   .list { padding: 1rem; overflow: auto; height: 100%; box-sizing: border-box; }
   h2 { font-size: 1rem; margin: 0.5rem 0; }
   table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--border); font-weight: normal; }
+  th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--divider); font-weight: normal; }
   thead th { font-weight: 600; }
   tbody th { font-weight: 600; }
   tr.selected { background: var(--accent-soft); }

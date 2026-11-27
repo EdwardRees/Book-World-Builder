@@ -241,10 +241,10 @@
             <g class="person" tabindex="0" role="link" aria-label={nodeLabel(p.node, isFocus)}
                onclick={() => openPerson(p.node.slug)} onkeydown={(ev) => personKey(ev, p.id, p.node.slug)}>
               <rect x={p.x} y={p.y} width={CARD_W} height={CARD_H} rx="10" class="card"
-                    style="fill: {isFocus ? 'var(--accent-soft)' : 'var(--surface)'}; stroke: {isFocus ? 'var(--accent)' : 'var(--border)'}; stroke-width: {isFocus ? 3 : 1.5}" />
+                    style="fill: {isFocus ? 'var(--accent-soft)' : 'var(--surface)'}; stroke: {isFocus ? 'var(--accent)' : 'var(--divider)'}; stroke-width: {isFocus ? 3 : 1.5}" />
               {#if img}
                 <image href={img} x={p.x + 12} y={p.y + CARD_H / 2 - 20} width="40" height="40" preserveAspectRatio="xMidYMid slice" clip-path="url(#clip-{i})" />
-                <circle cx={p.x + 32} cy={p.y + CARD_H / 2} r="20" fill="none" style="stroke: var(--border); stroke-width: 1" />
+                <circle cx={p.x + 32} cy={p.y + CARD_H / 2} r="20" fill="none" style="stroke: var(--divider); stroke-width: 1" />
               {:else}
                 <circle cx={p.x + 32} cy={p.y + CARD_H / 2} r="20" style="fill: var(--bg); stroke: var(--accent); stroke-width: 1.5" />
                 <text x={p.x + 32} y={p.y + CARD_H / 2 + 5} text-anchor="middle" style="fill: var(--fg); font: 700 14px var(--font-ui)">{initials(p.node.name)}</text>
@@ -330,14 +330,14 @@
   .ok { color: var(--fg); font-size: 0.9rem; }
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1.2rem; padding: 0; margin: 0.4rem 0; font-size: 0.82rem; }
   .legend li { display: flex; align-items: center; gap: 0.4rem; }
-  .scroller { overflow: auto; max-height: 72vh; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+  .scroller { overflow: auto; max-height: 72vh; border: 1px solid var(--divider); border-radius: 6px; background: var(--bg); }
   svg { display: block; }
   .person { cursor: pointer; }
   .person:focus-visible { outline: none; }
   .person:focus-visible .card { stroke: var(--fg) !important; stroke-width: 4 !important; }
   .person:hover .card { stroke: var(--accent) !important; }
   .outline { list-style: none; margin: 0; padding-left: 0; display: grid; gap: 0.6rem; }
-  .outline .outline { padding-left: 1.4rem; margin-top: 0.5rem; border-left: 2px solid var(--border); }
+  .outline .outline { padding-left: 1.4rem; margin-top: 0.5rem; border-left: 2px solid var(--divider); }
   .who { display: flex; flex-wrap: wrap; gap: 0.2rem 0.7rem; align-items: baseline; }
   .name { font-weight: 600; color: var(--accent); }
   .muted { color: var(--muted); font-size: 0.85rem; }

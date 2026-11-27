@@ -121,9 +121,9 @@
 </form>
 
 <style>
-  form.evform { display: flex; flex-direction: column; gap: 0.7rem; border: 1px solid var(--border); border-radius: 6px; padding: 0.8rem; background: var(--surface); }
+  form.evform { display: flex; flex-direction: column; gap: 0.7rem; border: 1px solid var(--divider); border-radius: 6px; padding: 0.8rem; background: var(--surface); }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
-  fieldset { border: 1px solid var(--border); border-radius: 6px; margin: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+  fieldset { border: 1px solid var(--divider); border-radius: 6px; margin: 0; display: flex; flex-direction: column; gap: 0.4rem; }
   legend { font-size: 0.8rem; color: var(--muted); padding: 0 0.3rem; }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
   li { display: flex; gap: 0.5rem; align-items: center; }

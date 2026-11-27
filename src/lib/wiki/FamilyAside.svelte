@@ -68,7 +68,7 @@
 {/if}
 
 <style>
-  .family { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 0.75rem 1rem; }
+  .family { border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); padding: 0.75rem 1rem; }
   h2 { margin: 0 0 0.5rem; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
   dl { margin: 0; display: grid; gap: 0.5rem; }
   .row { display: grid; gap: 0.1rem; }

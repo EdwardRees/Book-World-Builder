@@ -383,13 +383,13 @@
   .block { margin-top: 1.5rem; }
   .scroll { overflow-x: auto; margin: 0.5rem 0; }
   table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
-  th, td { border: 1px solid var(--border); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+  th, td { border: 1px solid var(--divider); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
   thead th { background: var(--surface); }
   tbody th { font-weight: 500; background: var(--surface); }
   tbody th a { color: var(--accent); }
   .ft { white-space: pre-wrap; }
   .sub { display: block; font-size: 0.8rem; color: var(--muted); white-space: pre-wrap; font-weight: normal; }
-  .tag { display: inline-block; margin-left: 0.4rem; font-size: 0.72rem; border: 1px solid var(--border); border-radius: 3px; padding: 0 0.3rem; color: var(--muted); }
+  .tag { display: inline-block; margin-left: 0.4rem; font-size: 0.72rem; border: 1px solid var(--divider); border-radius: 3px; padding: 0 0.3rem; color: var(--muted); }
   .factline { margin: 0.25rem 0; }
   .actions { white-space: nowrap; }
   .actions button { margin-right: 0.25rem; padding: 0.15rem 0.5rem; font-size: 0.85rem; }

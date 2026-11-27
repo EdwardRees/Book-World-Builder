@@ -196,7 +196,7 @@
 </div>
 
 <style>
-  .viewport { position: relative; width: 100%; height: 100%; overflow: hidden; background-color: var(--surface); background-image: radial-gradient(var(--border) 1px, transparent 1px); background-size: 24px 24px; touch-action: none; cursor: grab; user-select: none; }
+  .viewport { position: relative; width: 100%; height: 100%; overflow: hidden; background-color: var(--surface); background-image: radial-gradient(var(--divider) 1px, transparent 1px); background-size: 24px 24px; touch-action: none; cursor: grab; user-select: none; }
   .viewport:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
   .world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
   .links { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 0; }

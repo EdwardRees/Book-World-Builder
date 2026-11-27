@@ -23,6 +23,21 @@ describe('checkValue (mirror of the Rust loader)', () => {
   });
 });
 
+describe('themes saved before --divider existed', () => {
+  const old = { id: 'old', name: 'Old', variables: { '--bg': '#101010', '--border': '#445566' } };
+  it('keep drawing lines with their own border colour, in the editor and when applied', () => {
+    expect(completeVariables(old)['--divider']).toBe('#445566');
+    expect(completeVariables({ variables: { '--bg': '#101010' } })['--divider']).toBe(light.variables['--divider']);
+    expect(completeVariables({ variables: { '--divider': '#111111', '--border': '#445566' } })['--divider']).toBe('#111111');
+  });
+  it('--divider is in the colour list, labelled, and validated as a colour', () => {
+    expect(GROUPS.flatMap((g) => g.vars)).toContain('--divider');
+    expect(LABELS['--divider']).toBeTruthy();
+    expect(validateVariable('--divider', '#ddd8cf')).toBeNull();
+    expect(validateVariable('--divider', 'tomato')).toContain('not a colour');
+  });
+});
+
 describe('field validation', () => {
   it('colours must parse', () => {
     expect(validateColor('#fbfaf7')).toBeNull();

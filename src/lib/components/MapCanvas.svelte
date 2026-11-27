@@ -237,8 +237,8 @@
   .canvas.drawing { cursor: crosshair; }
   .canvas:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
   .blank { fill: var(--bg); }
-  .grid { stroke: var(--border); stroke-width: 1px; vector-effect: non-scaling-stroke; }
-  .frame { fill: none; stroke: var(--border); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
+  .grid { stroke: var(--divider); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+  .frame { fill: none; stroke: var(--divider); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
   .item { cursor: pointer; }
   .item:focus-visible { outline: none; }
   .hit { fill: transparent; stroke: transparent; stroke-width: 14px; pointer-events: stroke; }

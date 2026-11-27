@@ -45,14 +45,14 @@
 </div>
 
 <style>
-  .pv { display: flex; min-height: 22rem; background: var(--bg); color: var(--fg); font-family: var(--font-ui); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; font-size: 0.85rem; }
-  .side { width: 9rem; flex: none; background: var(--surface); border-right: 1px solid var(--border); padding: 0.6rem 0.4rem; display: flex; flex-direction: column; gap: 0.1rem; }
+  .pv { display: flex; min-height: 22rem; background: var(--bg); color: var(--fg); font-family: var(--font-ui); border: 1px solid var(--divider); border-radius: 6px; overflow: hidden; font-size: 0.85rem; }
+  .side { width: 9rem; flex: none; background: var(--surface); border-right: 1px solid var(--divider); padding: 0.6rem 0.4rem; display: flex; flex-direction: column; gap: 0.1rem; }
   .book { font-weight: 600; padding: 0 0.4rem 0.5rem; }
   .nv { padding: 0.25rem 0.5rem; border-radius: 4px; }
   .nv.on { background: var(--accent-soft); color: var(--fg); }
   .side h6 { margin: 0.6rem 0 0.1rem 0.5rem; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .top { display: flex; align-items: center; gap: 0.4rem; padding: 0.4rem 0.7rem; border-bottom: 1px solid var(--border); }
+  .top { display: flex; align-items: center; gap: 0.4rem; padding: 0.4rem 0.7rem; border-bottom: 1px solid var(--divider); }
   .title { flex: 1; color: var(--muted); }
   .pb { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 0.2rem 0.6rem; }
   .pb.pri { background: var(--accent); color: var(--bg); border-color: var(--accent); }
@@ -65,7 +65,7 @@
   .m.c { color: var(--m-character); } .m.p { color: var(--m-place); } .m.g { color: var(--m-group); }
   .m.t { color: var(--m-thing); } .m.a { color: var(--m-ambiguous); }
   .sq { text-decoration: underline wavy var(--spell); }
-  .card { align-self: start; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.6rem; }
+  .card { align-self: start; background: var(--surface); border: 1px solid var(--divider); border-radius: 6px; padding: 0.6rem; }
   .card h4 { margin: 0.1rem 0 0.3rem; }
   .card p { margin: 0 0 0.4rem; color: var(--muted); }
   .ty { color: var(--m-thing); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; }

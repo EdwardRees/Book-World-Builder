@@ -27,7 +27,7 @@
   select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.15rem 0.3rem; }
   .themes { position: relative; font-size: 0.8rem; }
   summary { cursor: pointer; color: var(--muted); }
-  .pop { position: absolute; right: 0; top: 1.6rem; z-index: 20; width: 22rem; max-width: 80vw; padding: 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / 25%); }
+  .pop { position: absolute; right: 0; top: 1.6rem; z-index: 20; width: 22rem; max-width: 80vw; padding: 0.75rem; background: var(--surface); border: 1px solid var(--divider); border-radius: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / 25%); }
   .pop p { margin: 0 0 0.5rem; }
   .path { word-break: break-all; }
   .pop ul { margin: 0; padding-left: 1.1rem; }

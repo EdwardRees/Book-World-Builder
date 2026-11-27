@@ -76,7 +76,7 @@
 
 <style>
   .app { display: flex; flex-direction: column; height: 100vh; }
-  header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--border); background: var(--surface); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--divider); background: var(--surface); }
   .grow { flex: 1; }
   .status { font-size: 0.8rem; color: var(--muted); }
   .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; }

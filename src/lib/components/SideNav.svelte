@@ -135,7 +135,7 @@
   .spc { flex: 1; }
   .tgl { border: 1px solid var(--border); background: var(--bg); border-radius: 6px; padding: 0.3rem; display: flex; justify-content: center; cursor: pointer; color: var(--muted); }
   .tgl:hover { background: var(--hover); color: var(--fg); }
-  .pages { width: 216px; flex: none; background: var(--bg); border-right: 1px solid var(--border); padding: 0.8rem 0.5rem; overflow-y: auto; }
+  .pages { width: 216px; flex: none; background: var(--bg); border-right: 1px solid var(--divider); padding: 0.8rem 0.5rem; overflow-y: auto; }
   .pages[hidden] { display: none; }
   h2 { margin: 0.1rem 0.5rem 0; font: 600 1.05rem var(--font-prose); }
   .d { margin: 0.1rem 0.5rem 0.7rem; font-size: 0.74rem; color: var(--muted); line-height: 1.4; }

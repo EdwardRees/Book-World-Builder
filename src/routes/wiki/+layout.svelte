@@ -29,7 +29,7 @@
 
 <style>
   .wiki { flex: 1; min-width: 0; overflow: auto; }
-  .bar { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; padding: 0.6rem 1.5rem; border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 10; }
+  .bar { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; padding: 0.6rem 1.5rem; border-bottom: 1px solid var(--divider); background: var(--surface); position: sticky; top: 0; z-index: 10; }
   .home { font-weight: 700; color: var(--fg); text-decoration: none; }
   form { display: flex; gap: 0.4rem; flex: 1; min-width: 14rem; max-width: 36rem; }
   input { flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.6rem; color: var(--fg); }

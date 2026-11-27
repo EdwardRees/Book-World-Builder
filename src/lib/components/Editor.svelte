@@ -283,17 +283,17 @@
 {/if}
 
 <style>
-  .toolbar { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--divider); background: var(--surface); }
   .toolbar button { min-width: 2rem; height: 2rem; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--fg); cursor: pointer; }
   .toolbar button:hover { background: var(--hover); }
   .toolbar button.on { background: var(--accent-soft); border-color: var(--accent); }
-  .options { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--border); background: var(--accent-soft); font-size: 0.8rem; }
+  .options { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--divider); background: var(--accent-soft); font-size: 0.8rem; }
   .options label { display: flex; flex-direction: column; gap: 0.15rem; }
   .options input, .options select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.25rem 0.4rem; min-width: 12rem; }
   .options select { min-width: 0; }
   .options button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.6rem; cursor: pointer; }
   .notice { padding: 0.4rem 0.75rem; background: #b3261e; color: #fff; font-size: 0.85rem; }
-  .sep { width: 1px; height: 1.2rem; background: var(--border); margin: 0 0.35rem; }
+  .sep { width: 1px; height: 1.2rem; background: var(--divider); margin: 0 0.35rem; }
   .hint { margin-left: auto; font-size: 0.75rem; color: var(--muted); }
   .editor { flex: 1; overflow: auto; padding: 2rem 2.5rem; }
   .editor :global(.prose) { max-width: 42rem; margin: 0 auto; outline: none; font-family: var(--font-prose); font-size: 1.1rem; line-height: 1.7; min-height: 60vh; }
@@ -303,15 +303,15 @@
   .editor :global(.wf-image) { margin: 1.2em 0; text-align: center; }
   .editor :global(.wf-image img) { max-width: 100%; height: auto; border-radius: 2px; }
   .editor :global(.wf-image img:not([src])) { display: none; }
-  .editor :global(.wf-image.broken)::before { content: 'Image unavailable'; display: block; padding: 1rem; border: 1px dashed var(--border); color: var(--muted); font-size: 0.85rem; }
+  .editor :global(.wf-image.broken)::before { content: 'Image unavailable'; display: block; padding: 1rem; border: 1px dashed var(--divider); color: var(--muted); font-size: 0.85rem; }
   .editor :global(.wf-image.no-alt) { outline: 2px dashed var(--accent); outline-offset: 4px; }
   .editor :global(.wf-image.no-alt)::after { content: 'Alt text missing'; display: block; font-size: 0.75rem; color: var(--muted); }
   .editor :global(.wf-image figcaption) { font-size: 0.85rem; color: var(--muted); margin-top: 0.3em; }
   /* Custom blocks (letters, text threads); colours come from the theme variables. */
-  .editor :global(.letter) { margin: 1.2em 0; padding: 0.9em 1.4em 0.3em; margin-left: 2rem; margin-right: 2rem; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 3px; }
+  .editor :global(.letter) { margin: 1.2em 0; padding: 0.9em 1.4em 0.3em; margin-left: 2rem; margin-right: 2rem; background: var(--surface); border: 1px solid var(--divider); border-left: 4px solid var(--accent); border-radius: 3px; }
   .editor :global(.letter p) { text-indent: 0; }
   .editor :global(.text-thread) { margin: 1.2em 0; display: flex; flex-direction: column; gap: 0.5rem; font-family: var(--font-ui, inherit); font-size: 0.95em; line-height: 1.4; }
-  .editor :global(.thread-message) { max-width: 75%; padding: 0.4rem 0.8rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); align-self: flex-start; }
+  .editor :global(.thread-message) { max-width: 75%; padding: 0.4rem 0.8rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--divider); align-self: flex-start; }
   .editor :global(.thread-message[data-side='right']) { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent); }
   .editor :global(.thread-sender) { font-weight: 700; font-size: 0.8em; color: var(--muted); min-height: 1.2em; }
   .editor :global(.thread-body) { min-height: 1.4em; }
@@ -321,7 +321,7 @@
   .editor :global(.wikilink) { color: var(--accent); background: var(--accent-soft); border-radius: 3px; padding: 0 0.15em; cursor: default; }
   .editor :global(.wikilink-broken) { color: var(--muted); background: none; text-decoration: underline dashed; }
   .editor :global(.wikilink-broken)::after { content: '?'; font-size: 0.7em; vertical-align: super; font-weight: 700; }
-  .editor :global(.prose blockquote) { border-left: 3px solid var(--border); margin-left: 0; padding-left: 1rem; color: var(--muted); }
+  .editor :global(.prose blockquote) { border-left: 3px solid var(--divider); margin-left: 0; padding-left: 1rem; color: var(--muted); }
   /* Spelling: wavy underline (shape, not just colour). */
   .editor :global(.spell-error) { text-decoration: underline wavy var(--spell, #c0392b); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
   /* Block drag handle: a gutter glyph drawn by CSS (see blockHandles.ts). */
@@ -332,6 +332,6 @@
   }
   .editor:not(.compact) :global(.prose > *:hover::before), .editor:not(.compact) :global(.prose > .ProseMirror-selectednode::before) { opacity: 1; }
   .editor :global(.ProseMirror-selectednode) { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .editor.compact { flex: none; padding: 0.75rem; border-bottom: 1px solid var(--border); }
+  .editor.compact { flex: none; padding: 0.75rem; border-bottom: 1px solid var(--divider); }
   .editor.compact :global(.prose) { max-width: none; margin: 0; min-height: 9rem; font-size: 1rem; }
 </style>

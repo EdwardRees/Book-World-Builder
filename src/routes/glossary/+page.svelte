@@ -155,10 +155,10 @@
   button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover { background: var(--hover); }
   button.primary { background: var(--accent-soft); border-color: var(--accent); }
-  .form { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.8rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+  .form { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.8rem; background: var(--surface); border: 1px solid var(--divider); border-radius: 6px; }
   .actions, .btns { display: flex; gap: 0.4rem; flex-wrap: wrap; }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
-  .row { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; padding: 0.6rem 0.8rem; border: 1px solid var(--border); border-radius: 6px; }
+  .row { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; padding: 0.6rem 0.8rem; border: 1px solid var(--divider); border-radius: 6px; }
   .def { margin: 0.2rem 0 0; font-size: 0.9rem; }
   .flags { margin: 0.25rem 0 0; font-size: 0.75rem; color: var(--muted); }
   .empty { color: var(--muted); }

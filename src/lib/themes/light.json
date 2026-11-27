@@ -7,6 +7,7 @@
     "--fg": "#1d1b18",
     "--muted": "#6b665e",
     "--border": "#8c867c",
+    "--divider": "#ddd8cf",
     "--hover": "#e9e5dc",
     "--accent": "#7a4fd6",
     "--accent-soft": "#ece4fb",

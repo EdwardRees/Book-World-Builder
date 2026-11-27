@@ -147,24 +147,24 @@
 
 <style>
   main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .bar { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; padding: 0.5rem 1rem; border-bottom: 1px solid var(--border); }
+  .bar { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; padding: 0.5rem 1rem; border-bottom: 1px solid var(--divider); }
   .bar button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.25rem 0.6rem; cursor: pointer; }
   .bar button:disabled { opacity: 0.5; cursor: default; }
   .pick, .check { display: flex; gap: 0.4rem; align-items: center; font-size: 0.85rem; color: var(--muted); }
   .bar select { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.25rem; max-width: 16rem; }
-  .sep { width: 1px; height: 1.4rem; background: var(--border); }
+  .sep { width: 1px; height: 1.4rem; background: var(--divider); }
   .legend { display: flex; gap: 0.6rem; font-size: 0.8rem; margin-left: auto; }
   .scroll { flex: 1; overflow: auto; }
   h1 { max-width: 42rem; margin: 1.5rem auto 0; padding: 0 1rem; font-family: var(--font-prose); font-size: 1.6rem; }
   .empty, .muted { color: var(--muted); } .empty { padding: 2rem; }
   .err { background: #b3261e; color: #fff; padding: 0.4rem 1rem; margin: 0; }
-  aside { width: 22rem; flex: none; border-left: 1px solid var(--border); background: var(--surface); overflow: auto; padding: 0.75rem 1rem; }
+  aside { width: 22rem; flex: none; border-left: 1px solid var(--divider); background: var(--surface); overflow: auto; padding: 0.75rem 1rem; }
   aside h2 { margin: 0 0 0.4rem; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
   aside h3 { margin: 0.8rem 0 0.2rem; font-size: 0.75rem; color: var(--muted); }
   aside ul { list-style: none; margin: 0; padding: 0; }
   aside li button { width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 4px; padding: 0.25rem 0.4rem; cursor: pointer; }
   aside li button:hover { background: var(--hover); } aside li button.on { background: var(--accent-soft); border-color: var(--accent); }
-  hr { border: 0; border-top: 1px solid var(--border); margin: 1rem 0; }
+  hr { border: 0; border-top: 1px solid var(--divider); margin: 1rem 0; }
 
   /* Legend swatches reuse the highlight styles (the editor's are scoped to its own container). */
   .legend .mention, .legend .mention-ambiguous { padding: 0 0.2rem; }

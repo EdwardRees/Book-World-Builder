@@ -56,7 +56,7 @@
 </aside>
 
 <style>
-  aside { width: 18rem; border-right: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; overflow: auto; }
+  aside { width: 18rem; border-right: 1px solid var(--divider); background: var(--surface); display: flex; flex-direction: column; overflow: auto; }
   .head { display: flex; justify-content: space-between; align-items: baseline; padding: 0.75rem 1rem 0.25rem; }
   h2 { margin: 0; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
   .total { font-size: 0.8rem; color: var(--muted); }

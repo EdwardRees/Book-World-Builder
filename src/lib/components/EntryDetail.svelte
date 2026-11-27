@@ -594,7 +594,7 @@
   .warn { margin: 0.25rem 0 0; padding: 0.35rem 0.6rem; border-left: 3px solid var(--accent); background: var(--accent-soft); font-size: 0.85rem; }
   .prow { display: flex; gap: 0.75rem; align-items: flex-start; flex-wrap: wrap; }
   .pctl { display: flex; flex-direction: column; gap: 0.4rem; flex: 1; min-width: 12rem; }
-  .thumb { width: 7rem; height: 7rem; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); }
+  .thumb { width: 7rem; height: 7rem; object-fit: cover; border-radius: 6px; border: 1px solid var(--divider); background: var(--surface); }
   .thumb.ph { display: flex; align-items: center; justify-content: center; color: var(--muted); }
   .appears li { display: flex; gap: 0.75rem; align-items: baseline; padding: 0.15rem 0; }
   .link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; text-align: left; }
@@ -603,7 +603,7 @@
   .appears a, .hint a { color: var(--accent); }
   .tabs { display: flex; gap: 0.25rem; margin-bottom: 0.4rem; }
   .tabs button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
-  .ed { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; display: flex; flex-direction: column; }
+  .ed { border: 1px solid var(--divider); border-radius: 6px; overflow: hidden; display: flex; flex-direction: column; }
   .ed :global(.editor) { border-bottom: none; }
   .danger { display: flex; gap: 0.5rem; align-items: center; margin-top: 1rem; }
   .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: 4px; }

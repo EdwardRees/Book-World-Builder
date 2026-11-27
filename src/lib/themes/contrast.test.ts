@@ -79,14 +79,24 @@ describe('theme pairs', () => {
     }
     expect(light.variables['--border']).toBe('#8c867c');
   });
-  it('Light and High-contrast pass every checked pair', () => {
-    for (const t of [light, hc]) {
+  it('every built-in theme passes every checked pair (no exceptions)', () => {
+    for (const t of [light, dark, hc]) {
       expect(evaluatePairs(t.variables).filter((r) => !r.pass).map((r) => `${r.fg} on ${r.bg}`), t.id).toEqual([]);
     }
   });
-  it('Dark passes every checked pair except the documented border pairs', () => {
-    const failing = evaluatePairs(dark.variables).filter((r) => !r.pass).map((r) => `${r.fg} on ${r.bg}`);
-    expect(failing).toEqual(['--border on --bg', '--border on --surface']);
+  it('Dark border passes 3:1 on page and cards', () => {
+    for (const r of evaluatePairs(dark.variables).filter((x) => x.fg === '--border')) expect(r.ratio!, r.bg).toBeGreaterThanOrEqual(3);
+  });
+  it('--divider is decorative: never part of a checked pair, and subtle in Light and Dark', () => {
+    for (const p of PAIRS) {
+      expect(p.fg).not.toBe('--divider');
+      expect(p.bg).not.toBe('--divider');
+    }
+    expect(light.variables['--divider']).toBe('#ddd8cf');
+    expect(contrastRatio(light.variables['--divider'], light.variables['--bg'])!).toBeLessThan(3);
+    expect(contrastRatio(dark.variables['--divider'], dark.variables['--bg'])!).toBeLessThan(3);
+    expect(hc.variables['--divider']).toBe(hc.variables['--border']);
+    expect(pairsFor('--divider', evaluatePairs(light.variables))).toEqual([]);
   });
   it('passes body text on every built-in theme', () => {
     for (const t of [light, dark, hc]) {

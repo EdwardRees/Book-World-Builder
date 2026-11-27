@@ -69,10 +69,10 @@
 <style>
   .small-caps { font-variant-caps: small-caps; }
   .scene-break { text-align: center; letter-spacing: 0.5em; margin: 1.25rem 0; color: var(--muted); }
-  blockquote { margin: 0.75rem 0; padding-left: 1rem; border-left: 3px solid var(--border); color: var(--muted); }
-  .letter { margin: 1rem 2rem; padding: 0.6rem 1.2rem 0.1rem; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 3px; }
+  blockquote { margin: 0.75rem 0; padding-left: 1rem; border-left: 3px solid var(--divider); color: var(--muted); }
+  .letter { margin: 1rem 2rem; padding: 0.6rem 1.2rem 0.1rem; background: var(--surface); border: 1px solid var(--divider); border-left: 4px solid var(--accent); border-radius: 3px; }
   .text-thread { margin: 1rem 0; display: flex; flex-direction: column; gap: 0.5rem; }
-  .thread-message { max-width: 75%; padding: 0.4rem 0.8rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); align-self: flex-start; }
+  .thread-message { max-width: 75%; padding: 0.4rem 0.8rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--divider); align-self: flex-start; }
   .thread-message[data-side='right'] { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent); }
   .thread-sender { font-weight: 700; font-size: 0.8em; color: var(--muted); }
   pre { background: var(--surface); padding: 0.6rem 0.8rem; border-radius: 4px; overflow: auto; }

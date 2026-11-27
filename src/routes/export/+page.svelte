@@ -351,7 +351,7 @@
   h2 { margin: 0 0 0.3rem; font-size: 1rem; }
   .lead, p { margin: 0.3rem 0; }
   .muted { color: var(--muted); font-size: 0.85rem; }
-  fieldset { border: 1px solid var(--border); border-radius: 6px; margin: 1rem 0; padding: 0.6rem 0.9rem 0.8rem; }
+  fieldset { border: 1px solid var(--divider); border-radius: 6px; margin: 1rem 0; padding: 0.6rem 0.9rem 0.8rem; }
   legend { font-weight: 600; padding: 0 0.3rem; }
   label.inline { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.15rem 0; }
   .checks { list-style: none; margin: 0.4rem 0 0; padding: 0; max-height: 16rem; overflow: auto; }

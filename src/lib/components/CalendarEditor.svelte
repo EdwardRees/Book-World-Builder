@@ -159,10 +159,10 @@
 </form>
 
 <style>
-  form.cal { display: flex; flex-direction: column; gap: 0.7rem; border: 1px solid var(--border); border-radius: 6px; padding: 0.8rem; background: var(--surface); }
+  form.cal { display: flex; flex-direction: column; gap: 0.7rem; border: 1px solid var(--divider); border-radius: 6px; padding: 0.8rem; background: var(--surface); }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
   label.check, label.inline { flex-direction: row; align-items: center; gap: 0.4rem; }
-  fieldset { border: 1px solid var(--border); border-radius: 6px; margin: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+  fieldset { border: 1px solid var(--divider); border-radius: 6px; margin: 0; display: flex; flex-direction: column; gap: 0.4rem; }
   legend { font-size: 0.8rem; color: var(--muted); padding: 0 0.3rem; }
   ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
   li { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }

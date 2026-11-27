@@ -235,7 +235,7 @@
 </main>
 
 <style>
-  aside { width: 18rem; flex: none; border-right: 1px solid var(--border); background: var(--surface); overflow: auto; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; }
+  aside { width: 18rem; flex: none; border-right: 1px solid var(--divider); background: var(--surface); overflow: auto; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; }
   main { flex: 1; min-width: 0; overflow: auto; padding: 1rem 1.25rem 3rem; }
   form { display: flex; flex-direction: column; gap: 0.8rem; max-width: 52rem; }
   h2 { margin: 0; font-size: 1.1rem; } h3 { margin: 0.6rem 0 0.2rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
@@ -251,7 +251,7 @@
   button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
-  fieldset { border: 1px solid var(--border); border-radius: 6px; display: flex; flex-direction: column; gap: 0.6rem; }
+  fieldset { border: 1px solid var(--divider); border-radius: 6px; display: flex; flex-direction: column; gap: 0.6rem; }
   fieldset.field { background: var(--surface); }
   fieldset.types { flex-direction: row; flex-wrap: wrap; }
   legend { font-size: 0.85rem; padding: 0 0.4rem; }

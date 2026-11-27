@@ -20,13 +20,21 @@ export function resolveTheme(all: ThemeDef[], id: string | null | undefined): Th
 }
 
 /**
+ * Default for a variable a theme omits, before falling back to Light. Themes saved before `--divider` existed
+ * drew every line with their `--border`, so that is what they keep drawing.
+ */
+export function legacyDefault(vars: Record<string, string>, name: string): string | undefined {
+  return name === '--divider' ? vars['--border'] : undefined;
+}
+
+/**
  * Applies a theme by setting CSS variables on `root`. Every known variable is set each time (missing ones
  * fall back to Light), so nothing from a previously applied theme lingers; names outside the known list
  * are ignored.
  */
 export function applyTheme(root: HTMLElement, theme: ThemeDef, base: ThemeDef = BUILTIN_THEMES[0]) {
   for (const name of VARIABLE_NAMES) {
-    const value = theme.variables[name] ?? base.variables[name];
+    const value = theme.variables[name] ?? legacyDefault(theme.variables, name) ?? base.variables[name];
     if (value !== undefined) root.style.setProperty(name, value);
   }
   root.dataset.theme = theme.id;

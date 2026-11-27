@@ -371,8 +371,8 @@
 
 <style>
   aside { flex: none; background: var(--surface); overflow: auto; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.6rem; }
-  aside:first-child { width: 16rem; border-right: 1px solid var(--border); }
-  .inspector { width: 19rem; border-left: 1px solid var(--border); display: block; }
+  aside:first-child { width: 16rem; border-right: 1px solid var(--divider); }
+  .inspector { width: 19rem; border-left: 1px solid var(--divider); display: block; }
   main { flex: 1; min-width: 0; overflow: auto; padding: 0.75rem 1rem 1.5rem; display: flex; flex-direction: column; gap: 0.5rem; }
   h1 { font-size: 1.2rem; margin: 0; }
   h2 { margin: 0; font-size: 1rem; }
@@ -399,6 +399,6 @@
   .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: end; }
   .group { display: flex; gap: 0.25rem; flex-wrap: wrap; align-items: end; }
   .zoom { min-width: 3rem; text-align: center; align-self: center; }
-  .stage { flex: 1; height: 62vh; min-height: 20rem; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .stage { flex: 1; height: 62vh; min-height: 20rem; border: 1px solid var(--divider); border-radius: 6px; overflow: hidden; }
   .hint { color: var(--muted); font-size: 0.85rem; margin: 0; }
 </style>

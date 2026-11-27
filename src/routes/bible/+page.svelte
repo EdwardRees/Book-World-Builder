@@ -122,7 +122,7 @@
   .problem { color: var(--danger, #b3261e); }
   .scroll { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
-  th, td { border: 1px solid var(--border); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+  th, td { border: 1px solid var(--divider); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
   thead th { background: var(--surface); position: sticky; top: 0; }
   tbody th { font-weight: 500; background: var(--surface); }
   tbody th a { color: var(--accent); }

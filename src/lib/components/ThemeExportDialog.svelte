@@ -42,7 +42,7 @@
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / 40%); display: grid; place-items: center; padding: 1rem; }
-  .dlg { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; max-width: 36rem; width: 100%; box-shadow: 0 8px 32px rgb(0 0 0 / 35%); display: grid; gap: 0.4rem; }
+  .dlg { background: var(--surface); color: var(--fg); border: 1px solid var(--divider); border-radius: 8px; padding: 1rem; max-width: 36rem; width: 100%; box-shadow: 0 8px 32px rgb(0 0 0 / 35%); display: grid; gap: 0.4rem; }
   h3 { margin: 0; font-size: 1rem; }
   label { font-size: 0.8rem; }
   textarea { font-family: ui-monospace, Menlo, monospace; font-size: 0.78rem; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.4rem; resize: vertical; }

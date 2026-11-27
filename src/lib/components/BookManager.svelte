@@ -206,7 +206,7 @@
 
 <style>
   .books { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); }
-  li { border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem 1rem; background: var(--surface); }
+  li { border: 1px solid var(--divider); border-radius: 8px; padding: 0.75rem 1rem; background: var(--surface); }
   li.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   h3 { margin: 0 0 0.25rem; font-size: 1.1rem; }
   .num { color: var(--muted); }

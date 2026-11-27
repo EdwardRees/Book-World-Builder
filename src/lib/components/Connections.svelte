@@ -326,14 +326,14 @@
   section { display: block; }
   h3 { margin: 0.5rem 0 0.25rem; font-size: 1rem; }
   ul { list-style: none; margin: 0 0 0.5rem; padding: 0; }
-  li { padding: 0.3rem 0; border-bottom: 1px solid var(--border); }
+  li { padding: 0.3rem 0; border-bottom: 1px solid var(--divider); }
   .line { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; }
   .dir { font-weight: 700; }
   .desc { margin: 0.2rem 0 0; font-size: 0.85rem; color: var(--muted); }
   .hint, .muted { color: var(--muted); font-size: 0.85rem; }
   .hint { margin: 0.15rem 0 0.5rem; }
   .badge { font-size: 0.75rem; padding: 0.05rem 0.45rem; border-radius: 999px; background: var(--accent-soft); border: 1px solid var(--accent); }
-  .form { display: flex; flex-direction: column; gap: 0.6rem; border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem; margin-top: 0.5rem; }
+  .form { display: flex; flex-direction: column; gap: 0.6rem; border: 1px solid var(--divider); border-radius: 6px; padding: 0.75rem; margin-top: 0.5rem; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.6rem; align-items: end; }
   .fixed { margin: 0; font-size: 0.9rem; }
   .actions { display: flex; gap: 0.5rem; }

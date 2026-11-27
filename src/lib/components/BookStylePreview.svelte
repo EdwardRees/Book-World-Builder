@@ -29,7 +29,7 @@
 
 <style>
   .preview { margin: 0; }
-  .page { background: #fffef9; color: #1a1a1a; border: 1px solid var(--border); box-shadow: 0 1px 6px rgba(0, 0, 0, 0.18); overflow: hidden; }
+  .page { background: #fffef9; color: #1a1a1a; border: 1px solid var(--divider); box-shadow: 0 1px 6px rgba(0, 0, 0, 0.18); overflow: hidden; }
   .page p { text-align: justify; }
   figcaption { color: var(--muted); font-size: 0.8rem; margin-top: 0.4rem; }
 </style>

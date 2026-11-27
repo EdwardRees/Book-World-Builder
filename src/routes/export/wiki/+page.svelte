@@ -308,7 +308,7 @@
   .crumb { margin: 0 0 0.5rem; }
   .lead, p { margin: 0.3rem 0; }
   .muted { color: var(--muted); font-size: 0.85rem; }
-  fieldset { border: 1px solid var(--border); border-radius: 6px; margin: 1rem 0; padding: 0.6rem 0.9rem 0.8rem; }
+  fieldset { border: 1px solid var(--divider); border-radius: 6px; margin: 1rem 0; padding: 0.6rem 0.9rem 0.8rem; }
   legend { font-weight: 600; padding: 0 0.3rem; }
   label.inline { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.15rem 0; }
   label.indent { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.1rem 0 0.4rem 1.6rem; }
@@ -329,7 +329,7 @@
   code { word-break: break-all; }
   .filter { display: flex; gap: 0.5rem; align-items: baseline; margin: 0.4rem 0; }
   table { border-collapse: collapse; width: 100%; margin-top: 0.4rem; }
-  th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--border); font-weight: normal; }
+  th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--divider); font-weight: normal; }
   thead th { font-weight: 600; }
   tbody th { font-weight: 600; }
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

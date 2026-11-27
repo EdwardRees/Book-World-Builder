@@ -84,11 +84,11 @@
 </div>
 
 <style>
-  .spell-menu { position: fixed; z-index: 50; min-width: 13rem; max-width: 20rem; display: flex; flex-direction: column; padding: 0.3rem; background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.25); font-size: 0.9rem; }
+  .spell-menu { position: fixed; z-index: 50; min-width: 13rem; max-width: 20rem; display: flex; flex-direction: column; padding: 0.3rem; background: var(--surface); color: var(--fg); border: 1px solid var(--divider); border-radius: 6px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.25); font-size: 0.9rem; }
   .spell-menu:focus { outline: none; }
   .head { padding: 0.25rem 0.5rem; font-size: 0.75rem; color: var(--muted); }
   .note { padding: 0.3rem 0.5rem; color: var(--muted); }
-  hr { border: 0; border-top: 1px solid var(--border); margin: 0.25rem 0; width: 100%; }
+  hr { border: 0; border-top: 1px solid var(--divider); margin: 0.25rem 0; width: 100%; }
   button { text-align: left; background: none; border: 1px solid transparent; border-radius: 4px; padding: 0.35rem 0.5rem; cursor: pointer; }
   button:hover, button:focus-visible { background: var(--hover); border-color: var(--accent); outline: none; }
   .err { color: #b3261e; padding: 0.3rem 0.5rem; font-size: 0.8rem; }

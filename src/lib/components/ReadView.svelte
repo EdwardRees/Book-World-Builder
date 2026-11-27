@@ -91,15 +91,15 @@
   .reader :global(.wf-image) { margin: 1.2em 0; text-align: center; }
   .reader :global(.wf-image img) { max-width: 100%; height: auto; border-radius: 2px; }
   .reader :global(.wf-image img:not([src])) { display: none; }
-  .reader :global(.wf-image.broken)::before { content: 'Image unavailable'; display: block; padding: 1rem; border: 1px dashed var(--border); color: var(--muted); font-size: 0.85rem; }
+  .reader :global(.wf-image.broken)::before { content: 'Image unavailable'; display: block; padding: 1rem; border: 1px dashed var(--divider); color: var(--muted); font-size: 0.85rem; }
   .reader :global(.wf-image figcaption) { font-size: 0.85rem; color: var(--muted); margin-top: 0.3em; }
-  .reader :global(.prose blockquote) { border-left: 3px solid var(--border); margin-left: 0; padding-left: 1rem; color: var(--muted); }
+  .reader :global(.prose blockquote) { border-left: 3px solid var(--divider); margin-left: 0; padding-left: 1rem; color: var(--muted); }
 
   /* Custom blocks (letters, text threads); colours come from the theme variables. */
-  .reader :global(.letter) { margin: 1.2em 0; padding: 0.9em 1.4em 0.3em; margin-left: 2rem; margin-right: 2rem; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 3px; }
+  .reader :global(.letter) { margin: 1.2em 0; padding: 0.9em 1.4em 0.3em; margin-left: 2rem; margin-right: 2rem; background: var(--surface); border: 1px solid var(--divider); border-left: 4px solid var(--accent); border-radius: 3px; }
   .reader :global(.letter p) { text-indent: 0; }
   .reader :global(.text-thread) { margin: 1.2em 0; display: flex; flex-direction: column; gap: 0.5rem; font-family: var(--font-ui, inherit); font-size: 0.95em; line-height: 1.4; }
-  .reader :global(.thread-message) { max-width: 75%; padding: 0.4rem 0.8rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); align-self: flex-start; }
+  .reader :global(.thread-message) { max-width: 75%; padding: 0.4rem 0.8rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--divider); align-self: flex-start; }
   .reader :global(.thread-message[data-side='right']) { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent); }
   .reader :global(.thread-sender) { font-weight: 700; font-size: 0.8em; color: var(--muted); min-height: 1.2em; }
   .reader :global(.thread-body) { min-height: 1.4em; }

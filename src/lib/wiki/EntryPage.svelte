@@ -116,7 +116,7 @@
   .side { display: grid; gap: 1rem; }
   .summary { font-size: 1.05rem; margin: 0; max-width: 42rem; }
   .portrait { margin: 0; }
-  .portrait img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--border); }
+  .portrait img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--divider); }
   @media (max-width: 52rem) {
     .cols { grid-template-columns: minmax(0, 1fr); }
     .side { order: -1; }

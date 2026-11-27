@@ -262,7 +262,7 @@
   .layout { display: flex; gap: 2rem; align-items: flex-start; flex-wrap: wrap; }
   form { flex: 1 1 28rem; max-width: 38rem; min-width: 0; }
   aside { flex: 0 0 auto; position: sticky; top: 0.5rem; }
-  fieldset { border: 1px solid var(--border); border-radius: 6px; margin: 0 0 1rem; padding: 0.6rem 0.9rem 0.8rem; }
+  fieldset { border: 1px solid var(--divider); border-radius: 6px; margin: 0 0 1rem; padding: 0.6rem 0.9rem 0.8rem; }
   legend { font-weight: 600; padding: 0 0.3rem; }
   label { display: flex; flex-direction: column; gap: 0.15rem; margin: 0.4rem 0; font-size: 0.9rem; }
   label.inline { flex-direction: row; gap: 0.5rem; align-items: baseline; margin: 0.25rem 0; }

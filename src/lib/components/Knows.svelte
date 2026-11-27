@@ -96,7 +96,7 @@
   .hint { color: var(--muted); font-size: 0.85rem; margin: 0.15rem 0 0.4rem; }
   .hint a { color: var(--accent); }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
-  li { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.75rem; }
+  li { border: 1px solid var(--divider); border-radius: 6px; padding: 0.5rem 0.75rem; }
   p { margin: 0 0 0.25rem; }
   .fact { white-space: pre-wrap; }
   .meta { color: var(--muted); font-size: 0.85rem; }

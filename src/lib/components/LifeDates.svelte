@@ -100,7 +100,7 @@
 {/if}
 
 <style>
-  fieldset.life { border: 1px solid var(--border); border-radius: 6px; display: flex; flex-direction: column; gap: 0.5rem; margin: 0; }
+  fieldset.life { border: 1px solid var(--divider); border-radius: 6px; display: flex; flex-direction: column; gap: 0.5rem; margin: 0; }
   legend { font-size: 0.85rem; padding: 0 0.4rem; }
   .help { margin: 0; font-size: 0.8rem; color: var(--muted); }
   .age { margin: 0; font-size: 0.9rem; }

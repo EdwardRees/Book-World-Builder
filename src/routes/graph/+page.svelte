@@ -242,7 +242,7 @@
   .slider label { font-size: 0.8rem; color: var(--muted); }
   .slider input { width: 100%; accent-color: var(--accent); }
   .current { font-weight: 600; min-height: 1.4em; }
-  fieldset { border: 1px solid var(--border); border-radius: 6px; display: flex; flex-direction: column; gap: 0.15rem; padding: 0.4rem 0.7rem; }
+  fieldset { border: 1px solid var(--divider); border-radius: 6px; display: flex; flex-direction: column; gap: 0.15rem; padding: 0.4rem 0.7rem; }
   legend { font-size: 0.8rem; color: var(--muted); padding: 0 0.3rem; }
   .chk { display: flex; gap: 0.35rem; align-items: center; font-size: 0.9rem; }
   .tabs { display: flex; gap: 0.25rem; }
@@ -253,7 +253,7 @@
   .summary, .hint, .empty { color: var(--muted); font-size: 0.85rem; }
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0; margin: 0.5rem 0; font-size: 0.85rem; }
   .legend li { display: flex; align-items: center; gap: 0.3rem; }
-  svg { width: 100%; max-height: 70vh; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; touch-action: none; }
+  svg { width: 100%; max-height: 70vh; background: var(--surface); border: 1px solid var(--divider); border-radius: 6px; touch-action: none; }
   .shape { fill: color-mix(in srgb, var(--c) 30%, var(--bg)); stroke: var(--c); stroke-width: 2.5; }
   .shape.open { fill: var(--bg); stroke-dasharray: 3 2; }
   .node { cursor: grab; }
@@ -265,7 +265,7 @@
   .elabel { fill: var(--muted); font-size: 11px; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
   .arrowhead { fill: var(--muted); }
   table { border-collapse: collapse; width: 100%; margin-top: 0.5rem; }
-  th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); font-size: 0.9rem; font-weight: normal; }
+  th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--divider); font-size: 0.9rem; font-weight: normal; }
   thead th { font-weight: 600; color: var(--muted); font-size: 0.8rem; }
   tbody th { font-weight: 600; }
   .link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; text-align: left; }

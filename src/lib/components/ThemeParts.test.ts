@@ -209,10 +209,10 @@ describe('ThemeExportDialog', () => {
 });
 
 describe('ContrastSummary', () => {
-  it('counts failures against Dark (the border checks fail) and passes Light', () => {
-    app = mount(ContrastSummary, { target: document.body, props: { results: evaluatePairs(BUILTIN_THEMES[1].variables) } });
+  it('counts failures against a Dark with a faint border and passes Light', () => {
+    app = mount(ContrastSummary, { target: document.body, props: { results: evaluatePairs({ ...BUILTIN_THEMES[1].variables, '--border': '#34323b' }) } });
     flushSync();
-    expect(document.querySelector('h3')!.textContent).toMatch(/below target/);
+    expect(document.querySelector('h3')!.textContent).toMatch(/2 of 17 below target/);
     unmount(app);
     app = mount(ContrastSummary, { target: document.body, props: { results: evaluatePairs(light.variables) } });
     flushSync();

@@ -31,7 +31,7 @@
 
 <style>
   .groups { display: grid; gap: 0.4rem; }
-  details { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+  details { border: 1px solid var(--divider); border-radius: 6px; background: var(--surface); }
   summary { cursor: pointer; padding: 0.4rem 0.7rem; font-weight: 600; font-size: 0.85rem; }
   .fields { padding: 0 0.7rem 0.5rem; }
   .warn { color: var(--spell); font-weight: 400; font-size: 0.75rem; }
