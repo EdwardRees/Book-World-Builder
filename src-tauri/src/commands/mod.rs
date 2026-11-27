@@ -878,6 +878,39 @@ pub fn list_themes_cmd(dir: State<AppDir>) -> themes::ThemeList {
     themes::list_themes(&themes::themes_dir(&dir.0))
 }
 
+/// Creates (`id` None) or updates a user theme; the editor's Save. Validation is the loader's own.
+#[tauri::command]
+pub fn save_theme_cmd(dir: State<AppDir>, id: Option<String>, name: String, variables: std::collections::BTreeMap<String, String>) -> DbResult<themes::Theme> {
+    themes::save_theme(&themes::themes_dir(&dir.0), id.as_deref(), &name, &variables)
+}
+
+#[tauri::command]
+pub fn delete_theme_cmd(dir: State<AppDir>, id: String) -> DbResult<()> {
+    themes::delete_theme(&themes::themes_dir(&dir.0), &id)
+}
+
+#[tauri::command]
+pub fn import_theme_json_cmd(dir: State<AppDir>, text: String) -> DbResult<themes::Theme> {
+    themes::import_theme_json(&themes::themes_dir(&dir.0), &text)
+}
+
+/// Imports a `.json` file chosen with the open dialog (the path is checked in Rust).
+#[tauri::command]
+pub fn import_theme_file_cmd(dir: State<AppDir>, path: String) -> DbResult<themes::Theme> {
+    themes::import_theme_file(&themes::themes_dir(&dir.0), std::path::Path::new(&path))
+}
+
+#[tauri::command]
+pub fn get_theme_json_cmd(dir: State<AppDir>, id: String) -> DbResult<String> {
+    themes::get_theme_json(&themes::themes_dir(&dir.0), &id)
+}
+
+/// Writes a theme as JSON to a `.json` path chosen with the save dialog.
+#[tauri::command]
+pub fn export_theme_file_cmd(dir: State<AppDir>, id: String, dest_path: String) -> DbResult<()> {
+    themes::export_theme_file(&themes::themes_dir(&dir.0), &id, std::path::Path::new(&dest_path))
+}
+
 /// Opens the themes folder in the system file manager (done here so the webview needs no opener scope).
 #[tauri::command]
 pub fn open_themes_folder_cmd(app: tauri::AppHandle, dir: State<AppDir>) -> DbResult<()> {

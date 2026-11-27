@@ -16,7 +16,7 @@ import type {
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
   AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
-  Asset, AssetUsage, ThemeList, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, UserTheme, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -160,6 +160,18 @@ export interface DataAdapter {
   listThemes(): Promise<ThemeList>;
   /** Opens the themes folder in the system file manager. */
   openThemesFolder(): Promise<void>;
+  /** Creates (`id` null, a unique id is derived from the name) or updates a user theme. Built-in ids are refused; values are validated like the loader's. */
+  saveTheme(id: string | null, name: string, variables: Record<string, string>): Promise<UserTheme>;
+  /** Deletes a user theme's file (built-ins are refused). */
+  deleteTheme(id: string): Promise<void>;
+  /** Validates pasted theme JSON and stores it under a unique id (never replaces a theme). */
+  importThemeJson(text: string): Promise<UserTheme>;
+  /** Imports a `.json` file chosen with the open dialog; the path is re-checked in Rust. */
+  importThemeFile(path: string): Promise<UserTheme>;
+  /** The saved theme (built-in or user) as pretty JSON. */
+  getThemeJson(id: string): Promise<string>;
+  /** Writes the saved theme's JSON to an absolute `.json` path from the save dialog. */
+  exportThemeFile(id: string, destPath: string): Promise<void>;
 
   // ---- Assets (images) ----
   /** Copies an image file (png/jpeg/gif/webp, 25 MB max) into the app folder. Identical bytes return the existing asset. */

@@ -59,7 +59,10 @@ export const NAV: NavArea[] = [
   },
   {
     id: 'system', label: 'System', description: 'App and data',
-    pages: [{ href: '/backup', label: 'Backup', description: 'Snapshots and restore' }]
+    pages: [
+      { href: '/backup', label: 'Backup', description: 'Snapshots and restore' },
+      { href: '/themes', label: 'Themes', description: 'Colours and fonts for the app' }
+    ]
   }
 ];
 

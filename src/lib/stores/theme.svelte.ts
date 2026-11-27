@@ -11,6 +11,9 @@ class ThemeStore {
   dir = $state('');
   error = $state<string | null>(null);
 
+  /** Ids of the themes that ship with the app (they cannot be changed or deleted). */
+  readonly builtinIds = new Set(BUILTIN_THEMES.map((t) => t.id));
+
   #apply() {
     applyTheme(document.documentElement, resolveTheme(this.all, this.activeId));
   }

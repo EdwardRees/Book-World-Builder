@@ -93,6 +93,12 @@ export const tauriAdapter: DataAdapter = {
 
   listThemes: () => invoke('list_themes_cmd'),
   openThemesFolder: () => invoke('open_themes_folder_cmd'),
+  saveTheme: (id, name, variables) => invoke('save_theme_cmd', { id, name, variables }),
+  deleteTheme: (id) => invoke('delete_theme_cmd', { id }),
+  importThemeJson: (text) => invoke('import_theme_json_cmd', { text }),
+  importThemeFile: (path) => invoke('import_theme_file_cmd', { path }),
+  getThemeJson: (id) => invoke('get_theme_json_cmd', { id }),
+  exportThemeFile: (id, destPath) => invoke('export_theme_file_cmd', { id, destPath }),
 
   importAsset: (worldId, path) => invoke('import_asset_cmd', { worldId, path }),
   getAsset: (id) => invoke('get_asset_cmd', { id }),
