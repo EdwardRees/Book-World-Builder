@@ -56,7 +56,8 @@ describe('ContrastBadge', () => {
     flushSync();
     expect(document.querySelector('.badge')!.textContent).toMatch(/AAA\s+1\d\.\d\d:1/);
     unmount(app);
-    app = mount(ContrastBadge, { target: document.body, props: { result: find('--border', '--bg') } });
+    const pale = evaluatePairs({ ...light.variables, '--border': '#ddd8cf' }).find((r) => r.fg === '--border' && r.bg === '--bg')!;
+    app = mount(ContrastBadge, { target: document.body, props: { result: pale } });
     flushSync();
     const b = document.querySelector('.badge')!;
     expect(b.textContent).toContain('3:1 fail');

@@ -69,13 +69,24 @@ describe('theme pairs', () => {
       expect(VARIABLE_NAMES).toContain(p.bg);
     }
   });
-  it('flags the real Light theme border on page (1.36:1) as failing 3:1, without touching the theme', () => {
-    const r = evaluatePairs(light.variables).find((x) => x.fg === '--border' && x.bg === '--bg')!;
-    near(r.ratio, 1.36);
-    expect(r.kind).toBe('ui');
-    expect(r.grade).toBe('fail');
-    expect(r.pass).toBe(false);
-    expect(light.variables['--border']).toBe('#ddd8cf'); // unchanged
+  it('Light border passes 3:1 on page and on cards', () => {
+    const rs = evaluatePairs(light.variables).filter((x) => x.fg === '--border');
+    expect(rs.map((x) => x.bg)).toEqual(['--bg', '--surface']);
+    for (const r of rs) {
+      expect(r.kind).toBe('ui');
+      expect(r.ratio!).toBeGreaterThanOrEqual(3);
+      expect(r.pass).toBe(true);
+    }
+    expect(light.variables['--border']).toBe('#8c867c');
+  });
+  it('Light and High-contrast pass every checked pair', () => {
+    for (const t of [light, hc]) {
+      expect(evaluatePairs(t.variables).filter((r) => !r.pass).map((r) => `${r.fg} on ${r.bg}`), t.id).toEqual([]);
+    }
+  });
+  it('Dark passes every checked pair except the documented border pairs', () => {
+    const failing = evaluatePairs(dark.variables).filter((r) => !r.pass).map((r) => `${r.fg} on ${r.bg}`);
+    expect(failing).toEqual(['--border on --bg', '--border on --surface']);
   });
   it('passes body text on every built-in theme', () => {
     for (const t of [light, dark, hc]) {

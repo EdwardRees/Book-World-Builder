@@ -209,10 +209,14 @@ describe('ThemeExportDialog', () => {
 });
 
 describe('ContrastSummary', () => {
-  it('counts failures against the Light theme (the border check fails)', () => {
-    app = mount(ContrastSummary, { target: document.body, props: { results: evaluatePairs(light.variables) } });
+  it('counts failures against Dark (the border checks fail) and passes Light', () => {
+    app = mount(ContrastSummary, { target: document.body, props: { results: evaluatePairs(BUILTIN_THEMES[1].variables) } });
     flushSync();
     expect(document.querySelector('h3')!.textContent).toMatch(/below target/);
+    unmount(app);
+    app = mount(ContrastSummary, { target: document.body, props: { results: evaluatePairs(light.variables) } });
+    flushSync();
+    expect(document.querySelector('h3')!.textContent).toMatch(/all 17 meet/);
     expect(document.querySelectorAll('.badge').length).toBe(evaluatePairs(light.variables).length);
   });
   it('all pass for high contrast', () => {

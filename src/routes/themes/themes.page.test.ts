@@ -86,8 +86,10 @@ describe('themes page: layout and preview', () => {
     expect(listText()).toContain('in use');
     expect(document.querySelectorAll('[data-var]')).toHaveLength(VARIABLE_NAMES.length);
   });
-  it('flags the real Light border as failing 3:1 (1.36:1)', async () => {
+  it('shows Light border passing 3:1, and flags a pale border as failing (1.36:1)', async () => {
     await mountPage();
+    expect(document.querySelector('.badge[data-pair="--border|--bg"]')!.textContent).not.toContain('fail');
+    type(field('--border'), '#ddd8cf');
     const b = document.querySelector('.badge[data-pair="--border|--bg"]')!;
     expect(b.textContent).toContain('1.36:1');
     expect(b.textContent).toContain('fail');

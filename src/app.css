@@ -1,7 +1,7 @@
 :root {
   /* First-paint fallback only: this is the built-in Light theme (src/lib/themes/light.json).
      The active theme is applied by setting these variables on :root at startup. */
-  --bg: #fbfaf7; --surface: #f3f1ec; --fg: #1d1b18; --muted: #6b665e; --border: #ddd8cf;
+  --bg: #fbfaf7; --surface: #f3f1ec; --fg: #1d1b18; --muted: #6b665e; --border: #8c867c;
   --hover: #e9e5dc; --accent: #7a4fd6; --accent-soft: #ece4fb;
   --font-ui: system-ui, -apple-system, 'Segoe UI', sans-serif; --font-prose: Georgia, 'Times New Roman', serif;
   --m-character: #7a4fd6; --m-place: #1f7a5a; --m-group: #b0561a; --m-thing: #2a63a8; --m-ambiguous: #6b665e;
