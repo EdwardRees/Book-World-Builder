@@ -4,7 +4,7 @@ import type { BookInfo, BookSummary, Chapter, ChapterSummary } from '$lib/types'
 const info = (n: number): BookInfo => ({ world_id: 'w', book_id: `b${n}`, title: `Book ${n}`, subtitle: null, author: null, trim_size: '5x8' });
 const summary = (n: number, order = n): BookSummary => ({
   book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: order, trim_size: '5x8',
-  chapter_count: 1, word_count: 0, last_edited: 't'
+  chapter_count: 1, word_count: 0, last_edited: 't', cover_asset_id: null
 });
 const sum = (id: string): ChapterSummary => ({ id, position: 1, kind: 'chapter', number_label: '1', title: id, word_count: 0, status: 'draft' });
 const chapter = (id: string, book: string): Chapter => ({

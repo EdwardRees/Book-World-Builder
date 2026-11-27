@@ -39,6 +39,11 @@ export interface DataAdapter {
   setActiveBook(bookId: string): Promise<BookInfo>;
   /** Title, author and trim size ('5x8', '5.5x8.5'; inches). Rejects an invalid trim size. */
   updateBook(bookId: string, update: BookUpdate): Promise<BookInfo>;
+  /**
+   * Sets (or, with a null asset, removes) the book's cover image. Needs alt text: `alt` is saved on the asset, or the
+   * asset's own is used; with neither it is refused. Returns the alt text.
+   */
+  setBookCover(bookId: string, assetId: string | null, alt?: string | null): Promise<string | null>;
   getBookStyle(bookId: string): Promise<BookStyle>;
   /** Merge patch: given keys are replaced, null removes a key, other keys are kept. Returns the new config. */
   updateBookStyle(bookId: string, patch: Partial<Record<keyof BookStyle, unknown>>): Promise<BookStyle>;

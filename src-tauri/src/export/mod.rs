@@ -53,6 +53,8 @@ pub struct ExportBook {
     /// The book default for scene breaks: '***' | 'fleuron' | 'asset'.
     pub scene_break_style: String,
     pub scene_break_asset: Option<String>,
+    /// The cover image (an asset id). Used by the EPUB export and its preview only.
+    pub cover_asset: Option<String>,
     /// The book's resolved style settings; set only for the 'book' layout.
     pub style: Option<style::ResolvedStyle>,
 }
@@ -142,8 +144,8 @@ fn parse_doc(s: &str) -> Value {
 }
 
 fn load_book(conn: &Connection, book_id: &str, use_style: bool) -> DbResult<ExportBook> {
-    let (title, subtitle, author, language): (String, Option<String>, Option<String>, String) = conn
-        .query_row("SELECT title, subtitle, author, language FROM books WHERE id=?1", [book_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+    let (title, subtitle, author, language, cover_asset): (String, Option<String>, Option<String>, String, Option<String>) = conn
+        .query_row("SELECT title, subtitle, author, language, cover_asset_id FROM books WHERE id=?1", [book_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
         .optional()?
         .ok_or_else(|| DbError::NotFound(format!("book {book_id}")))?;
     let style = get_book_style(conn, book_id)?;
@@ -155,6 +157,7 @@ fn load_book(conn: &Connection, book_id: &str, use_style: bool) -> DbResult<Expo
         language,
         scene_break_style: sb.and_then(|s| s.get("style")).and_then(Value::as_str).unwrap_or("***").to_string(),
         scene_break_asset: sb.and_then(|s| s.get("asset_id")).and_then(Value::as_str).map(str::to_string),
+        cover_asset,
         style: if use_style { Some(style::resolve(&get_style_settings(conn, book_id)?.settings)) } else { None },
     })
 }

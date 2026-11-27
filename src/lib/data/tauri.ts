@@ -10,6 +10,7 @@ export const tauriAdapter: DataAdapter = {
   deleteBook: (bookId, confirm) => invoke('delete_book_cmd', { bookId, confirm }),
   setActiveBook: (bookId) => invoke('set_active_book_cmd', { bookId }),
   updateBook: (bookId, update) => invoke('update_book_cmd', { bookId, update }),
+  setBookCover: (bookId, assetId, alt = null) => invoke('set_book_cover_cmd', { bookId, assetId, alt }),
   getBookStyle: (bookId) => invoke('get_book_style_cmd', { bookId }),
   updateBookStyle: (bookId, patch) => invoke('update_book_style_cmd', { bookId, patch }),
   getBookLayout: (bookId) => invoke('get_book_layout_cmd', { bookId }),

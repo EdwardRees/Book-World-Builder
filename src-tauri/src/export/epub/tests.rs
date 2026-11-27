@@ -39,6 +39,7 @@ fn book(style: Option<StyleSettings>) -> ExportBook {
         language: "en".into(),
         scene_break_style: "***".into(),
         scene_break_asset: None,
+        cover_asset: None,
         style: Some(style::resolve(&style.unwrap_or_default())),
     }
 }
@@ -426,6 +427,139 @@ fn exports_a_real_book_to_a_file_and_reads_back() {
     assert!(export_epub_bytes(&c, &t.0, &b.book_id, &EpubOptions { chapter_ids: Some(vec!["nope".into()]), allow_missing_alt: false }).is_err());
     let pv = epub_preview(&c, &t.0, &b.book_id, None).unwrap();
     assert!(pv.pages.iter().any(|p| p.html.contains("Hi &lt;there&gt;.")));
+}
+
+// ---- cover image
+
+fn with_cover(id: &str) -> ExportBook {
+    ExportBook { cover_asset: Some(id.into()), ..book(None) }
+}
+
+#[test]
+fn a_cover_adds_a_cover_page_a_cover_image_item_and_the_cover_meta_without_breaking_the_package() {
+    let b = make(&with_cover("img1"), &sample());
+    let all = names(&b);
+    assert_eq!(all[0], "mimetype", "mimetype is still first");
+    assert_eq!(part(&b, "mimetype"), "application/epub+zip");
+    for n in &all {
+        if n.ends_with(".xhtml") || n.ends_with(".opf") || n.ends_with(".ncx") || n.ends_with(".xml") {
+            parse(&part(&b, n)); // every part is well-formed
+        }
+    }
+    let opf_xml = part(&b, "OEBPS/content.opf");
+    let items = parse(&opf_xml);
+    let manifest: Vec<(String, String, Vec<(String, String)>)> =
+        items.iter().filter(|(n, _)| n == "item").map(|(_, a)| (attr(a, "id").unwrap(), attr(a, "href").unwrap(), a.clone())).collect();
+    for (_, href, _) in &manifest {
+        assert!(all.contains(&format!("OEBPS/{href}")), "manifest entry {href} is not in the zip");
+    }
+    let ids: std::collections::HashSet<_> = manifest.iter().map(|m| &m.0).collect();
+    assert_eq!(ids.len(), manifest.len(), "manifest ids are unique");
+    for n in all.iter().filter(|n| n.starts_with("OEBPS/") && *n != "OEBPS/content.opf") {
+        assert!(manifest.iter().any(|(_, h, _)| format!("OEBPS/{h}") == *n), "{n} missing from the manifest");
+    }
+    // exactly one cover-image item, and the legacy meta points at its id
+    let covers: Vec<_> = manifest.iter().filter(|(_, _, a)| attr(a, "properties").as_deref() == Some("cover-image")).collect();
+    assert_eq!(covers.len(), 1);
+    assert_eq!(covers[0].1, "images/image1.png");
+    assert!(attr(&covers[0].2, "media-type").as_deref() == Some("image/png"));
+    let meta = items.iter().find(|(n, a)| n == "meta" && attr(a, "name").as_deref() == Some("cover")).expect("cover meta");
+    assert_eq!(attr(&meta.1, "content").unwrap(), covers[0].0);
+    // the cover page is the first spine item, then the title page and chapters
+    let spine: Vec<String> = items.iter().filter(|(n, _)| n == "itemref").map(|(_, a)| attr(a, "idref").unwrap()).collect();
+    assert!(spine.iter().all(|s| ids.contains(s)));
+    let spine_files: Vec<&String> = spine.iter().map(|s| &manifest.iter().find(|m| &m.0 == s).unwrap().1).collect();
+    assert_eq!(spine_files, ["text/cover.xhtml", "text/title001.xhtml", "text/chapter002.xhtml", "text/chapter003.xhtml"]);
+    let page = part(&b, "OEBPS/text/cover.xhtml");
+    assert!(page.contains("epub:type=\"cover\"") && page.contains("<img src=\"../images/image1.png\" alt=\"A map\"/>"), "{page}");
+    // the cover is not a contents entry; nav and landmarks only point at spine documents
+    let nav = part(&b, "OEBPS/nav.xhtml");
+    parse(&nav);
+    assert!(nav.contains("epub:type=\"cover\" href=\"text/cover.xhtml\""));
+    let ncx = part(&b, "OEBPS/toc.ncx");
+    assert!(!ncx.contains("cover.xhtml"));
+    for l in parse(&nav).iter().filter(|(n, _)| n == "a").map(|(_, a)| attr(a, "href").unwrap()) {
+        assert!(spine_files.iter().any(|s| s.as_str() == l.split('#').next().unwrap()), "nav link {l} is not a spine document");
+    }
+    assert!(part(&b, "OEBPS/styles/style.css").contains("section.cover"));
+}
+
+#[test]
+fn a_book_without_a_cover_has_no_cover_parts() {
+    let b = make(&book(None), &sample());
+    let opf_xml = part(&b, "OEBPS/content.opf");
+    assert!(!opf_xml.contains("cover-image") && !opf_xml.contains("name=\"cover\"") && !opf_xml.contains("cover.xhtml"));
+    assert!(!names(&b).iter().any(|n| n.contains("cover")));
+}
+
+#[test]
+fn the_cover_image_is_packaged_once_even_when_a_chapter_uses_the_same_asset() {
+    let c = vec![ch("chapter", Some("1"), "T", doc(vec![json!({"type":"image","attrs":{"assetId":"img1","alt":"A map"}})]))];
+    let r = build(&with_cover("img1"), &c, ID, MOD, &mut Imgs).unwrap();
+    assert_eq!(names(&r.bytes).iter().filter(|n| n.starts_with("OEBPS/images/")).count(), 1);
+    let opf_xml = part(&r.bytes, "OEBPS/content.opf");
+    assert_eq!(opf_xml.matches("href=\"images/image1.png\"").count(), 1);
+    assert_eq!(opf_xml.matches("cover-image").count(), 1);
+    parse(&opf_xml);
+}
+
+#[test]
+fn a_cover_without_alt_text_gets_a_title_based_description_and_a_warning() {
+    struct NoAlt;
+    impl ImageSource for NoAlt {
+        fn image(&mut self, _: &str) -> Option<Rc<ImageData>> {
+            Some(Rc::new(ImageData { bytes: PNG.to_vec(), ext: "png", alt: "  ".into(), width: None, height: None }))
+        }
+    }
+    let r = build(&with_cover("x"), &sample(), ID, MOD, &mut NoAlt).unwrap();
+    let page = part(&r.bytes, "OEBPS/text/cover.xhtml");
+    assert!(page.contains("alt=\"Cover of The Tide\""), "{page}");
+    assert!(r.warnings.iter().any(|w| w.contains("cover image has no alt text")));
+}
+
+#[test]
+fn an_unreadable_cover_is_left_out_with_a_warning() {
+    let r = build(&with_cover("missing"), &sample(), ID, MOD, &mut Imgs).unwrap();
+    assert!(r.warnings.iter().any(|w| w.contains("cover image could not be read")));
+    let opf_xml = part(&r.bytes, "OEBPS/content.opf");
+    assert!(!opf_xml.contains("cover-image") && !opf_xml.contains("name=\"cover\""));
+    assert!(!names(&r.bytes).iter().any(|n| n.contains("cover.xhtml")));
+}
+
+#[test]
+fn the_preview_starts_with_the_cover_and_inlines_it() {
+    let pv = preview(&with_cover("img1"), &sample(), &mut Imgs).unwrap();
+    assert_eq!(pv.pages[0].kind, PageKind::Cover);
+    assert!(pv.pages[0].html.contains("src=\"data:image/png;base64,") && !pv.pages[0].html.contains("../images/"));
+    assert_eq!(pv.pages[1].kind, PageKind::Title);
+}
+
+#[test]
+fn a_cover_set_in_the_database_reaches_the_exported_file_and_deleting_it_removes_the_cover() {
+    let c = open_in_memory().unwrap();
+    let b = ensure_default_book(&c).unwrap();
+    create_chapter(&c, &b.book_id, "chapter", Some("1".into()), "One", None).unwrap();
+    let t = Tmp::new();
+    std::fs::create_dir_all(t.0.join("assets")).unwrap();
+    std::fs::write(t.0.join("assets/cov.png"), PNG).unwrap();
+    c.execute(
+        "INSERT INTO assets (id, world_id, rel_path, file_name, mime_type, byte_size, sha256, alt_text, created_at) VALUES ('cov',?1,'assets/cov.png','cov.png','image/png',12,'h','A tall ship','t')",
+        [&b.world_id],
+    )
+    .unwrap();
+    crate::commands::books::set_book_cover(&c, &b.book_id, Some("cov"), None).unwrap();
+    let out = export_epub_bytes(&c, &t.0, &b.book_id, &EpubOptions::default()).unwrap();
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    assert!(part(&out.bytes, "OEBPS/text/cover.xhtml").contains("alt=\"A tall ship\""));
+    assert!(part(&out.bytes, "OEBPS/content.opf").contains("properties=\"cover-image\""));
+    assert!(epub_preview(&c, &t.0, &b.book_id, None).unwrap().pages[0].kind == PageKind::Cover);
+    // print has no cover page
+    let doc = crate::export::print_document(&c, &t.0, &b.book_id, &crate::export::print::PrintOptions::default()).unwrap();
+    assert!(!doc.html.contains("pb-cover") && !doc.html.contains("A tall ship"));
+    // forced asset delete clears the cover; the next export has none
+    crate::commands::assets::delete_asset(&c, &t.0, "cov", true).unwrap();
+    let after = export_epub_bytes(&c, &t.0, &b.book_id, &EpubOptions::default()).unwrap();
+    assert!(!part(&after.bytes, "OEBPS/content.opf").contains("cover-image"));
 }
 
 #[test]

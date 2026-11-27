@@ -6,7 +6,7 @@ import BookManager from './BookManager.svelte';
 
 const mk = (n: number, over: Partial<BookSummary> = {}): BookSummary => ({
   book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8',
-  chapter_count: n * 2, word_count: n * 1000, last_edited: '2026-03-03T12:00:00.000Z', ...over
+  chapter_count: n * 2, word_count: n * 1000, last_edited: '2026-03-03T12:00:00.000Z', cover_asset_id: null, ...over
 });
 
 let books: BookSummary[];

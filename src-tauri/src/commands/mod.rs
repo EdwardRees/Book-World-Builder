@@ -528,6 +528,12 @@ pub fn spell_suggest_cmd(
 // Books and book styles
 // ---------------------------------------------------------------
 
+/// Sets (asset id given) or removes (`None`) a book's cover image; returns the cover's alt text.
+#[tauri::command]
+pub fn set_book_cover_cmd(db: State<Db>, book_id: String, asset_id: Option<String>, alt: Option<String>) -> DbResult<Option<String>> {
+    db.with(|c| books::set_book_cover(c, &book_id, asset_id.as_deref(), alt.as_deref()))
+}
+
 #[tauri::command]
 pub fn update_book_cmd(db: State<Db>, book_id: String, update: BookUpdate) -> DbResult<BookInfo> {
     db.with(|c| books::update_book(c, &book_id, update))

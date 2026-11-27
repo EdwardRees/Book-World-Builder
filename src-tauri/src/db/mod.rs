@@ -11,6 +11,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0007_knowledge", include_str!("migrations/0007_knowledge.sql")),
     ("0008_view_layouts", include_str!("migrations/0008_view_layouts.sql")),
     ("0009_board_link_direction", include_str!("migrations/0009_board_link_direction.sql")),
+    ("0010_book_cover", include_str!("migrations/0010_book_cover.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -289,7 +290,7 @@ pub(crate) mod tests {
 
         migrate(&conn).unwrap();
         assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
-        assert_eq!(MIGRATIONS.len(), 9);
+        assert_eq!(MIGRATIONS.len(), 10);
         assert!(columns(&conn).contains(&"direction".to_string()));
         assert_eq!(snapshot(&conn), before, "existing connectors are untouched");
         let dirs: Vec<String> = conn.prepare("SELECT direction FROM board_links ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
@@ -333,7 +334,7 @@ pub(crate) mod tests {
 
         migrate(&conn).unwrap();
         assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
-        assert_eq!(MIGRATIONS.len(), 9);
+        assert_eq!(MIGRATIONS.len(), 10);
         assert!(has("facts") && has("fact_knowledge") && has("view_layouts"));
         assert!(has("entry_book_states"));
         assert_eq!(snapshot(&conn), before, "existing data is untouched");
@@ -347,5 +348,34 @@ pub(crate) mod tests {
         assert_eq!(conn.query_row("SELECT count(*) FROM entry_book_states", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
         conn.execute("DELETE FROM worlds WHERE id='w'", []).unwrap();
         assert_eq!(conn.query_row("SELECT count(*) FROM entry_book_states", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
+    fn migration_0010_adds_a_nullable_book_cover_and_keeps_every_book() {
+        let conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrate_to(&conn, 9).unwrap();
+        let has_col = |c: &Connection| c.query_row("SELECT count(*) FROM pragma_table_info('books') WHERE name='cover_asset_id'", [], |r| r.get::<_, i64>(0)).unwrap() == 1;
+        assert!(!has_col(&conn));
+        conn.execute_batch(
+            "INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w','World','t','t');
+             INSERT INTO books (id, world_id, title, series_order, created_at, updated_at) VALUES ('b1','w','One',1,'t','t');
+             INSERT INTO books (id, world_id, title, series_order, created_at, updated_at) VALUES ('b2','w','Two',2,'t','t');
+             INSERT INTO assets (id, world_id, rel_path, file_name, mime_type, byte_size, sha256, alt_text, created_at) VALUES ('a','w','assets/a.png','a.png','image/png',1,'h','','t');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        assert!(has_col(&conn));
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
+        assert_eq!(conn.query_row("SELECT count(*) FROM books WHERE cover_asset_id IS NULL", [], |r| r.get::<_, i64>(0)).unwrap(), 2, "no book has a cover yet");
+        assert_eq!(conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+        assert_eq!(conn.prepare("PRAGMA foreign_key_check").unwrap().query_map([], |_| Ok(())).unwrap().count(), 0);
+        // The foreign key is enforced, and deleting the asset clears the cover but keeps the book.
+        assert!(conn.execute("UPDATE books SET cover_asset_id='nope' WHERE id='b1'", []).is_err());
+        conn.execute("UPDATE books SET cover_asset_id='a' WHERE id='b1'", []).unwrap();
+        conn.execute("DELETE FROM assets WHERE id='a'", []).unwrap();
+        assert_eq!(conn.query_row("SELECT cover_asset_id IS NULL FROM books WHERE id='b1'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(conn.query_row("SELECT count(*) FROM books", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        migrate(&conn).unwrap(); // running again changes nothing
     }
 }

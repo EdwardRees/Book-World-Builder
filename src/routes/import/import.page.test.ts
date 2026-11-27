@@ -4,7 +4,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import type { BookSummary } from '$lib/types';
 
 const mkBook = (n: number): BookSummary => ({
-  book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8', chapter_count: 1, word_count: 0, last_edited: 't'
+  book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8', chapter_count: 1, word_count: 0, last_edited: 't', cover_asset_id: null
 });
 const api = vi.hoisted(() => ({
   previewImport: vi.fn(),

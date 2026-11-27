@@ -35,6 +35,7 @@ fn book(st: StyleSettings) -> ExportBook {
         language: "en".into(),
         scene_break_style: "***".into(),
         scene_break_asset: None,
+        cover_asset: None,
         style: Some(style::resolve(&st)),
     }
 }

@@ -36,6 +36,8 @@ pub struct BookSummary {
     pub word_count: i64,
     /// Latest chapter edit (or the book's own update time when it has no chapters).
     pub last_edited: String,
+    /// The cover image (an asset id), if one is set (migration 0010).
+    pub cover_asset_id: Option<String>,
 }
 
 /// What deleting a book would remove or detach (shown in the confirmation).
@@ -124,7 +126,8 @@ pub fn list_books(conn: &Connection, world_id: &str) -> DbResult<Vec<BookSummary
         "SELECT b.id, b.world_id, b.title, b.subtitle, b.author, b.series_order, b.trim_size,
                 (SELECT count(*) FROM chapters c WHERE c.book_id = b.id),
                 (SELECT coalesce(sum(c.word_count), 0) FROM chapters c WHERE c.book_id = b.id),
-                max(coalesce((SELECT max(c.updated_at) FROM chapters c WHERE c.book_id = b.id), ''), b.updated_at)
+                max(coalesce((SELECT max(c.updated_at) FROM chapters c WHERE c.book_id = b.id), ''), b.updated_at),
+                b.cover_asset_id
          FROM books b WHERE b.world_id = ?1 ORDER BY b.series_order, b.created_at, b.id",
     )?;
     let rows = st.query_map([world_id], |r| {
@@ -139,9 +142,44 @@ pub fn list_books(conn: &Connection, world_id: &str) -> DbResult<Vec<BookSummary
             chapter_count: r.get(7)?,
             word_count: r.get(8)?,
             last_edited: r.get(9)?,
+            cover_asset_id: r.get(10)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Sets (or, with `None`, removes) the book's cover image. The asset must be an image of the book's own world and
+/// must have alt text: `alt` (if not blank) is saved on the asset first, otherwise the asset's own alt text is used,
+/// and with neither the call is refused (the cover page of an EPUB is an image and needs a description). Returns
+/// the asset's alt text. Deleting the asset later clears the cover through the schema (`ON DELETE SET NULL`).
+pub fn set_book_cover(conn: &Connection, book_id: &str, asset_id: Option<&str>, alt: Option<&str>) -> DbResult<Option<String>> {
+    let world: String = conn
+        .query_row("SELECT world_id FROM books WHERE id=?1", [book_id], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("book {book_id}")))?;
+    let Some(asset_id) = asset_id else {
+        conn.execute("UPDATE books SET cover_asset_id=NULL, updated_at=?1 WHERE id=?2", params![now(), book_id])?;
+        return Ok(None);
+    };
+    let (asset_world, mime, own_alt): (String, String, String) = conn
+        .query_row("SELECT world_id, mime_type, alt_text FROM assets WHERE id=?1", [asset_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("asset {asset_id}")))?;
+    if asset_world != world {
+        return Err(DbError::Invalid("That image belongs to a different world.".into()));
+    }
+    if !mime.starts_with("image/") {
+        return Err(DbError::Invalid("The cover must be an image.".into()));
+    }
+    let alt = alt.map(str::trim).filter(|a| !a.is_empty()).map(str::to_string).unwrap_or_else(|| own_alt.trim().to_string());
+    if alt.is_empty() {
+        return Err(DbError::Invalid("Describe the cover image (alt text) before using it as the cover.".into()));
+    }
+    let tx = conn.unchecked_transaction()?;
+    super::assets::update_asset_alt(&tx, asset_id, &alt)?;
+    tx.execute("UPDATE books SET cover_asset_id=?1, updated_at=?2 WHERE id=?3", params![asset_id, now(), book_id])?;
+    tx.commit()?;
+    Ok(Some(alt))
 }
 
 /// Adds a book at the end of the world's story order. Trim size and language start as the previous
@@ -733,5 +771,84 @@ mod tests {
         // inserting "after" a chapter of another book is refused
         assert!(create_chapter(&f.c, &f.b2, "chapter", None, "X", Some(&a.id)).is_err());
         assert!(crate::commands::chapters::reorder_chapters(&f.c, &f.b2, &[a.id.clone()]).is_err());
+    }
+
+    fn asset(c: &Connection, id: &str, world: &str, mime: &str, alt: &str) {
+        c.execute(
+            "INSERT INTO assets (id, world_id, rel_path, file_name, mime_type, byte_size, sha256, alt_text, created_at)
+             VALUES (?1,?2,?3,'f.png',?4,1,?1,?5,'t')",
+            params![id, world, format!("assets/{id}.png"), mime, alt],
+        )
+        .unwrap();
+    }
+    fn cover_of(c: &Connection, book: &str) -> Option<String> {
+        list_books(c, &c.query_row("SELECT world_id FROM books WHERE id=?1", [book], |r| r.get::<_, String>(0)).unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|b| b.book_id == book)
+            .unwrap()
+            .cover_asset_id
+    }
+
+    #[test]
+    fn a_cover_needs_an_image_of_the_same_world_and_alt_text() {
+        let f = world3();
+        assert_eq!(cover_of(&f.c, &f.b1), None, "no cover by default");
+        asset(&f.c, "a1", &f.w, "image/png", "");
+        // no alt text anywhere: refused, nothing changes
+        let e = set_book_cover(&f.c, &f.b1, Some("a1"), None).unwrap_err().to_string();
+        assert!(e.contains("alt text"), "{e}");
+        assert!(set_book_cover(&f.c, &f.b1, Some("a1"), Some("   ")).is_err());
+        assert_eq!(cover_of(&f.c, &f.b1), None);
+        // alt given with the call is saved on the asset
+        assert_eq!(set_book_cover(&f.c, &f.b1, Some("a1"), Some("  A lighthouse at dusk ")).unwrap().as_deref(), Some("A lighthouse at dusk"));
+        assert_eq!(cover_of(&f.c, &f.b1).as_deref(), Some("a1"));
+        assert_eq!(crate::commands::assets::get_asset(&f.c, "a1").unwrap().alt_text, "A lighthouse at dusk");
+        // the asset's own alt text is enough for another book
+        assert_eq!(set_book_cover(&f.c, &f.b2, Some("a1"), None).unwrap().as_deref(), Some("A lighthouse at dusk"));
+        // unknown book / asset, a different world, a non-image
+        assert!(set_book_cover(&f.c, "nope", Some("a1"), None).is_err());
+        assert!(set_book_cover(&f.c, &f.b3, Some("nope"), Some("x")).is_err());
+        f.c.execute("INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w2','Other','t','t')", []).unwrap();
+        asset(&f.c, "foreign", "w2", "image/png", "alt");
+        assert!(set_book_cover(&f.c, &f.b3, Some("foreign"), None).unwrap_err().to_string().contains("different world"));
+        asset(&f.c, "doc", &f.w, "application/pdf", "alt");
+        assert!(set_book_cover(&f.c, &f.b3, Some("doc"), None).is_err());
+        assert_eq!(cover_of(&f.c, &f.b3), None);
+        // removing
+        assert_eq!(set_book_cover(&f.c, &f.b1, None, None).unwrap(), None);
+        assert_eq!(cover_of(&f.c, &f.b1), None);
+        assert_eq!(cover_of(&f.c, &f.b2).as_deref(), Some("a1"), "other books keep theirs");
+    }
+
+    #[test]
+    fn a_cover_counts_as_asset_use_and_a_forced_delete_clears_it() {
+        let f = world3();
+        asset(&f.c, "a1", &f.w, "image/png", "A cover");
+        set_book_cover(&f.c, &f.b1, Some("a1"), None).unwrap();
+        set_book_cover(&f.c, &f.b2, Some("a1"), None).unwrap();
+        let usage = crate::commands::assets::asset_usage(&f.c, "a1").unwrap();
+        assert_eq!(usage.covers.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["One", "Two"]);
+        assert!(usage.in_use());
+        let dir = std::env::temp_dir().join(format!("wf-cover-{}", new_id()));
+        let refused = crate::commands::assets::delete_asset(&f.c, &dir, "a1", false).unwrap();
+        assert!(!refused.deleted);
+        assert_eq!(cover_of(&f.c, &f.b1).as_deref(), Some("a1"));
+        let done = crate::commands::assets::delete_asset(&f.c, &dir, "a1", true).unwrap();
+        assert!(done.deleted);
+        assert_eq!((cover_of(&f.c, &f.b1), cover_of(&f.c, &f.b2)), (None, None));
+        assert_eq!(list_books(&f.c, &f.w).unwrap().len(), 3, "the books stay");
+        assert_eq!(f.c.prepare("PRAGMA foreign_key_check").unwrap().query_map([], |_| Ok(())).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn deleting_a_book_with_a_cover_keeps_the_asset_and_leaves_no_dangling_reference() {
+        let f = world3();
+        asset(&f.c, "a1", &f.w, "image/png", "A cover");
+        set_book_cover(&f.c, &f.b2, Some("a1"), None).unwrap();
+        delete_book(&f.c, &f.b2, true).unwrap();
+        assert!(crate::commands::assets::get_asset(&f.c, "a1").is_ok(), "the image stays in the asset store");
+        assert!(!crate::commands::assets::asset_usage(&f.c, "a1").unwrap().in_use());
+        assert_eq!(f.c.prepare("PRAGMA foreign_key_check").unwrap().query_map([], |_| Ok(())).unwrap().count(), 0);
     }
 }

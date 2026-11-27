@@ -251,6 +251,8 @@ pub struct AssetUsage {
     pub boards: i64,
     /// It is the book style's scene-break ornament.
     pub book_style: bool,
+    /// Books that use it as their cover image.
+    pub covers: Vec<NameRef>,
 }
 
 impl AssetUsage {
@@ -261,6 +263,7 @@ impl AssetUsage {
             || self.maps > 0
             || self.boards > 0
             || self.book_style
+            || !self.covers.is_empty()
     }
 }
 
@@ -301,6 +304,8 @@ pub fn asset_usage(conn: &Connection, id: &str) -> DbResult<AssetUsage> {
             u.entry_texts.push(NameRef { id: eid, name });
         }
     }
+    let mut st = conn.prepare("SELECT id, title FROM books WHERE cover_asset_id=?1 ORDER BY series_order, created_at, id")?;
+    u.covers = st.query_map([id], |r| Ok(NameRef { id: r.get(0)?, name: r.get(1)? }))?.collect::<Result<_, _>>()?;
     u.maps = conn.query_row("SELECT count(*) FROM maps WHERE image_asset_id=?1", [id], |r| r.get(0))?;
     u.boards = conn.query_row("SELECT count(DISTINCT board_id) FROM board_items WHERE asset_id=?1", [id], |r| r.get(0))?;
     let mut st = conn.prepare("SELECT config FROM book_styles bs JOIN books b ON b.id=bs.book_id WHERE b.world_id=?1")?;

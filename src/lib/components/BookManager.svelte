@@ -15,7 +15,11 @@
     onmove,
     ondelete,
     onimpact,
-    onopen
+    onopen,
+    covers = {},
+    onpickcover,
+    onsetcover,
+    onclearcover
   }: {
     books: BookSummary[];
     activeId: string | null;
@@ -26,7 +30,21 @@
     onimpact: (bookId: string) => Promise<DeleteImpact>;
     /** Make the book active and go and work in it. */
     onopen: (bookId: string) => void;
+    /** Each book's cover as the host loaded it (display URL and alt text); books without one are absent. */
+    covers?: Record<string, CoverView>;
+    /** Choose an image (the host opens the file dialog and imports it); null when cancelled. Hides the cover buttons when missing. */
+    onpickcover?: (bookId: string) => Promise<CoverView | null>;
+    /** Make `assetId` the cover with this alt text (required). */
+    onsetcover?: (bookId: string, assetId: string, alt: string) => Promise<void>;
+    onclearcover?: (bookId: string) => Promise<void>;
   } = $props();
+
+  type CoverView = { assetId: string; url: string | null; alt: string };
+
+  // cover form (one book at a time)
+  let coverFor = $state<string | null>(null);
+  let cover = $state<CoverView | null>(null);
+  let coverIsNew = $state(false);
 
   let error = $state<string | null>(null);
   let status = $state('');
@@ -74,6 +92,7 @@
 
   async function startEdit(b: BookSummary) {
     deleting = null;
+    coverFor = null;
     editingId = b.book_id;
     editTitle = b.title;
     editSubtitle = b.subtitle ?? '';
@@ -105,8 +124,47 @@
       (want && !want.disabled ? want : li?.querySelector<HTMLButtonElement>('[data-act="up"]:not(:disabled), [data-act="down"]:not(:disabled)'))?.focus();
     });
 
+  async function startCover(b: BookSummary) {
+    deleting = null;
+    editingId = null;
+    coverFor = b.book_id;
+    cover = covers[b.book_id] ? { ...covers[b.book_id] } : null;
+    coverIsNew = false;
+    await tick();
+    document.querySelector<HTMLElement>(`[data-book="${b.book_id}"] [data-act="choose-cover"]`)?.focus();
+  }
+  async function stopCover(bookId: string) {
+    coverFor = null;
+    cover = null;
+    await tick();
+    document.querySelector<HTMLElement>(`[data-book="${bookId}"] [data-act="cover"]`)?.focus();
+  }
+  const chooseCover = (b: BookSummary) =>
+    guard(async () => {
+      const picked = await onpickcover?.(b.book_id);
+      if (picked) { cover = { ...picked }; coverIsNew = true; }
+      await tick();
+      document.getElementById(`cover-alt-${b.book_id}`)?.focus();
+    });
+  const saveCover = (e: SubmitEvent, b: BookSummary) => {
+    e.preventDefault();
+    return guard(async () => {
+      if (!cover || !cover.alt.trim()) return;
+      await onsetcover?.(b.book_id, cover.assetId, cover.alt.trim());
+      status = `Saved the cover of “${b.title}”.`;
+      await stopCover(b.book_id);
+    });
+  };
+  const removeCover = (b: BookSummary) =>
+    guard(async () => {
+      await onclearcover?.(b.book_id);
+      status = `Removed the cover of “${b.title}”.`;
+      await stopCover(b.book_id);
+    });
+
   async function askDelete(b: BookSummary) {
     editingId = null;
+    coverFor = null;
     await guard(async () => {
       deleting = { id: b.book_id, impact: await onimpact(b.book_id) };
     });
@@ -141,6 +199,7 @@
           <span class="num">{i + 1}.</span> {b.title}
           {#if isActive}<span class="badge">Active</span>{/if}
         </h3>
+        {#if covers[b.book_id]?.url}<img class="cover" src={covers[b.book_id].url} alt={covers[b.book_id].alt} />{/if}
         {#if b.subtitle}<p class="sub">{b.subtitle}</p>{/if}
         {#if b.author}<p class="by">by {b.author}</p>{/if}
         <dl class="stats">
@@ -159,6 +218,26 @@
             <div class="row">
               <button type="submit" class="primary" disabled={busy || editTitle.trim() === ''}>Save</button>
               <button type="button" onclick={() => stopEdit(b.book_id)}>Cancel</button>
+            </div>
+          </form>
+        {:else if coverFor === b.book_id}
+          <!-- Escape cancels; Cancel is the pointer and Tab alternative. -->
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+          <form class="edit cover-form" aria-label="Cover image of {b.title}" onsubmit={(e) => saveCover(e, b)} onkeydown={(e) => e.key === 'Escape' && stopCover(b.book_id)}>
+            {#if cover?.url}<img class="cover" src={cover.url} alt={cover.alt || 'Cover preview'} />{:else if !cover}<p class="muted">No cover yet. The cover is used by the EPUB export and shown here.</p>{/if}
+            <div class="row">
+              <button type="button" data-act="choose-cover" disabled={busy} onclick={() => chooseCover(b)}>{cover ? 'Choose another image…' : 'Choose image…'}</button>
+              {#if covers[b.book_id] && !coverIsNew}<button type="button" class="danger" data-act="remove-cover" disabled={busy} onclick={() => removeCover(b)}>Remove cover</button>{/if}
+            </div>
+            {#if cover}
+              <label>Describe the cover for screen readers (required)
+                <input id={`cover-alt-${b.book_id}`} bind:value={cover.alt} maxlength="1000" required aria-describedby={`cover-hint-${b.book_id}`} />
+              </label>
+              <p id={`cover-hint-${b.book_id}`} class="muted">Used as the cover's alt text in the EPUB. It is saved on the image, so other places that use this image share it.</p>
+            {/if}
+            <div class="row">
+              <button type="submit" class="primary" data-act="save-cover" disabled={busy || !cover || cover.alt.trim() === ''}>Save cover</button>
+              <button type="button" onclick={() => stopCover(b.book_id)}>Cancel</button>
             </div>
           </form>
         {:else if deleting?.id === b.book_id}
@@ -183,6 +262,7 @@
             <button type="button" class="primary" data-act="open" onclick={() => onopen(b.book_id)}>
               {isActive ? 'Continue writing' : 'Open'}<span class="visually-hidden"> {b.title}</span></button>
             <button type="button" data-act="rename" onclick={() => startEdit(b)}>Rename<span class="visually-hidden"> {b.title}</span></button>
+            {#if onpickcover}<button type="button" data-act="cover" onclick={() => startCover(b)}>Cover<span class="visually-hidden"> of {b.title}</span></button>{/if}
             <button type="button" data-act="up" disabled={busy || i === 0} onclick={() => move(b, i, -1)}>Move up<span class="visually-hidden"> {b.title}</span></button>
             <button type="button" data-act="down" disabled={busy || i === books.length - 1} onclick={() => move(b, i, 1)}>Move down<span class="visually-hidden"> {b.title}</span></button>
             <button type="button" class="danger" data-act="delete" disabled={busy || books.length <= 1}
@@ -212,6 +292,7 @@
   .num { color: var(--muted); }
   .badge { font-size: 0.7rem; background: var(--accent-soft); border-radius: 999px; padding: 0.1rem 0.5rem; margin-left: 0.4rem; vertical-align: middle; }
   .sub { margin: 0; font-style: italic; }
+  .cover { display: block; max-width: 7rem; max-height: 10.5rem; width: auto; height: auto; border: 1px solid var(--divider); border-radius: var(--radius); margin: 0.4rem 0; }
   .by, .muted { margin: 0.2rem 0; color: var(--muted); font-size: 0.9rem; }
   .stats { display: flex; gap: 1.25rem; margin: 0.6rem 0; flex-wrap: wrap; }
   .stats dt { font-size: 0.75rem; color: var(--muted); }

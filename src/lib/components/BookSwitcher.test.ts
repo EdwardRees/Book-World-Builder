@@ -5,7 +5,7 @@ import type { BookSummary } from '$lib/types';
 import BookSwitcher from './BookSwitcher.svelte';
 
 const mk = (n: number): BookSummary => ({
-  book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8', chapter_count: 0, word_count: 0, last_edited: 't'
+  book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8', chapter_count: 0, word_count: 0, last_edited: 't', cover_asset_id: null
 });
 let app: ReturnType<typeof mount> | undefined;
 afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });

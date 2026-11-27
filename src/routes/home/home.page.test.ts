@@ -4,9 +4,19 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import type { BookSummary } from '$lib/types';
 
 const mk = (n: number): BookSummary => ({
-  book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8', chapter_count: n, word_count: n * 10, last_edited: '2026-01-02T00:00:00Z'
+  book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8', chapter_count: n, word_count: n * 10, last_edited: '2026-01-02T00:00:00Z', cover_asset_id: null
 });
-const api = vi.hoisted(() => ({ bookDeleteImpact: vi.fn(async () => ({ chapter_count: 1, word_count: 10, cleared_references: 0 })) }));
+const api = vi.hoisted(() => ({
+  bookDeleteImpact: vi.fn(async () => ({ chapter_count: 1, word_count: 10, cleared_references: 0 })),
+  getAsset: vi.fn(async (id: string) => ({ id, alt_text: 'A ship' })),
+  setBookCover: vi.fn(async (_b: string, _a: string | null, _alt?: string | null) => 'alt' as string | null),
+  deleteAsset: vi.fn(async (_id: string, _force?: boolean) => ({ deleted: true }))
+}));
+const assets = vi.hoisted(() => ({
+  assetUrl: vi.fn(async (id: string) => `data:image/png;base64,${id}`),
+  forgetAsset: vi.fn(),
+  pickAndImport: vi.fn(async (_w: string): Promise<{ id: string; alt_text: string } | null> => ({ id: 'new', alt_text: '' }))
+}));
 const m = vi.hoisted(() => ({
   manuscript: {
     book: { book_id: 'b1', title: 'Book 1', world_id: 'w' },
@@ -23,6 +33,7 @@ const m = vi.hoisted(() => ({
 }));
 const goto = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('$lib/data', () => ({ data: api }));
+vi.mock('$lib/assets', () => assets);
 vi.mock('$lib/stores/manuscript.svelte', () => m);
 vi.mock('$app/navigation', () => ({ goto }));
 import Page from './+page.svelte';
@@ -78,5 +89,90 @@ describe('world home page', () => {
     [...document.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'Delete book')!.click();
     await settle();
     expect(m.manuscript.deleteBook).toHaveBeenCalledWith('b2');
+  });
+});
+
+describe('book covers on the home page', () => {
+  const alt = () => document.querySelector<HTMLInputElement>('.cover-form input')!;
+  const save = () => document.querySelector<HTMLButtonElement>('[data-act="save-cover"]')!;
+  const typeAlt = (v: string) => { alt().value = v; alt().dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
+  beforeEach(() => { for (const f of [api.setBookCover, api.deleteAsset, assets.pickAndImport, api.getAsset]) f.mockClear(); });
+
+  it('shows the cover image of a book that has one, with its alt text', async () => {
+    unmount(app!);
+    document.body.innerHTML = '';
+    m.manuscript.books = [{ ...mk(1), cover_asset_id: 'a1' }, mk(2)];
+    app = mount(Page, { target: document.body });
+    await settle();
+    const img = document.querySelector<HTMLImageElement>('[data-book="b1"] img.cover')!;
+    expect(img.getAttribute('src')).toBe('data:image/png;base64,a1');
+    expect(img.alt).toBe('A ship');
+    expect(document.querySelector('[data-book="b2"] img.cover')).toBeNull();
+  });
+  it('chooses an image, requires alt text, then sets the cover and refreshes', async () => {
+    btn('b2', 'cover').click();
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-act="choose-cover"]')!.click();
+    await settle();
+    expect(assets.pickAndImport).toHaveBeenCalledWith('w');
+    expect(save().disabled).toBe(true); // the image has no alt text yet
+    typeAlt('  A lighthouse  ');
+    expect(save().disabled).toBe(false);
+    document.querySelector<HTMLFormElement>('.cover-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(api.setBookCover).toHaveBeenCalledWith('b2', 'new', 'A lighthouse');
+    expect(m.manuscript.refreshBooks).toHaveBeenCalled();
+    expect(document.querySelector('.cover-form')).toBeNull();
+  });
+  it('does nothing when the file dialog is cancelled', async () => {
+    assets.pickAndImport.mockResolvedValueOnce(null);
+    btn('b1', 'cover').click();
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-act="choose-cover"]')!.click();
+    await settle();
+    expect(save().disabled).toBe(true);
+    expect(api.setBookCover).not.toHaveBeenCalled();
+  });
+  it('replacing a cover removes the old image when nothing else uses it; removing the cover does too', async () => {
+    unmount(app!);
+    document.body.innerHTML = '';
+    m.manuscript.books = [{ ...mk(1), cover_asset_id: 'old' }];
+    app = mount(Page, { target: document.body });
+    await settle();
+    btn('b1', 'cover').click();
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-act="choose-cover"]')!.click();
+    await settle();
+    typeAlt('New look');
+    document.querySelector<HTMLFormElement>('.cover-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(api.setBookCover).toHaveBeenCalledWith('b1', 'new', 'New look');
+    expect(api.deleteAsset).toHaveBeenCalledWith('old', false);
+    api.deleteAsset.mockClear();
+    btn('b1', 'cover').click();
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-act="remove-cover"]')!.click();
+    await settle();
+    expect(api.setBookCover).toHaveBeenLastCalledWith('b1', null);
+    expect(api.deleteAsset).toHaveBeenCalledWith('old', false);
+  });
+  it('shows an error from saving and keeps the form', async () => {
+    api.setBookCover.mockRejectedValueOnce('Describe the cover image (alt text) before using it as the cover.');
+    btn('b1', 'cover').click();
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-act="choose-cover"]')!.click();
+    await settle();
+    typeAlt('x');
+    document.querySelector<HTMLFormElement>('.cover-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(document.querySelector('[role=alert]')!.textContent).toContain('alt text');
+    expect(document.querySelector('.cover-form')).not.toBeNull();
+  });
+  it('Escape closes the cover form', async () => {
+    btn('b1', 'cover').click();
+    await settle();
+    document.querySelector('.cover-form')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(document.querySelector('.cover-form')).toBeNull();
   });
 });

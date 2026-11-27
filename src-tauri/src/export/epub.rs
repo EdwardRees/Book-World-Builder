@@ -24,6 +24,8 @@ const NS_OPS: &str = "http://www.idpf.org/2007/ops";
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PageKind {
+    /// The cover image page (EPUB and its preview only; the print document leaves it out).
+    Cover,
     Title,
     Matter,
     Chapter,
@@ -49,6 +51,8 @@ pub(super) struct ImageFile {
 pub(super) struct Package {
     pub(super) pages: Vec<Page>,
     images: Vec<ImageFile>,
+    /// File name (in `images`) of the cover image, when the book has a readable one.
+    cover_image: Option<String>,
     pub(super) css: String,
     pub(super) warnings: Vec<String>,
 }
@@ -441,6 +445,8 @@ pub fn stylesheet(s: &ResolvedStyle) -> String {
     c.push_str("div.thread p.msg-left { margin-right: auto; }\n");
     c.push_str("div.thread p.msg-right { margin-left: auto; text-align: right; background: #cfe3ff; }\n");
     c.push_str("span.sender { font-weight: bold; }\n");
+    c.push_str("section.cover { text-align: center; margin: 0; }\n");
+    c.push_str("section.cover img { max-width: 100%; max-height: 95vh; height: auto; }\n");
     c.push_str("section.titlepage { text-align: center; margin-top: 25%; }\n");
     c.push_str("h1.book-title { font-size: 2.2em; margin: 0 0 0.5em; }\n");
     c.push_str("p.book-subtitle { font-size: 1.2em; font-style: italic; text-indent: 0; margin-bottom: 2em; }\n");
@@ -499,13 +505,30 @@ pub(super) fn assemble(book: &ExportBook, chapters: &[ExportChapter], images: &m
         pages[0].toc = true; // the table of contents list may not be empty
     }
     let mut warnings = vec![];
+    let mut cover_image = None;
+    if let Some(id) = book.cover_asset.as_deref() {
+        match r.images.image(id) {
+            Some(img) => {
+                let mut alt = img.alt.trim().to_string();
+                if alt.is_empty() {
+                    alt = format!("Cover of {}", book_title(book));
+                    warnings.push("The cover image has no alt text, so its description is \"Cover of <title>\". Add alt text to the cover on the Home page.".to_string());
+                }
+                let file = r.register(id, &img);
+                let body = format!("<section epub:type=\"cover\" class=\"cover\"><img src=\"../images/{file}\" alt=\"{}\"/></section>", xml_escape(&alt));
+                pages.insert(0, Page { id: "cover".into(), file: "text/cover.xhtml".into(), kind: PageKind::Cover, title: "Cover".into(), toc: false, body });
+                cover_image = Some(file);
+            }
+            None => warnings.push("The cover image could not be read from the app folder, so the book has no cover.".to_string()),
+        }
+    }
     if r.webp > 0 {
         warnings.push(format!("{} WebP image(s) were included; some older e-readers cannot display WebP.", r.webp));
     }
     if r.unreadable > 0 {
         warnings.push(format!("{} image(s) could not be read from the app folder and were replaced by a placeholder line.", r.unreadable));
     }
-    Ok(Package { pages, images: r.media, css: stylesheet(rs), warnings })
+    Ok(Package { pages, images: r.media, cover_image, css: stylesheet(rs), warnings })
 }
 
 fn xhtml_doc(lang: &str, title: &str, body: &str) -> String {
@@ -523,9 +546,17 @@ fn nav_xhtml(lang: &str, book_title: &str, pkg: &Package) -> String {
         items.push_str(&format!("<li><a href=\"{}\">{}</a></li>", p.file, xml_escape(&p.title)));
     }
     // Landmarks may only point at spine documents (nav.xhtml is not one) and the list may not be empty.
-    let land = match pkg.pages.iter().find(|p| p.kind == PageKind::Chapter) {
-        Some(c) => format!("<nav epub:type=\"landmarks\" id=\"landmarks\" hidden=\"hidden\"><h2>Guide</h2><ol><li><a epub:type=\"bodymatter\" href=\"{}\">Start of the book</a></li></ol></nav>", c.file),
-        None => String::new(),
+    let mut marks = String::new();
+    if let Some(c) = pkg.pages.iter().find(|p| p.kind == PageKind::Cover) {
+        marks.push_str(&format!("<li><a epub:type=\"cover\" href=\"{}\">Cover</a></li>", c.file));
+    }
+    if let Some(c) = pkg.pages.iter().find(|p| p.kind == PageKind::Chapter) {
+        marks.push_str(&format!("<li><a epub:type=\"bodymatter\" href=\"{}\">Start of the book</a></li>", c.file));
+    }
+    let land = if marks.is_empty() {
+        String::new()
+    } else {
+        format!("<nav epub:type=\"landmarks\" id=\"landmarks\" hidden=\"hidden\"><h2>Guide</h2><ol>{marks}</ol></nav>")
     };
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"{NS_XHTML}\" xmlns:epub=\"{NS_OPS}\" lang=\"{l}\" xml:lang=\"{l}\">\n<head><meta charset=\"utf-8\"/><title>{t}</title><link rel=\"stylesheet\" type=\"text/css\" href=\"styles/style.css\"/></head>\n<body><nav epub:type=\"toc\" id=\"toc\"><h1>Contents</h1><ol>{items}</ol></nav>{land}</body>\n</html>\n",
@@ -564,6 +595,12 @@ fn opf(book: &ExportBook, identifier: &str, modified: &str, lang: &str, pkg: &Pa
         meta.push_str(&format!("<dc:creator>{}</dc:creator>", xml_escape(a)));
     }
     meta.push_str(&format!("<meta property=\"dcterms:modified\">{}</meta>", xml_escape(modified)));
+    // The cover image's manifest item carries `properties="cover-image"` (EPUB 3); the `cover` meta is the EPUB 2
+    // convention that older readers still look for.
+    let cover_id = pkg.cover_image.as_ref().and_then(|f| pkg.images.iter().position(|i| &i.name == f)).map(|i| format!("img{}", i + 1));
+    if let Some(id) = &cover_id {
+        meta.push_str(&format!("<meta name=\"cover\" content=\"{id}\"/>"));
+    }
 
     let mut manifest = String::from(
         "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/><item id=\"css\" href=\"styles/style.css\" media-type=\"text/css\"/>",
@@ -574,7 +611,8 @@ fn opf(book: &ExportBook, identifier: &str, modified: &str, lang: &str, pkg: &Pa
         spine.push_str(&format!("<itemref idref=\"{}\"/>", p.id));
     }
     for (i, img) in pkg.images.iter().enumerate() {
-        manifest.push_str(&format!("<item id=\"img{}\" href=\"images/{}\" media-type=\"{}\"/>", i + 1, img.name, mime_of(img.data.ext)));
+        let props = if cover_id.as_deref() == Some(format!("img{}", i + 1).as_str()) { " properties=\"cover-image\"" } else { "" };
+        manifest.push_str(&format!("<item id=\"img{}\" href=\"images/{}\" media-type=\"{}\"{props}/>", i + 1, img.name, mime_of(img.data.ext)));
     }
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"bookid\" xml:lang=\"{}\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">{meta}</metadata><manifest>{manifest}</manifest><spine toc=\"ncx\">{spine}</spine></package>\n",

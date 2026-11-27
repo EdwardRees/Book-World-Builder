@@ -104,6 +104,7 @@ pub fn stylesheet(s: &ResolvedStyle, page_numbers: bool) -> String {
 /// The wrapper class that decides how a page starts, from its id prefix and body.
 fn break_class(id: &str, kind: PageKind, body: &str) -> &'static str {
     match kind {
+        PageKind::Cover => "pb pb-cover",
         PageKind::Title => "pb pb-title",
         PageKind::Chapter => "pb pb-chapter",
         PageKind::Matter if id.starts_with("back") => "pb pb-back",
@@ -122,7 +123,10 @@ fn toc_html(entries: &[(String, String)]) -> String {
 pub fn build(book: &ExportBook, chapters: &[ExportChapter], opts: &PrintOptions, images: &mut dyn ImageSource) -> DbResult<PrintDocument> {
     let fallback = super::style::resolve(&Default::default());
     let rs: &ResolvedStyle = book.style.as_ref().unwrap_or(&fallback);
-    let pkg = epub::assemble(book, chapters, images)?;
+    let mut pkg = epub::assemble(book, chapters, images)?;
+    // The cover image is an EPUB and e-reader page; the print document has no cover page.
+    pkg.pages.retain(|p| p.kind != PageKind::Cover);
+    pkg.warnings.retain(|w| !w.contains("cover image"));
     let toc_entries: Vec<(String, String)> = pkg.pages.iter().filter(|p| p.toc && p.kind != PageKind::Title).map(|p| (p.id.clone(), p.title.clone())).collect();
     let toc_at = pkg.pages.iter().position(|p| p.kind == PageKind::Chapter || p.id.starts_with("back"));
     let mut body = String::new();

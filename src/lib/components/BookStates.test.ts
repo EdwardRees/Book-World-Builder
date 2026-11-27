@@ -4,7 +4,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import BookStates from './BookStates.svelte';
 import type { BookState, BookSummary } from '$lib/types';
 
-const book = (n: number): BookSummary => ({ book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8', chapter_count: 1, word_count: 1, last_edited: 't' });
+const book = (n: number): BookSummary => ({ book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8', chapter_count: 1, word_count: 1, last_edited: 't', cover_asset_id: null });
 const state = (n: number, over: Partial<BookState> = {}): BookState => ({ id: `s${n}`, entry_id: 'e', book_id: `b${n}`, book_title: `Book ${n}`, series_order: n, role: 'cameo', summary: null, status: null, created_at: 't', updated_at: 't', ...over });
 
 let app: ReturnType<typeof mount> | undefined;
