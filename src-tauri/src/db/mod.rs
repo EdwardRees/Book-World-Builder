@@ -9,6 +9,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0005_book_states", include_str!("migrations/0005_book_states.sql")),
     ("0006_book_styles", include_str!("migrations/0006_book_styles.sql")),
     ("0007_knowledge", include_str!("migrations/0007_knowledge.sql")),
+    ("0008_view_layouts", include_str!("migrations/0008_view_layouts.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -280,8 +281,8 @@ pub(crate) mod tests {
 
         migrate(&conn).unwrap();
         assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
-        assert_eq!(MIGRATIONS.len(), 7);
-        assert!(has("facts") && has("fact_knowledge"));
+        assert_eq!(MIGRATIONS.len(), 8);
+        assert!(has("facts") && has("fact_knowledge") && has("view_layouts"));
         assert!(has("entry_book_states"));
         assert_eq!(snapshot(&conn), before, "existing data is untouched");
         assert_eq!(conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");

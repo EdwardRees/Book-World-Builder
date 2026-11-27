@@ -18,6 +18,7 @@ pub mod tags;
 pub mod templates;
 pub mod themes;
 pub mod timeline;
+pub mod view_layouts;
 
 use crate::db::{DbError, DbResult};
 use assets::{Asset, AssetUsage, DeleteReport, MissingAlt};
@@ -669,6 +670,25 @@ pub fn delete_board_link_cmd(db: State<Db>, id: String) -> DbResult<()> {
 #[tauri::command]
 pub fn boards_for_entry_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<EntryBoardRef>> {
     db.with(|c| boards::boards_for_entry(c, &entry_id))
+}
+
+// ---------------------------------------------------------------
+// Graph and family tree layouts (manual node positions)
+// ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn list_view_layout_cmd(db: State<Db>, world_id: String, view: String) -> DbResult<Vec<view_layouts::NodePosition>> {
+    db.with(|c| view_layouts::list_view_layout(c, &world_id, &view))
+}
+
+#[tauri::command]
+pub fn save_view_layout_cmd(db: State<Db>, world_id: String, view: String, positions: Vec<view_layouts::NodePosition>) -> DbResult<()> {
+    db.with(|c| view_layouts::save_view_layout(c, &world_id, &view, &positions))
+}
+
+#[tauri::command]
+pub fn reset_view_layout_cmd(db: State<Db>, world_id: String, view: String) -> DbResult<usize> {
+    db.with(|c| view_layouts::reset_view_layout(c, &world_id, &view))
 }
 
 // ---------------------------------------------------------------
