@@ -7,19 +7,22 @@
   import BoardCanvas from '$lib/components/BoardCanvas.svelte';
   import BoardInspector from '$lib/components/BoardInspector.svelte';
   import BoardList from '$lib/components/BoardList.svelte';
+  import BoardMultiInspector from '$lib/components/BoardMultiInspector.svelte';
   import EntryPicker from '$lib/components/EntryPicker.svelte';
   import { createMoveQueue, debounced, fitView, itemTitle, nextFront, placeNew, viewOf, zoomAt } from '$lib/boards';
-  import type { View } from '$lib/boards';
+  import type { Debounced, View } from '$lib/boards';
   import { sizeSentence } from '$lib/boardResize';
   import type { Box } from '$lib/boardResize';
-  import type { BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardSummary, EntrySummary } from '$lib/types';
+  import { allIds, countItems, pruneSelection, sameIds, selectionBounds } from '$lib/boardSelection';
+  import { moveSentence } from '$lib/viewLayout';
+  import type { BoardColor, BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardSummary, EntrySummary } from '$lib/types';
 
   const worldId = $derived(manuscript.book?.world_id ?? null);
 
   let boards = $state<BoardSummary[]>([]);
   let entries = $state<EntrySummary[]>([]);
   let detail = $state<BoardDetail | null>(null);
-  let selectedId = $state<string | null>(null);
+  let selectedIds = $state<string[]>([]);
   let view = $state<View>({ zoom: 1, cx: 0, cy: 0 });
   let mode = $state<'canvas' | 'list'>('canvas');
   let imageUrls = $state<Record<string, string>>({});
@@ -34,9 +37,14 @@
   let stageH = $state(600);
   /** Images keep their proportions when resized; Shift locks any item while dragging a handle. */
   let lockImages = $state(true);
+  /** Dragging empty canvas draws a selection rectangle instead of panning. */
+  let dragSelects = $state(false);
 
   const board = $derived(detail?.board ?? null);
-  const selected = $derived(detail?.items.find((i) => i.id === selectedId) ?? null);
+  const selectedSet = $derived(new Set(selectedIds));
+  const selectedItems = $derived(detail?.items.filter((i) => selectedSet.has(i.id)) ?? []);
+  /** The item shown in the single-item panel (exactly one selected). */
+  const selected = $derived(selectedItems.length === 1 ? selectedItems[0] : null);
   const say = (m: string) => { status = m; };
 
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
@@ -93,15 +101,44 @@
   });
   let loaded = false;
 
-  function patchLocal(id: string, patch: Partial<BoardItem>) {
-    if (!detail) return;
-    detail = { ...detail, items: detail.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) };
+  /** Local copy of the items after changing some of them (one pass, so a group move is cheap). */
+  function patchLocalMany(changes: Map<string, Partial<BoardItem>>) {
+    if (!detail || !changes.size) return;
+    detail = { ...detail, items: detail.items.map((i) => { const c = changes.get(i.id); return c ? { ...i, ...c } : i; }) };
   }
+  const patchLocal = (id: string, patch: Partial<BoardItem>) => patchLocalMany(new Map([[id, patch]]));
 
-  function onmove(id: string, x: number, y: number, commit: boolean) {
-    patchLocal(id, { x, y });
-    moves.set(id, x, y);
+  // ---- selection ----
+  let selectionNote: Debounced<[]> | null = null;
+  /** The live-region message for the selection: only when it is a group or stops being one (a single focus is announced by the item itself). */
+  function announceSelection(before: string[], after: string[]) {
+    if (after.length < 2 && before.length < 2) return;
+    selectionNote?.cancel();
+    selectionNote = debounced(() => say(after.length > 1 ? `${countItems(after.length)} selected.` : after.length === 1 ? '1 item selected.' : 'Selection cleared.'), 250);
+    selectionNote.call();
+  }
+  function setSelection(ids: string[]) {
+    if (sameIds(ids, selectedIds)) return;
+    announceSelection(selectedIds, ids);
+    selectedIds = ids;
+    confirmItemDelete = false;
+  }
+  const selectAll = () => { if (detail) setSelection(allIds(detail.items)); };
+
+  // ---- geometry: moving and resizing ----
+  function onmove(list: { id: string; x: number; y: number }[], commit: boolean, via: 'pointer' | 'key' | 'form') {
+    if (!detail || !list.length) return;
+    patchLocalMany(new Map(list.map((m) => [m.id, { x: m.x, y: m.y }])));
+    for (const m of list) moves.set(m.id, m.x, m.y);
     if (commit) void flushAll();
+    if (via === 'form' || (via === 'pointer' && !commit)) return;
+    if (list.length === 1) {
+      const it = detail.items.find((i) => i.id === list[0].id);
+      if (it) say(moveSentence(itemTitle(it), list[0].x, list[0].y));
+    } else {
+      const b = selectionBounds(detail.items, list.map((m) => m.id));
+      say(`${countItems(list.length)} moved${b ? ` to ${Math.round(b.x)}, ${Math.round(b.y)}` : ''}`);
+    }
   }
 
   /** A resize (handle drag or Alt+arrow): applied at once, sent with the position batch after a pause. */
@@ -115,16 +152,25 @@
     }
   }
 
+  /** Edits to one or more items (text, colour, stacking): applied at once, sent after a pause. */
+  function patchItems(ids: string[], patch: Omit<BoardItemUpdate, 'x' | 'y' | 'width' | 'height'>) {
+    if (!ids.length || !Object.keys(patch).length) return;
+    patchLocalMany(new Map(ids.map((id) => [id, patch as Partial<BoardItem>])));
+    for (const id of ids) patches.set(id, { ...patches.get(id), ...patch });
+    patchSaver.call();
+  }
+
   function onupdate(patch: BoardItemUpdate) {
     if (!selected) return;
     const id = selected.id;
     const { x, y, ...rest } = patch;
-    if (x !== undefined || y !== undefined) onmove(id, x ?? selected.x, y ?? selected.y, false);
-    if (Object.keys(rest).length) {
-      patchLocal(id, rest as Partial<BoardItem>);
-      patches.set(id, { ...patches.get(id), ...rest });
-      patchSaver.call();
-    }
+    if (x !== undefined || y !== undefined) onmove([{ id, x: x ?? selected.x, y: y ?? selected.y }], false, 'form');
+    patchItems([id], rest);
+  }
+
+  function setColor(color: BoardColor | null) {
+    patchItems(selectedIds, { color });
+    say(color ? `Colour set to ${color} for ${countItems(selectedIds.length)}.` : `Colour reset for ${countItems(selectedIds.length)}.`);
   }
 
   // ---- boards ----
@@ -156,7 +202,7 @@
       if (token !== loadToken) return;
       boardId = id;
       detail = d;
-      selectedId = null;
+      selectedIds = [];
       confirmItemDelete = false;
       confirmBoardDelete = false;
       renameValue = d.board.name;
@@ -201,7 +247,7 @@
     const name = board.name;
     moves.cancel(); patchSaver.cancel(); viewSaver.cancel();
     if (await run(() => data.deleteBoard(board!.id)) === undefined && error) return;
-    detail = null; boardId = null; selectedId = null; confirmBoardDelete = false; loaded = false;
+    detail = null; boardId = null; selectedIds = []; confirmBoardDelete = false; loaded = false;
     await run(refreshBoards);
     say(`Deleted board ${name}.`);
   }
@@ -214,8 +260,7 @@
     if (!it || !detail) return;
     detail = { ...detail, items: [...detail.items, it] };
     void loadImages([it]);
-    selectedId = it.id;
-    confirmItemDelete = false;
+    setSelection([it.id]);
     say(`Added ${it.kind === 'entry' ? `card for ${it.entry_name}` : it.kind}.`);
     void run(refreshBoards);
     await tick();
@@ -225,7 +270,7 @@
   async function addEntry(id: string | null) {
     if (!id || !detail) return;
     const existing = detail.items.find((i) => i.entry_id === id);
-    if (existing) { selectedId = existing.id; say(`${existing.entry_name} is already on this board and is now selected.`); return; }
+    if (existing) { setSelection([existing.id]); say(`${existing.entry_name} is already on this board and is now selected.`); return; }
     await addItem({ kind: 'entry', entry_id: id });
   }
   async function addImage() {
@@ -234,35 +279,35 @@
     if (a) await addItem({ kind: 'image', asset_id: a.id });
   }
 
-  function select(id: string | null) { if (id !== selectedId) { selectedId = id; confirmItemDelete = false; } }
-
   function front() {
     if (!detail || !selected) return;
     onupdate({ z: nextFront(detail.items) });
     say('Brought to front.');
   }
 
-  async function requestDelete(id: string) {
-    selectedId = id;
+  async function requestDelete(ids: string[]) {
+    setSelection(ids);
     confirmItemDelete = true;
     await tick();
     document.querySelector<HTMLElement>('.inspector .danger button')?.focus();
   }
   async function confirmDelete() {
-    if (!detail || !selected) return;
-    const it = selected;
-    moves.forget(it.id);
-    patches.delete(it.id);
+    if (!detail || !selectedItems.length) return;
+    const gone = selectedItems;
+    const ids = gone.map((i) => i.id);
+    for (const id of ids) { moves.forget(id); patches.delete(id); }
     await flushAll();
-    if (await run(() => data.deleteBoardItem(it.id)) === undefined && error) return;
+    const r = ids.length === 1 ? await run(() => data.deleteBoardItem(ids[0])) : await run(() => data.deleteBoardItems(detail!.board.id, ids));
+    if (r === undefined && error) return;
+    const set = new Set(ids);
     detail = {
       ...detail,
-      items: detail.items.filter((i) => i.id !== it.id),
-      links: detail.links.filter((l) => l.from_item_id !== it.id && l.to_item_id !== it.id)
+      items: detail.items.filter((i) => !set.has(i.id)),
+      links: detail.links.filter((l) => !set.has(l.from_item_id) && !set.has(l.to_item_id))
     };
-    selectedId = null;
+    selectedIds = [];
     confirmItemDelete = false;
-    say(`Deleted ${itemTitle(it)}.`);
+    say(gone.length === 1 ? `Deleted ${itemTitle(gone[0])}.` : `Deleted ${countItems(gone.length)}.`);
     void run(refreshBoards);
     await tick();
     (document.querySelector('.viewport') as HTMLElement | null)?.focus();
@@ -293,7 +338,24 @@
   // ---- view controls ----
   const zoomBy = (f: number) => { view = zoomAt(view, { width: stageW, height: stageH }, f); };
   const fit = () => { view = detail?.items.length ? fitView(detail.items, { width: stageW, height: stageH }) : { zoom: 1, cx: 0, cy: 0 }; };
+
+  // Items that disappear (deleted, or removed by an undo) leave the selection.
+  $effect(() => {
+    const items = detail?.items;
+    if (!items) return;
+    const kept = pruneSelection(untrack(() => selectedIds), items);
+    if (kept !== untrack(() => selectedIds)) selectedIds = kept;
+  });
+
+  const inTextField = (t: EventTarget | null) => t instanceof Element && !!t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
+  function windowKey(ev: KeyboardEvent) {
+    if (!detail || mode !== 'canvas' || inTextField(ev.target)) return;
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'a') { ev.preventDefault(); selectAll(); }
+  }
+  const linksOfSelection = $derived(detail ? detail.links.filter((l) => selectedSet.has(l.from_item_id) || selectedSet.has(l.to_item_id)).length : 0);
 </script>
+
+<svelte:window onkeydown={windowKey} />
 
 <aside aria-label="Boards">
   <h2>Boards</h2>
@@ -348,6 +410,12 @@
         <button type="button" aria-pressed={mode === 'canvas'} onclick={() => (mode = 'canvas')}>Canvas</button>
         <button type="button" aria-pressed={mode === 'list'} onclick={() => (mode = 'list')}>List of items and connections</button>
       </div>
+      <div class="group" role="group" aria-label="Selection">
+        <button type="button" onclick={selectAll} disabled={!detail.items.length}>Select all</button>
+        {#if mode === 'canvas'}
+          <button type="button" aria-pressed={dragSelects} onclick={() => (dragSelects = !dragSelects)} title="Drag on empty canvas to select what the rectangle touches (Shift+drag always does)">Drag to select</button>
+        {/if}
+      </div>
       {#if mode === 'canvas'}
         <div class="group" role="group" aria-label="Zoom">
           <button type="button" onclick={() => zoomBy(1 / 1.25)} aria-label="Zoom out">−</button>
@@ -360,13 +428,13 @@
 
     <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
       {#if mode === 'canvas'}
-        <BoardCanvas items={detail.items} links={detail.links} selectedId={selectedId} {imageUrls} bind:view {lockImages}
-                     onselect={select} {onmove} {onresize} ondelete={(id) => void requestDelete(id)} />
+        <BoardCanvas items={detail.items} links={detail.links} {selectedIds} {imageUrls} bind:view {lockImages} {dragSelects}
+                     onselectset={setSelection} onmove={onmove} {onresize} ondelete={(ids) => void requestDelete(ids)} />
       {:else}
-        <BoardList items={detail.items} links={detail.links} {selectedId} onselect={select} ondisconnect={(id) => void disconnect(id)} />
+        <BoardList items={detail.items} links={detail.links} {selectedIds} onselectset={setSelection} ondisconnect={(id) => void disconnect(id)} />
       {/if}
     </div>
-    <p class="hint">Drag to move items and to pan; drag a handle on the selected item to resize it (Shift keeps proportions). Keyboard: Tab moves between items, arrow keys move the selected item, Alt plus arrow keys resize it (Shift for larger steps), Delete removes it. The list view and the panel on the right do everything without dragging.</p>
+    <p class="hint">Drag to move items and to pan; drag a handle on the selected item to resize it (Shift keeps proportions). Shift-click or Ctrl/Cmd-click adds to the selection, Shift+drag on empty canvas draws a selection rectangle, and Ctrl/Cmd+A selects all. Keyboard: Tab moves between items, arrow keys move the selected items, Alt plus arrow keys resize the focused one (Shift for larger steps), Shift+Space starts adding items to the selection (Tab moves, Space adds or removes, Esc clears), Delete removes the selection. The list view and the panel on the right do everything without dragging.</p>
   {/if}
 </main>
 
@@ -378,9 +446,13 @@
                       onlabel={(id, l) => void relabel(id, l)} onrequestdelete={() => (confirmItemDelete = true)}
                       oncanceldelete={() => (confirmItemDelete = false)} onconfirmdelete={() => void confirmDelete()} />
     {/key}
+  {:else if detail && selectedItems.length > 1}
+    <BoardMultiInspector items={selectedItems} linkCount={linksOfSelection} confirmDelete={confirmItemDelete}
+                         oncolor={setColor} onclear={() => setSelection([])} onrequestdelete={() => void requestDelete(selectedIds)}
+                         oncanceldelete={() => (confirmItemDelete = false)} onconfirmdelete={() => void confirmDelete()} />
   {:else if detail}
     <h2>Selected item</h2>
-    <p class="hint">Select an item on the canvas or in the list to edit its position, size, text and connections.</p>
+    <p class="hint">Select an item on the canvas or in the list to edit its position, size, text and connections. Select several to move, colour or delete them together.</p>
   {/if}
 </aside>
 

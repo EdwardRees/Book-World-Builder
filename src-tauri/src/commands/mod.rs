@@ -653,6 +653,11 @@ pub fn delete_board_item_cmd(db: State<Db>, id: String) -> DbResult<()> {
 }
 
 #[tauri::command]
+pub fn delete_board_items_cmd(db: State<Db>, board_id: String, ids: Vec<String>) -> DbResult<()> {
+    db.with(|c| boards::delete_items(c, &board_id, &ids))
+}
+
+#[tauri::command]
 pub fn create_board_link_cmd(db: State<Db>, board_id: String, from_item_id: String, to_item_id: String, label: Option<String>) -> DbResult<BoardLink> {
     db.with(|c| boards::create_link(c, &board_id, &from_item_id, &to_item_id, label))
 }

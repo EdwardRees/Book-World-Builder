@@ -2,41 +2,47 @@
   import { onMount } from 'svelte';
   import {
     arrowDelta, itemLabel, itemRect, linkEndpoints, nudge, panByFraction, panByPixels, readingOrder, safeColor,
-    viewTransform, visibleRect, zoomAt
+    screenToBoard, viewTransform, visibleRect, zoomAt
   } from '$lib/boards';
   import type { View } from '$lib/boards';
   import { wikiHref } from '$lib/wiki';
   import { HANDLES, HANDLE_LABEL, createResizeDrag, keyResize, sameBox } from '$lib/boardResize';
   import type { Box } from '$lib/boardResize';
+  import { allIds, idsInRect, marqueeSelection, pressSelection, rectFromPoints, sameIds } from '$lib/boardSelection';
+  import { createNodeDrag } from '$lib/viewLayout';
   import type { BoardItem, BoardLink } from '$lib/types';
 
   let {
     items,
     links,
-    selectedId,
+    selectedIds,
     imageUrls,
     view = $bindable(),
     lockImages = true,
-    onselect,
+    dragSelects = false,
+    onselectset,
     onmove,
     onresize,
     ondelete
   }: {
     items: BoardItem[];
     links: BoardLink[];
-    selectedId: string | null;
+    selectedIds: string[];
     /** Display URLs of image assets, by asset id (loaded by the page). */
     imageUrls: Record<string, string>;
     view: View;
     /** Images keep their proportions when resized (Shift locks any item while dragging). */
     lockImages?: boolean;
-    onselect: (id: string | null) => void;
-    /** An item moved (drag or arrow keys); `commit` is true when a drag ended. */
-    onmove: (id: string, x: number, y: number, commit: boolean) => void;
+    /** Dragging empty canvas draws a selection rectangle instead of panning (Shift+drag always does). */
+    dragSelects?: boolean;
+    /** The selection changed: a click, the rectangle, Select all, Escape (an empty list). */
+    onselectset: (ids: string[]) => void;
+    /** Items moved together (drag or arrow keys; `commit` is true when a drag ended). */
+    onmove: (moves: { id: string; x: number; y: number }[], commit: boolean, via: 'pointer' | 'key') => void;
     /** An item was resized with a handle (`via` pointer; `commit` on release) or Alt+arrow (`via` key). */
     onresize?: (id: string, box: Box, commit: boolean, via: 'pointer' | 'key') => void;
-    /** The Delete key was pressed on an item (the page asks for confirmation). */
-    ondelete: (id: string) => void;
+    /** The Delete key was pressed (the page asks for confirmation); the ids are the whole selection when the item is in it. */
+    ondelete: (ids: string[]) => void;
   } = $props();
 
   let viewport: HTMLDivElement | undefined = $state();
@@ -46,8 +52,9 @@
 
   const order = $derived(readingOrder(items)); // Tab order; the DOM keeps its own stable order so focus survives moves
   const byId = $derived(new Map(items.map((i) => [i.id, i])));
-  // Roving tab stop: the selected item, otherwise the first in reading order.
-  const stop = $derived(selectedId && byId.has(selectedId) ? selectedId : (order[0]?.id ?? null));
+  const chosen = $derived(new Set(selectedIds));
+  // Roving tab stop: the first selected item, otherwise the first in reading order.
+  const stop = $derived(selectedIds.find((id) => byId.has(id)) ?? order[0]?.id ?? null);
 
   const lines = $derived(
     links.flatMap((l) => {
@@ -67,66 +74,116 @@
     return () => el.removeEventListener('wheel', onWheel);
   });
 
-  // ---- pointer: pan the background or drag an item ----
+  // ---- pointer on the background: pan, or draw the selection rectangle ----
   type Gesture =
     | { type: 'pan'; x: number; y: number; start: View; moved: boolean }
-    | { type: 'item'; id: string; x: number; y: number; ox: number; oy: number; moved: boolean; last: [number, number] };
+    | { type: 'marquee'; x: number; y: number; base: string[]; additive: boolean; moved: boolean };
   let gesture: Gesture | null = null;
+  /** The selection rectangle in canvas pixels while it is being drawn. */
+  let marquee = $state<{ x: number; y: number; w: number; h: number } | null>(null);
   const THRESHOLD = 4;
 
   const interactive = (t: EventTarget | null) => t instanceof Element && !!t.closest('a, button, input, textarea, select');
+  const additiveKey = (ev: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => ev.shiftKey || ev.ctrlKey || ev.metaKey;
+  const local = (ev: { clientX: number; clientY: number }): [number, number] => {
+    const r = viewport!.getBoundingClientRect();
+    return [ev.clientX - r.left, ev.clientY - r.top];
+  };
 
   function downBackground(ev: PointerEvent) {
     if (ev.button !== 0 || ev.target !== viewport) return;
+    extending = false;
     viewport!.setPointerCapture?.(ev.pointerId);
-    gesture = { type: 'pan', x: ev.clientX, y: ev.clientY, start: view, moved: false };
-  }
-  function downItem(ev: PointerEvent, it: BoardItem) {
-    if (ev.button !== 0 || interactive(ev.target)) return;
-    ev.stopPropagation();
-    viewport!.setPointerCapture?.(ev.pointerId);
-    onselect(it.id);
-    gesture = { type: 'item', id: it.id, x: ev.clientX, y: ev.clientY, ox: it.x, oy: it.y, moved: false, last: [it.x, it.y] };
-  }
-  function itemPos(g: Extract<Gesture, { type: 'item' }>, ev: PointerEvent): [number, number] {
-    return nudge(g.ox, g.oy, (ev.clientX - g.x) / view.zoom, (ev.clientY - g.y) / view.zoom);
+    if (dragSelects || ev.shiftKey) gesture = { type: 'marquee', x: ev.clientX, y: ev.clientY, base: selectedIds, additive: additiveKey(ev), moved: false };
+    else gesture = { type: 'pan', x: ev.clientX, y: ev.clientY, start: view, moved: false };
   }
   function move(ev: PointerEvent) {
     const g = gesture;
     if (!g) return;
     if (!g.moved && Math.hypot(ev.clientX - g.x, ev.clientY - g.y) < THRESHOLD) return;
     g.moved = true;
-    if (g.type === 'pan') view = panByPixels(g.start, ev.clientX - g.x, ev.clientY - g.y);
-    else {
-      g.last = itemPos(g, ev);
-      onmove(g.id, g.last[0], g.last[1], false);
-    }
+    if (g.type === 'pan') { view = panByPixels(g.start, ev.clientX - g.x, ev.clientY - g.y); return; }
+    const [bx, by] = local({ clientX: g.x, clientY: g.y }), [cx, cy] = local(ev);
+    marquee = { x: Math.min(bx, cx), y: Math.min(by, cy), w: Math.abs(bx - cx), h: Math.abs(by - cy) };
+    const [ax, ay] = screenToBoard(view, size, bx, by), [px, py] = screenToBoard(view, size, cx, cy);
+    const next = marqueeSelection(g.base, idsInRect(items, rectFromPoints(ax, ay, px, py)), g.additive);
+    if (!sameIds(next, selectedIds)) onselectset(next);
   }
-  function up(ev: PointerEvent) {
+  function up() {
     const g = gesture;
     gesture = null;
-    if (!g) return;
-    if (g.type === 'item') {
-      if (g.moved) onmove(g.id, ...itemPos(g, ev), true);
-    } else if (!g.moved) onselect(null);
+    marquee = null;
+    if (g && !g.moved && !(g.type === 'marquee' && g.additive) && selectedIds.length) onselectset([]); // a click on empty canvas deselects
   }
 
-  // ---- resize handles (shown on the selected item) ----
+  // ---- pointer on an item: drag it (and the rest of the selection with it) ----
+  /** The item a pointer is pressed on: focus caused by the press must not change the selection the press just made. */
+  let pressedId: string | null = null;
+  let dragIds: string[] = [];
+  let origins = new Map<string, { x: number; y: number }>();
+  let pressAdditive = false;
+
+  const drag = createNodeDrag({
+    pos: (id) => { const i = byId.get(id); return i ? { x: i.x, y: i.y } : null; },
+    zoom: () => view.zoom,
+    move: (id, x, y, commit) => {
+      const o = origins.get(id);
+      if (!o) return;
+      const dx = x - o.x, dy = y - o.y;
+      onmove(dragIds.flatMap((d) => {
+        const p = origins.get(d);
+        if (!p) return [];
+        const [nx, ny] = nudge(p.x, p.y, dx, dy);
+        return [{ id: d, x: nx, y: ny }];
+      }), commit, 'pointer');
+      if (commit) pressedId = null;
+    },
+    // Pressed and released without moving: a click on a member of a group narrows the selection to that item.
+    click: (id) => {
+      pressedId = null;
+      if (!pressAdditive && selectedIds.length > 1) onselectset([id]);
+    }
+  });
+
+  function downItem(ev: PointerEvent, it: BoardItem) {
+    if (ev.button !== 0 || interactive(ev.target)) return;
+    extending = false;
+    pressAdditive = additiveKey(ev);
+    const p = pressSelection(selectedIds, it.id, pressAdditive);
+    if (!sameIds(p.selection, selectedIds)) onselectset(p.selection);
+    if (!p.drag.length) { ev.stopPropagation(); return; } // removed from the selection: nothing to drag
+    pressedId = it.id;
+    dragIds = p.drag;
+    origins = new Map(p.drag.flatMap((d) => { const i = byId.get(d); return i ? [[d, { x: i.x, y: i.y }] as const] : []; }));
+    drag.down(ev, it.id);
+  }
+  function endItemGesture(ev?: PointerEvent) {
+    drag.cancel(ev);
+    pressedId = null;
+  }
+
+  // ---- resize handles (shown when exactly one item is selected) ----
   const resizing = createResizeDrag({
     box: (id) => { const i = byId.get(id); return i ? { x: i.x, y: i.y, width: i.width, height: i.height } : null; },
     zoom: () => view.zoom,
     lock: (id) => lockImages && byId.get(id)?.kind === 'image',
     resize: (id, box, _ev, commit) => onresize?.(id, box, commit, 'pointer')
   });
-  const handled = $derived(selectedId ? (byId.get(selectedId) ?? null) : null);
+  const handled = $derived(selectedIds.length === 1 ? (byId.get(selectedIds[0]) ?? null) : null);
 
   // ---- keyboard ----
+  /** After Shift+Space: Tab moves between items without changing the selection and Space adds or removes the focused one. */
+  let extending = false;
+
   function focusItem(id: string) {
     viewport?.querySelector<HTMLElement>(`[data-item="${id}"]`)?.focus();
   }
 
+  const isSelectAll = (ev: KeyboardEvent) => (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'a';
+
   function itemKey(ev: KeyboardEvent, it: BoardItem) {
     if (ev.target !== ev.currentTarget) return; // keys inside a link or field are theirs
+    if (isSelectAll(ev)) { ev.preventDefault(); ev.stopPropagation(); onselectset(allIds(items)); return; }
     if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
       const cur: Box = { x: it.x, y: it.y, width: it.width, height: it.height };
       const next = keyResize(ev.key, ev.shiftKey, cur, { lockAspect: lockImages && it.kind === 'image' });
@@ -136,33 +193,46 @@
         return;
       }
     }
+    if (ev.key === ' ' && !ev.ctrlKey && !ev.altKey && !ev.metaKey && (ev.shiftKey || extending)) {
+      ev.preventDefault(); ev.stopPropagation();
+      if (!extending) { extending = true; onselectset(chosen.has(it.id) ? selectedIds : [...selectedIds, it.id]); }
+      else onselectset(chosen.has(it.id) ? selectedIds.filter((id) => id !== it.id) : [...selectedIds, it.id]);
+      return;
+    }
     if (ev.key === 'Tab' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
       const i = order.findIndex((x) => x.id === it.id);
       const next = order[i + (ev.shiftKey ? -1 : 1)];
       if (next) { ev.preventDefault(); focusItem(next.id); }
+      else extending = false;
       return; // at either end Tab leaves the board
     }
     const d = arrowDelta(ev.key, ev.shiftKey);
     if (d) {
       ev.preventDefault(); ev.stopPropagation();
-      const [x, y] = nudge(it.x, it.y, d[0], d[1]);
-      onmove(it.id, x, y, false);
+      const group = chosen.has(it.id) && selectedIds.length > 1 ? selectedIds : [it.id];
+      onmove(group.flatMap((id) => {
+        const m = byId.get(id);
+        if (!m) return [];
+        const [x, y] = nudge(m.x, m.y, d[0], d[1]);
+        return [{ id, x, y }];
+      }), false, 'key');
     } else if (ev.key === 'Delete' || ev.key === 'Backspace') {
       ev.preventDefault();
-      ondelete(it.id);
+      ondelete(chosen.has(it.id) && selectedIds.length > 1 ? selectedIds : [it.id]);
     } else if (ev.key === 'Enter' && it.kind === 'entry') {
       ev.preventDefault();
       (ev.currentTarget as HTMLElement).querySelector<HTMLAnchorElement>('a')?.click();
     } else if (ev.key === 'Escape') {
       ev.preventDefault();
-      onselect(null);
+      extending = false;
+      onselectset([]);
       viewport?.focus();
     }
   }
 
-  /** Focus selects, and pans the view to an item that is off screen. */
+  /** Focus selects (unless it came from a pointer press, or a multi-selection is being kept), and pans the view to an item that is off screen. */
   function focused(it: BoardItem) {
-    if (selectedId !== it.id) onselect(it.id);
+    if (!extending && pressedId !== it.id && !chosen.has(it.id)) onselectset([it.id]);
     const v = visibleRect(view, size);
     const inside = it.x >= v.x && it.y >= v.y && it.x + it.width <= v.x + v.w && it.y + it.height <= v.y + v.h;
     if (!inside) view = { ...view, cx: it.x + it.width / 2, cy: it.y + it.height / 2 };
@@ -170,6 +240,9 @@
 
   function canvasKey(ev: KeyboardEvent) {
     if (ev.target !== viewport) return;
+    if (isSelectAll(ev)) { ev.preventDefault(); ev.stopPropagation(); onselectset(allIds(items)); return; }
+    if (ev.key === 'Escape') { if (selectedIds.length) { ev.preventDefault(); onselectset([]); } return; }
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.key === '+' || ev.key === '=') { ev.preventDefault(); view = zoomAt(view, size, 1.25); }
     else if (ev.key === '-' || ev.key === '_') { ev.preventDefault(); view = zoomAt(view, size, 1 / 1.25); }
     else if (ev.key === '0') { ev.preventDefault(); view = { zoom: 1, cx: view.cx, cy: view.cy }; }
@@ -181,10 +254,11 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-<div bind:this={viewport} bind:clientWidth={w} bind:clientHeight={h} class="viewport" role="application" tabindex="0"
+<div bind:this={viewport} bind:clientWidth={w} bind:clientHeight={h} class="viewport" class:selecting={dragSelects} role="application" tabindex="0"
      aria-roledescription="board"
-     aria-label="Board canvas. Plus and minus zoom, arrow keys pan. Tab moves between items; arrow keys move the selected item, Alt plus arrow keys resize it, Shift for larger steps; Delete removes it."
-     onpointerdown={downBackground} onpointermove={move} onpointerup={up} onpointercancel={() => (gesture = null)}
+     aria-label="Board canvas. Plus and minus zoom, arrow keys pan. Tab moves between items; arrow keys move the selected items, Alt plus arrow keys resize the focused item, Shift for larger steps; Delete removes them. Control or Command plus A selects all; Shift plus Space adds the focused item to the selection."
+     onpointerdown={downBackground} onpointermove={move} onpointerup={up} onpointercancel={up}
+     onfocusout={(e) => { if (!viewport?.contains(e.relatedTarget as Node | null)) extending = false; }}
      onkeydown={canvasKey}>
   <div class="world" style="transform: {viewTransform(view, size)}">
     <svg class="links" aria-hidden="true" width="1" height="1">
@@ -196,11 +270,12 @@
       {/each}
     </svg>
     {#each items as it (it.id)}
-      {@const sel = it.id === selectedId}
+      {@const sel = chosen.has(it.id)}
       <div class="item {it.kind}" class:selected={sel} data-item={it.id} role="group" aria-roledescription="board item"
            aria-label={itemLabel(it, links, sel)} tabindex={it.id === stop ? 0 : -1}
            style="left: {it.x}px; top: {it.y}px; width: {it.width}px; height: {it.height}px; z-index: {it.z + 1}; --fill: {safeColor(it.color)}"
-           onpointerdown={(e) => downItem(e, it)} onfocus={() => focused(it)} onkeydown={(e) => itemKey(e, it)}>
+           onpointerdown={(e) => downItem(e, it)} onpointermove={drag.move} onpointerup={drag.up} onpointercancel={endItemGesture}
+           onfocus={() => focused(it)} onkeydown={(e) => itemKey(e, it)}>
         {#if it.kind === 'note'}
           <p class="text">{it.text ?? ''}</p>
         {:else if it.kind === 'entry'}
@@ -231,10 +306,14 @@
       </div>
     {/if}
   </div>
+  {#if marquee}
+    <div class="marquee" aria-hidden="true" style="left: {marquee.x}px; top: {marquee.y}px; width: {marquee.w}px; height: {marquee.h}px"></div>
+  {/if}
 </div>
 
 <style>
   .viewport { position: relative; width: 100%; height: 100%; overflow: hidden; background-color: var(--surface); background-image: radial-gradient(var(--divider) 1px, transparent 1px); background-size: 24px 24px; touch-action: none; cursor: grab; user-select: none; }
+  .viewport.selecting { cursor: crosshair; }
   .viewport:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
   .world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
   .links { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 0; }
@@ -252,6 +331,7 @@
   .handle.s { left: calc(50% - var(--hs) / 2); bottom: calc(var(--hs) / -2); cursor: ns-resize; }
   .handle.sw { left: calc(var(--hs) / -2); bottom: calc(var(--hs) / -2); cursor: nesw-resize; }
   .handle.w { left: calc(var(--hs) / -2); top: calc(50% - var(--hs) / 2); cursor: ew-resize; }
+  .marquee { position: absolute; border: 1px dashed var(--accent); background: var(--accent-soft); opacity: 0.8; pointer-events: none; z-index: 2000000; }
   .item:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
   .item.entry { background: var(--fill, #fff); border-left: 5px solid var(--accent); display: flex; flex-direction: column; gap: 0.15rem; }
   .item.image { padding: 0; display: flex; flex-direction: column; background: #fff; }

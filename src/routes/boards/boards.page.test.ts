@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   updateBoardItem: vi.fn(async () => mk('a')),
   moveBoardItems: vi.fn(async () => {}),
   deleteBoardItem: vi.fn(async () => {}),
+  deleteBoardItems: vi.fn(async () => {}),
   createBoardLink: vi.fn(async (b: string, from: string, to: string, label: string | null) => ({ id: 'ln', board_id: b, from_item_id: from, to_item_id: to, label })),
   updateBoardLink: vi.fn(),
   deleteBoardLink: vi.fn(async () => {}),
@@ -141,6 +142,130 @@ describe('boards page', () => {
     flushSync();
     expect(item('p').style.width).toBe('480px');
     expect(item('p').style.height).toBe('100px');
+  });
+
+  describe('multi-select', () => {
+    const ctrlA = () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })); flushSync(); };
+
+    it('Ctrl+A selects everything, shows a count in the panel and announces it', async () => {
+      await open();
+      ctrlA();
+      await vi.advanceTimersByTimeAsync(300);
+      flushSync();
+      expect(item('a').classList.contains('selected') && item('b').classList.contains('selected')).toBe(true);
+      expect(document.querySelector('.inspector h2')!.textContent).toBe('2 items selected');
+      expect(document.querySelector('[aria-live=polite]')!.textContent).toBe('2 items selected.');
+    });
+
+    it('Ctrl+A in a text field is left to the field', async () => {
+      await open();
+      const input = document.querySelector<HTMLInputElement>('input[type=text]')!;
+      input.focus();
+      const ev = new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true });
+      input.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+      expect(item('a').classList.contains('selected')).toBe(false);
+    });
+
+    it('the Select all button does the same', async () => {
+      await open();
+      button('Select all').click();
+      flushSync();
+      expect(document.querySelector('.inspector h2')!.textContent).toBe('2 items selected');
+    });
+
+    it('arrow keys move the whole group in one saved batch and announce it', async () => {
+      await open();
+      ctrlA();
+      item('a').focus();
+      await settle();
+      key(item('a'), 'ArrowRight', { shiftKey: true });
+      expect(item('a').style.left).toBe('50px');
+      expect(item('b').style.left).toBe('450px');
+      expect(document.querySelector('[aria-live=polite]')!.textContent).toBe('2 items moved to 50, 0');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(api.moveBoardItems).toHaveBeenCalledTimes(1);
+      expect(api.moveBoardItems).toHaveBeenCalledWith('b1', [{ id: 'a', x: 50, y: 0 }, { id: 'b', x: 450, y: 0 }]);
+    });
+
+    it('colours every selected item from the panel', async () => {
+      await open();
+      ctrlA();
+      const sel = field('Colour for all');
+      sel.value = 'blue';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      flushSync();
+      expect(item('a').style.getPropertyValue('--fill')).toBe('#cfe3fa');
+      expect(item('b').style.getPropertyValue('--fill')).toBe('#cfe3fa');
+      await vi.advanceTimersByTimeAsync(600);
+      expect(api.updateBoardItem).toHaveBeenCalledWith('a', { color: 'blue' });
+      expect(api.updateBoardItem).toHaveBeenCalledWith('b', { color: 'blue' });
+    });
+
+    it('Delete asks once for the group, then deletes it in one call with its connectors', async () => {
+      detail.items.push(mk('c', { x: 800, text: 'Gamma' }));
+      detail.links = [{ id: 'l', board_id: 'b1', from_item_id: 'a', to_item_id: 'c', label: null }];
+      await open();
+      item('a').focus();
+      await settle();
+      key(item('a'), ' ', { shiftKey: true });
+      key(item('a'), 'Tab');
+      key(item('b'), ' ');
+      expect(document.querySelector('.inspector h2')!.textContent).toBe('2 items selected');
+      key(item('b'), 'Delete');
+      await settle();
+      expect(api.deleteBoardItems).not.toHaveBeenCalled();
+      expect(document.querySelector('.inspector [role=alert]')!.textContent).toContain('Delete these 2 items and their connection?');
+      expect(document.activeElement!.textContent).toBe('Yes, delete');
+      button('Yes, delete').click();
+      await settle();
+      expect(api.deleteBoardItems).toHaveBeenCalledWith('b1', ['a', 'b']);
+      expect(api.deleteBoardItem).not.toHaveBeenCalled();
+      expect(item('a')).toBeNull();
+      expect(item('b')).toBeNull();
+      expect(item('c')).toBeTruthy();
+      expect(document.querySelectorAll('svg.links line')).toHaveLength(0);
+      expect(document.querySelector('[aria-live=polite]')!.textContent).toBe('Deleted 2 items.');
+    });
+
+    it('Cancel keeps the group', async () => {
+      await open();
+      ctrlA();
+      key(item('a'), 'Delete');
+      await settle();
+      button('Cancel').click();
+      flushSync();
+      expect(api.deleteBoardItems).not.toHaveBeenCalled();
+      expect(document.querySelector('.inspector h2')!.textContent).toBe('2 items selected');
+    });
+
+    it('the list view has checkboxes for a keyboard-only selection', async () => {
+      await open();
+      button('List of items and connections').click();
+      flushSync();
+      const boxes = [...document.querySelectorAll<HTMLInputElement>('fieldset input[type=checkbox]')];
+      boxes[0].click();
+      boxes[1].click();
+      flushSync();
+      expect(document.querySelector('.inspector h2')!.textContent).toBe('2 items selected');
+    });
+
+    it('items that disappear leave the selection', async () => {
+      await open();
+      ctrlA();
+      key(item('a'), 'Delete');
+      await settle();
+      button('Cancel').click();
+      flushSync();
+      // select only b, delete it: the panel goes back to the empty state
+      item('b').focus();
+      await settle();
+      key(item('b'), 'Delete');
+      await settle();
+      button('Yes, delete').click();
+      await settle();
+      expect(document.querySelector('.inspector h2')!.textContent).toBe('Selected item');
+    });
   });
 
   it('flushes pending changes when the page is closed', async () => {

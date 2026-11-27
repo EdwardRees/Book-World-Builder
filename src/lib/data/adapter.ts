@@ -225,10 +225,12 @@ export interface DataAdapter {
   /** Notes, entry cards (one per entry per board) and images (an image asset of the world). Colours are names. */
   createBoardItem(boardId: string, input: BoardItemInput): Promise<BoardItem>;
   updateBoardItem(id: string, update: BoardItemUpdate): Promise<BoardItem>;
-  /** Moves several items at once, all or nothing (drags and keyboard nudges). */
+  /** Moves (and, when a move carries a width and height, resizes) several items at once, all or nothing. */
   moveBoardItems(boardId: string, moves: ItemMove[]): Promise<void>;
   /** Also removes the item's connectors. */
   deleteBoardItem(id: string): Promise<void>;
+  /** Deletes several items of the board (and their connectors) in one transaction, all or nothing. */
+  deleteBoardItems(boardId: string, ids: string[]): Promise<void>;
   /** Two different items of the board, once per pair (either direction). */
   createBoardLink(boardId: string, fromItemId: string, toItemId: string, label?: string | null): Promise<BoardLink>;
   updateBoardLink(id: string, label: string | null): Promise<BoardLink>;

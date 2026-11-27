@@ -248,6 +248,33 @@ fn connectors_join_two_items_of_a_board_once() {
 }
 
 #[test]
+fn group_delete_is_atomic_scoped_to_the_board_and_removes_connectors() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let other = create_board(&c, &w, "Other").unwrap();
+    let a = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    let a2 = create_item(&c, &b.id, note(1.0, 1.0, "b")).unwrap();
+    let a3 = create_item(&c, &b.id, note(2.0, 2.0, "c")).unwrap();
+    let foreign = create_item(&c, &other.id, note(7.0, 7.0, "x")).unwrap();
+    create_link(&c, &b.id, &a.id, &a2.id, None).unwrap();
+    create_link(&c, &b.id, &a2.id, &a3.id, None).unwrap();
+    // A bad id rejects the whole batch, including the good ids before it.
+    assert!(err(delete_items(&c, &b.id, &[a.id.clone(), foreign.id.clone()])).contains("not found"));
+    assert!(err(delete_items(&c, &b.id, &[a.id.clone(), "nope".into()])).contains("not found"));
+    assert!(err(delete_items(&c, &b.id, &[a.id.clone(), a.id.clone()])).contains("not found"), "twice in one batch");
+    assert_eq!(get_board(&c, &b.id).unwrap().items.len(), 3, "rolled back");
+    assert_eq!(get_board(&c, &other.id).unwrap().items.len(), 1);
+    delete_items(&c, &b.id, &[a.id.clone(), a2.id.clone()]).unwrap();
+    let d = get_board(&c, &b.id).unwrap();
+    assert_eq!(d.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), [a3.id.as_str()]);
+    assert!(d.links.is_empty(), "connectors of deleted items go with them");
+    delete_items(&c, &b.id, &[]).unwrap();
+    assert!(err(delete_items(&c, "nope", &[])).contains("not found"));
+    let many: Vec<String> = (0..1001).map(|i| format!("i{i}")).collect();
+    assert!(err(delete_items(&c, &b.id, &many)).contains("At most"));
+}
+
+#[test]
 fn deleting_an_entry_removes_its_cards_and_connectors_but_not_notes() {
     let (c, w) = setup();
     let b = create_board(&c, &w, "B").unwrap();

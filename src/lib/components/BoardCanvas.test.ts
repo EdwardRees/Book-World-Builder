@@ -24,12 +24,17 @@ let app: ReturnType<typeof mount> | undefined;
 afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });
 
 function setup(over: Record<string, unknown> = {}) {
-  const calls = { select: [] as (string | null)[], move: [] as [string, number, number, boolean][], del: [] as string[] };
+  // `select` logs every selection the canvas asks for; `move` and `del` log one entry per item (the batches are in `moveBatches`).
+  const calls = { select: [] as string[][], move: [] as [string, number, number, boolean][], moveBatches: [] as { id: string; x: number; y: number }[][], del: [] as string[], delBatches: [] as string[][] };
   const props = reactive({
-    items, links, selectedId: null as string | null, imageUrls: { as: 'data:image/png;base64,AAAA' }, view: { zoom: 1, cx: 0, cy: 0 },
-    onselect: (id: string | null) => { calls.select.push(id); props.selectedId = id; },
-    onmove: (id: string, x: number, y: number, commit: boolean) => { calls.move.push([id, x, y, commit]); props.items = props.items.map((i) => (i.id === id ? { ...i, x, y } : i)); },
-    ondelete: (id: string) => calls.del.push(id),
+    items, links, selectedIds: [] as string[], imageUrls: { as: 'data:image/png;base64,AAAA' }, view: { zoom: 1, cx: 0, cy: 0 },
+    onselectset: (ids: string[]) => { calls.select.push(ids); props.selectedIds = ids; },
+    onmove: (list: { id: string; x: number; y: number }[], commit: boolean) => {
+      calls.moveBatches.push(list);
+      for (const m of list) calls.move.push([m.id, m.x, m.y, commit]);
+      props.items = props.items.map((i) => { const m = list.find((x) => x.id === i.id); return m ? { ...i, x: m.x, y: m.y } : i; });
+    },
+    ondelete: (ids: string[]) => { calls.delBatches.push(ids); calls.del.push(...ids); },
     ...over
   });
   app = mount(BoardCanvas, { target: document.body, props });
@@ -68,7 +73,7 @@ describe('BoardCanvas', () => {
   it('has a single tab stop, on the first item in reading order until something is selected', () => {
     const { props } = setup();
     expect(items.filter((i) => el(i.id).tabIndex === 0).map((i) => i.id)).toEqual(['a']);
-    props.selectedId = 'c';
+    props.selectedIds = ['c'];
     flushSync();
     expect(items.filter((i) => el(i.id).tabIndex === 0).map((i) => i.id)).toEqual(['c']);
   });
@@ -76,7 +81,7 @@ describe('BoardCanvas', () => {
   it('Tab walks the items in reading order and then leaves the board; focus selects', () => {
     const { calls } = setup();
     el('a').focus();
-    expect(calls.select).toEqual(['a']);
+    expect(calls.select).toEqual([['a']]);
     const walked: string[] = [];
     for (let i = 0; i < 3; i++) {
       const ev = key(document.activeElement!, 'Tab');
@@ -87,7 +92,7 @@ describe('BoardCanvas', () => {
     expect(key(document.activeElement!, 'Tab').defaultPrevented).toBe(false); // past the last item: Tab leaves
     key(document.activeElement!, 'Tab', { shiftKey: true });
     expect((document.activeElement as HTMLElement).dataset.item).toBe('c');
-    expect(calls.select.at(-1)).toBe('c');
+    expect(calls.select.at(-1)).toEqual(['c']);
   });
 
   it('arrow keys move the focused item by 10, Shift by 50, and do not pan the board', () => {
@@ -114,7 +119,7 @@ describe('BoardCanvas', () => {
     key(el('b'), 'Backspace');
     expect(calls.del).toEqual(['b', 'b']);
     key(el('b'), 'Escape');
-    expect(calls.select.at(-1)).toBeNull();
+    expect(calls.select.at(-1)).toEqual([]);
     expect(document.activeElement).toBe(document.querySelector('[role=application]'));
     const click = vi.fn((e: Event) => e.preventDefault());
     el('c').querySelector('a')!.addEventListener('click', click);
@@ -165,7 +170,7 @@ describe('BoardCanvas', () => {
     expect(calls.move).toEqual([]);
     pointer(el('a'), 'pointermove', 140, 120);
     pointer(el('a'), 'pointerup', 140, 120);
-    expect(calls.select).toContain('a');
+    expect(calls.select).toContainEqual(['a']);
     expect(calls.move).toEqual([['a', 20, 10, false], ['a', 20, 10, true]]);
     calls.move.length = 0;
     pointer(el('b'), 'pointerdown', 10, 10);
@@ -174,7 +179,7 @@ describe('BoardCanvas', () => {
   });
 
   it('dragging the background pans, and clicking it deselects', () => {
-    const { calls, props } = setup({ selectedId: 'a' });
+    const { calls, props } = setup({ selectedIds: ['a'] });
     const board = document.querySelector<HTMLElement>('[role=application]')!;
     pointer(board, 'pointerdown', 50, 50);
     pointer(board, 'pointermove', 90, 80);
@@ -184,7 +189,7 @@ describe('BoardCanvas', () => {
     expect(calls.select).toEqual([]);
     pointer(board, 'pointerdown', 50, 50);
     pointer(board, 'pointerup', 50, 50);
-    expect(calls.select).toEqual([null]);
+    expect(calls.select).toEqual([[]]);
   });
 
   it('does not start a drag from a link inside a card', () => {
@@ -196,11 +201,205 @@ describe('BoardCanvas', () => {
     expect(calls.move).toEqual([]);
   });
 
+  describe('multi-select', () => {
+    const board = () => document.querySelector<HTMLElement>('[role=application]')!;
+    const press = (target: Element, type: string, x: number, y: number, init: MouseEventInit = {}) => {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, ...init }));
+      flushSync();
+    };
+
+    it('Shift-click and Ctrl-click add to the selection, and on a selected item remove it', () => {
+      const { calls } = setup({ selectedIds: ['a'] });
+      press(el('b'), 'pointerdown', 0, 0, { shiftKey: true });
+      press(el('b'), 'pointerup', 0, 0, { shiftKey: true });
+      expect(calls.select.at(-1)).toEqual(['a', 'b']);
+      press(el('c'), 'pointerdown', 0, 0, { ctrlKey: true });
+      press(el('c'), 'pointerup', 0, 0, { ctrlKey: true });
+      expect(calls.select.at(-1)).toEqual(['a', 'b', 'c']);
+      press(el('a'), 'pointerdown', 0, 0, { metaKey: true });
+      press(el('a'), 'pointerup', 0, 0, { metaKey: true });
+      expect(calls.select.at(-1)).toEqual(['b', 'c']);
+      expect(el('a').classList.contains('selected')).toBe(false);
+      expect(el('b').classList.contains('selected')).toBe(true);
+      expect(calls.move).toEqual([]);
+    });
+
+    it('a plain click on a member of the group narrows the selection to that item', () => {
+      const { calls } = setup({ selectedIds: ['a', 'b'] });
+      press(el('a'), 'pointerdown', 100, 100);
+      press(el('a'), 'pointerup', 100, 100);
+      expect(calls.select).toEqual([['a']]);
+      expect(calls.move).toEqual([]);
+    });
+
+    it('dragging one of several selected items moves them all by the same amount', () => {
+      const { calls } = setup({ selectedIds: ['a', 'b'], view: { zoom: 2, cx: 0, cy: 0 } });
+      press(el('a'), 'pointerdown', 100, 100);
+      press(el('a'), 'pointermove', 140, 120);
+      press(el('a'), 'pointerup', 140, 120);
+      expect(calls.select).toEqual([]); // pressing a selected item keeps the group
+      expect(calls.moveBatches.at(-1)).toEqual([{ id: 'a', x: 20, y: 10 }, { id: 'b', x: 320, y: 10 }]);
+      expect(calls.move.at(-1)).toEqual(['b', 320, 10, true]);
+      expect(el('b').style.left).toBe('320px');
+    });
+
+    it('a drag on an unselected item selects and moves only that item', () => {
+      const { calls } = setup({ selectedIds: ['a', 'b'] });
+      press(el('c'), 'pointerdown', 0, 0);
+      press(el('c'), 'pointermove', 10, 0);
+      expect(calls.select.at(-1)).toEqual(['c']);
+      expect(calls.moveBatches.at(-1)).toEqual([{ id: 'c', x: 10, y: 200 }]);
+    });
+
+    it('Shift+drag on empty canvas draws a rectangle that selects what it touches, and Ctrl keeps the earlier selection', () => {
+      const { calls } = setup();
+      press(board(), 'pointerdown', -10, -10, { shiftKey: true });
+      press(board(), 'pointermove', 150, 100, { shiftKey: true });
+      expect(calls.select.at(-1)).toEqual(['a']);
+      expect(document.querySelector('.marquee')).toBeTruthy();
+      press(board(), 'pointermove', 500, 100, { shiftKey: true });
+      expect(calls.select.at(-1)).toEqual(['a', 'b']);
+      press(board(), 'pointerup', 500, 100, { shiftKey: true });
+      expect(document.querySelector('.marquee')).toBeNull();
+      expect(document.querySelector('.world')!.getAttribute('style')).toContain('translate(');
+
+      unmount(app!); app = undefined; document.body.innerHTML = '';
+      const more = setup({ selectedIds: ['d'] });
+      press(board(), 'pointerdown', -10, -10, { shiftKey: true, ctrlKey: true });
+      press(board(), 'pointermove', 150, 100, { shiftKey: true, ctrlKey: true });
+      expect(more.calls.select.at(-1)).toEqual(['d', 'a']);
+    });
+
+    it('shrinking the rectangle drops items again, and the view does not pan', () => {
+      const { calls, props } = setup();
+      const view = { ...props.view };
+      press(board(), 'pointerdown', -10, -10, { shiftKey: true });
+      press(board(), 'pointermove', 500, 300, { shiftKey: true });
+      expect(calls.select.at(-1)).toEqual(['a', 'b', 'c', 'd']);
+      press(board(), 'pointermove', 150, 100, { shiftKey: true });
+      expect(calls.select.at(-1)).toEqual(['a']);
+      press(board(), 'pointerup', 150, 100, { shiftKey: true });
+      expect(props.view).toEqual(view);
+    });
+
+    it('with "drag selects" on, a plain drag on empty canvas selects instead of panning', () => {
+      const { calls, props } = setup({ dragSelects: true });
+      const view = { ...props.view };
+      press(board(), 'pointerdown', -10, -10);
+      press(board(), 'pointermove', 150, 100);
+      press(board(), 'pointerup', 150, 100);
+      expect(calls.select.at(-1)).toEqual(['a']);
+      expect(props.view).toEqual(view);
+    });
+
+    it('a Shift-click on empty canvas keeps the selection, a plain click clears it', () => {
+      const { calls } = setup({ selectedIds: ['a'] });
+      press(board(), 'pointerdown', 700, 700, { shiftKey: true });
+      press(board(), 'pointerup', 700, 700, { shiftKey: true });
+      expect(calls.select).toEqual([]);
+      press(board(), 'pointerdown', 700, 700);
+      press(board(), 'pointerup', 700, 700);
+      expect(calls.select).toEqual([[]]);
+    });
+
+    it('Ctrl/Cmd+A selects every item from an item or from the canvas', () => {
+      const { calls } = setup();
+      el('a').focus();
+      const ev = key(el('a'), 'a', { ctrlKey: true });
+      expect(ev.defaultPrevented).toBe(true);
+      expect(calls.select.at(-1)).toEqual(['a', 'b', 'c', 'd']);
+      calls.select.length = 0;
+      key(board(), 'A', { metaKey: true });
+      expect(calls.select.at(-1)).toEqual(['a', 'b', 'c', 'd']);
+    });
+
+    it('Escape on the canvas clears the selection and keeps focus there', () => {
+      const { calls } = setup({ selectedIds: ['a', 'b'] });
+      board().focus();
+      key(board(), 'Escape');
+      expect(calls.select.at(-1)).toEqual([]);
+    });
+
+    it('arrow keys move every selected item when the focused one is in the selection', () => {
+      const { calls } = setup({ selectedIds: ['a', 'b'] });
+      el('a').focus();
+      key(el('a'), 'ArrowRight', { shiftKey: true });
+      expect(calls.moveBatches.at(-1)).toEqual([{ id: 'a', x: 50, y: 0 }, { id: 'b', x: 350, y: 0 }]);
+      expect(calls.select).toEqual([]); // focusing a member does not collapse the group
+      key(el('a'), 'ArrowDown');
+      expect(calls.moveBatches.at(-1)).toEqual([{ id: 'a', x: 50, y: 10 }, { id: 'b', x: 350, y: 10 }]);
+    });
+
+    it('an arrow key on an item outside the selection moves only that item', () => {
+      const { calls } = setup({ selectedIds: ['a', 'b'] });
+      el('c').focus();
+      key(el('c'), 'ArrowRight');
+      expect(calls.moveBatches.at(-1)).toEqual([{ id: 'c', x: 10, y: 200 }]);
+    });
+
+    it('Delete asks for the whole selection when the focused item is part of it', () => {
+      const { calls } = setup({ selectedIds: ['a', 'b'] });
+      el('a').focus();
+      key(el('a'), 'Delete');
+      expect(calls.delBatches).toEqual([['a', 'b']]);
+      key(el('c'), 'Delete');
+      expect(calls.delBatches.at(-1)).toEqual(['c']);
+    });
+
+    it('Shift+Space starts extending: Tab moves the focus without changing the selection, Space adds or removes', () => {
+      const { calls, props } = setup();
+      el('a').focus();
+      expect(calls.select).toEqual([['a']]);
+      const ev = key(el('a'), ' ', { shiftKey: true });
+      expect(ev.defaultPrevented).toBe(true);
+      expect(props.selectedIds).toEqual(['a']); // the focused item stays selected
+      key(el('a'), 'Tab');
+      expect(document.activeElement).toBe(el('b'));
+      expect(props.selectedIds).toEqual(['a']); // focus alone did not replace it
+      key(el('b'), ' ');
+      expect(props.selectedIds).toEqual(['a', 'b']);
+      key(el('b'), 'Tab');
+      key(el('c'), ' ');
+      expect(props.selectedIds).toEqual(['a', 'b', 'c']);
+      key(el('c'), ' '); // again removes it
+      expect(props.selectedIds).toEqual(['a', 'b']);
+      expect(el('b').getAttribute('aria-label')).toContain('selected');
+    });
+
+    it('Escape ends extending: the next focus selects again', () => {
+      const { props } = setup();
+      el('a').focus();
+      key(el('a'), ' ', { shiftKey: true });
+      key(el('a'), 'Escape');
+      expect(props.selectedIds).toEqual([]);
+      el('b').focus();
+      expect(props.selectedIds).toEqual(['b']);
+    });
+
+    it('a plain Space does nothing outside extend mode', () => {
+      const { calls } = setup();
+      el('a').focus();
+      calls.select.length = 0;
+      expect(key(el('a'), ' ').defaultPrevented).toBe(false);
+      expect(calls.select).toEqual([]);
+    });
+
+    it('shows no resize handles for a group', () => {
+      setup({ selectedIds: ['a', 'b'], onresize: () => {} });
+      expect(document.querySelectorAll('[data-handle]')).toHaveLength(0);
+    });
+
+    it('has one tab stop, on the first selected item', () => {
+      setup({ selectedIds: ['c', 'b'] });
+      expect(items.filter((i) => el(i.id).tabIndex === 0).map((i) => i.id)).toEqual(['c']);
+    });
+  });
+
   describe('resizing', () => {
     const setupResize = (over: Record<string, unknown> = {}) => {
       const sizes: [string, Box, boolean, string][] = [];
       const r = setup({
-        selectedId: 'a',
+        selectedIds: ['a'],
         onresize: (id: string, box: Box, commit: boolean, via: string) => {
           sizes.push([id, box, commit, via]);
           r.props.items = r.props.items.map((i) => (i.id === id ? { ...i, ...box } : i));
@@ -258,12 +457,12 @@ describe('BoardCanvas', () => {
       handle('se').dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 100, clientY: 0, shiftKey: true }));
       expect(a.sizes[0][1]).toEqual({ x: 0, y: 0, width: 200, height: 100 });
       unmount(app!); app = undefined; document.body.innerHTML = '';
-      const b = setupResize({ selectedId: 'd' });
+      const b = setupResize({ selectedIds: ['d'] });
       pointer(handle('e'), 'pointerdown', 0, 0);
       pointer(handle('e'), 'pointermove', 50, 0);
       expect(b.sizes[0][1].width / b.sizes[0][1].height).toBeCloseTo(2);
       unmount(app!); app = undefined; document.body.innerHTML = '';
-      const c = setupResize({ selectedId: 'd', lockImages: false });
+      const c = setupResize({ selectedIds: ['d'], lockImages: false });
       pointer(handle('e'), 'pointerdown', 0, 0);
       pointer(handle('e'), 'pointermove', 50, 0);
       expect(c.sizes[0][1].height).toBe(50);
@@ -282,7 +481,7 @@ describe('BoardCanvas', () => {
     });
 
     it('Alt+arrow at the minimum size reports nothing', () => {
-      const { sizes } = setupResize({ items: [item('s', { width: 40, height: 40 })], selectedId: 's' });
+      const { sizes } = setupResize({ items: [item('s', { width: 40, height: 40 })], selectedIds: ['s'] });
       el('s').focus();
       key(el('s'), 'ArrowLeft', { altKey: true });
       expect(sizes).toEqual([]);

@@ -5,6 +5,7 @@ import type { BoardItem, BoardItemUpdate, BoardLink } from '$lib/types';
 import { reactive } from '$lib/testing/reactive.svelte';
 import BoardInspector from './BoardInspector.svelte';
 import BoardList from './BoardList.svelte';
+import BoardMultiInspector from './BoardMultiInspector.svelte';
 
 const item = (id: string, over: Partial<BoardItem> = {}): BoardItem => ({
   id, board_id: 'b', kind: 'note', x: 10, y: 20, width: 200, height: 160, z: 0, text: id, color: 'yellow', entry_id: null, entry_name: null,
@@ -127,16 +128,75 @@ describe('BoardInspector', () => {
   });
 });
 
+describe('BoardMultiInspector', () => {
+  function multi(selected: BoardItem[], over: Record<string, unknown> = {}) {
+    const log = { color: [] as (string | null)[], clear: 0, req: 0, cancel: 0, confirm: 0 };
+    app = mount(BoardMultiInspector, {
+      target: document.body,
+      props: {
+        items: selected, linkCount: 0, confirmDelete: false, oncolor: (c: string | null) => log.color.push(c), onclear: () => log.clear++,
+        onrequestdelete: () => log.req++, oncanceldelete: () => log.cancel++, onconfirmdelete: () => log.confirm++, ...over
+      }
+    });
+    flushSync();
+    return log;
+  }
+
+  it('shows a count and the names, and sets one colour for all', () => {
+    const log = multi([items[0], items[1], items[3]]);
+    expect(document.querySelector('h2')!.textContent).toBe('3 items selected');
+    expect([...document.querySelectorAll('.names li')].map((l) => l.textContent)).toEqual(['Alpha', 'Beta', 'Delta']);
+    const sel = field('Colour for all');
+    expect(sel.value).toBe('yellow'); // all the same
+    change(sel, 'green');
+    change(sel, '');
+    expect(log.color).toEqual(['green', null]);
+  });
+
+  it('shows "Mixed" when the colours differ, and never reports it as a colour', () => {
+    const log = multi([items[0], item('z', { color: 'blue' })]);
+    const sel = field('Colour for all');
+    expect(sel.value).toBe('mixed');
+    expect([...(sel as unknown as HTMLSelectElement).options].find((o) => o.value === 'mixed')!.disabled).toBe(true);
+    change(sel, 'mixed');
+    expect(log.color).toEqual([]);
+  });
+
+  it('lists the first names and counts the rest', () => {
+    multi(Array.from({ length: 10 }, (_, i) => item(`n${i}`, { text: `Note ${i}` })));
+    expect(document.querySelectorAll('.names li')).toHaveLength(9);
+    expect(document.querySelector('.names li:last-child')!.textContent).toBe('and 2 more');
+  });
+
+  it('asks before deleting, says what goes with them, and can be cancelled', () => {
+    const log = multi([items[0], items[1]], { linkCount: 2 });
+    button('Delete 2 items').click();
+    expect(log.req).toBe(1);
+    unmount(app!); app = undefined; document.body.innerHTML = '';
+    const again = multi([items[0], items[1]], { linkCount: 2, confirmDelete: true });
+    expect(document.querySelector('[role=alert]')!.textContent).toContain('Delete these 2 items and their 2 connections?');
+    button('Yes, delete').click();
+    button('Cancel').click();
+    expect([again.confirm, again.cancel]).toEqual([1, 1]);
+  });
+
+  it('can clear the selection', () => {
+    const log = multi([items[0], items[1]]);
+    button('Clear selection').click();
+    expect(log.clear).toBe(1);
+  });
+});
+
 describe('BoardList', () => {
-  function listSetup(selectedId: string | null = null) {
-    const log = { select: [] as string[], disconnect: [] as string[] };
-    app = mount(BoardList, { target: document.body, props: { items, links, selectedId, onselect: (id: string) => log.select.push(id), ondisconnect: (id: string) => log.disconnect.push(id) } });
+  function listSetup(selectedIds: string[] = []) {
+    const log = { select: [] as string[][], disconnect: [] as string[] };
+    app = mount(BoardList, { target: document.body, props: { items, links, selectedIds, onselectset: (ids: string[]) => log.select.push(ids), ondisconnect: (id: string) => log.disconnect.push(id) } });
     flushSync();
     return log;
   }
 
   it('lists every item in reading order with type, position and connection count', () => {
-    listSetup('b');
+    listSetup(['b']);
     const rows = [...document.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('th,td')].map((c) => c.textContent!.trim().replace(/\s+/g, ' ')));
     expect(rows).toEqual([
       ['Alpha', 'Note', '10, 20', '1', 'Select'],
@@ -151,14 +211,31 @@ describe('BoardList', () => {
   it('selects items and disconnects connections without a pointer', () => {
     const log = listSetup();
     button('Select').click();
-    expect(log.select).toEqual(['a']);
-    expect(document.querySelector('ul li')!.textContent).toContain('Alpha → Beta (rivals)');
+    expect(log.select).toEqual([['a']]);
+    expect(document.querySelector('ul[aria-labelledby=links-h] li')!.textContent).toContain('Alpha → Beta (rivals)');
     button('Disconnect').click();
     expect(log.disconnect).toEqual(['l1']);
   });
 
+  it('"Select items…" has a checkbox per item, Select all and Clear selection', () => {
+    const log = listSetup(['a']);
+    const boxes = [...document.querySelectorAll<HTMLInputElement>('fieldset input[type=checkbox]')];
+    expect(document.querySelector('fieldset legend')!.textContent).toBe('Select items…');
+    expect(boxes.map((b) => b.checked)).toEqual([true, false, false, false]);
+    expect(boxes.map((b) => b.closest('label')!.textContent!.trim())).toEqual(['Alpha (note)', 'Beta (note)', 'Aria (entry card)', 'Delta (note)']);
+    boxes[2].click(); // adds to the selection
+    expect(log.select.at(-1)).toEqual(['a', 'c']);
+    boxes[0].click(); // removes it again
+    expect(log.select.at(-1)).toEqual([]);
+    button('Select all').click();
+    expect(log.select.at(-1)).toEqual(['a', 'b', 'c', 'd']);
+    button('Clear selection').click();
+    expect(log.select.at(-1)).toEqual([]);
+    expect(document.querySelector('fieldset .hint')!.textContent).toContain('1 selected');
+  });
+
   it('has helpful empty states', () => {
-    app = mount(BoardList, { target: document.body, props: { items: [], links: [], selectedId: null, onselect: () => {}, ondisconnect: () => {} } });
+    app = mount(BoardList, { target: document.body, props: { items: [], links: [], selectedIds: [], onselectset: () => {}, ondisconnect: () => {} } });
     flushSync();
     expect(document.body.textContent).toContain('This board is empty');
     expect(document.body.textContent).toContain('Nothing is connected yet');

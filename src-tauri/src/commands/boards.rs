@@ -491,6 +491,27 @@ pub fn delete_item(conn: &Connection, id: &str) -> DbResult<()> {
     Ok(())
 }
 
+/// Deletes several items of one board (and their connectors) in one transaction: all or nothing, so a group delete
+/// never leaves half of the group behind. An id that is not on this board rejects the whole batch.
+pub fn delete_items(conn: &Connection, board_id: &str, ids: &[String]) -> DbResult<()> {
+    board_world(conn, board_id)?;
+    if ids.len() > MAX_BATCH {
+        return Err(DbError::Invalid(format!("At most {MAX_BATCH} items can be deleted at once.")));
+    }
+    let tx = conn.unchecked_transaction()?;
+    for id in ids {
+        let n = tx.execute("DELETE FROM board_items WHERE id=?1 AND board_id=?2", params![id, board_id])?;
+        if n == 0 {
+            return Err(DbError::NotFound(format!("board item {id} on this board")));
+        }
+    }
+    if !ids.is_empty() {
+        touch(&tx, board_id)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------
 // Connectors
 // ---------------------------------------------------------------
