@@ -128,9 +128,11 @@ describe('family page: moving cards', () => {
   it('dragging with the pointer moves the card, saves on release and does not open the page', async () => {
     await open();
     const [x0, y0] = at('m');
+    const view0 = document.querySelector('[role=application] svg')!.getAttribute('viewBox');
     pointer(person('m'), 'pointerdown', 50, 50);
     pointer(person('m'), 'pointermove', 110, 80);
     const [x1, y1] = at('m');
+    expect(document.querySelector('[role=application] svg')!.getAttribute('viewBox')).toBe(view0); // the stage did not pan too
     expect(x1).toBeGreaterThan(x0);
     expect(y1).toBeGreaterThan(y0);
     expect(api.saveViewLayout).not.toHaveBeenCalled();

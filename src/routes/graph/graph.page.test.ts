@@ -107,9 +107,12 @@ describe('graph page: moving nodes', () => {
   it('dragging with the pointer pins the node where it is dropped and saves at once', async () => {
     await open();
     const [x0, y0] = at('a');
+    const view0 = document.querySelector('[role=application] svg')!.getAttribute('viewBox');
+    expect(view0).toBeTruthy();
     pointer(node('a'), 'pointerdown', 100, 100);
     pointer(node('a'), 'pointermove', 160, 130);
     const [x1, y1] = at('a');
+    expect(document.querySelector('[role=application] svg')!.getAttribute('viewBox')).toBe(view0); // the stage did not pan too
     expect(x1).toBeGreaterThan(x0);
     expect(y1).toBeGreaterThan(y0);
     expect(api.saveViewLayout).not.toHaveBeenCalled(); // not while still dragging

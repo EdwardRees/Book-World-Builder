@@ -15,7 +15,7 @@
     routeFamily, standaloneSvg, truncate
   } from '$lib/family';
   import { cssVariable, serializeSvg, svgToPngBase64 } from '$lib/familyExport';
-  import { visibleRect } from '$lib/boards';
+  import { MAX_COORD, clamp, visibleRect } from '$lib/boards';
   import type { Size, View } from '$lib/boards';
   import { createLayoutSaver, createNodeDrag, fitRect, keyMove, moveSentence, positionMap } from '$lib/viewLayout';
   import type { Pos } from '$lib/viewLayout';
@@ -139,7 +139,8 @@
   function placePerson(id: string, x: number, y: number) {
     const p = personById.get(id);
     if (!p) return;
-    const dx = x - p.bx, dy = y - p.by;
+    // the stored offset has the same limits as a position (Rust rejects the whole save otherwise)
+    const dx = clamp(x - p.bx, -MAX_COORD, MAX_COORD), dy = clamp(y - p.by, -MAX_COORD, MAX_COORD);
     const next = new Map(offsets);
     if (dx || dy) next.set(id, { x: dx, y: dy }); else next.delete(id);
     offsets = next;
