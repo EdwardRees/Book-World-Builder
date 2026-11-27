@@ -9,6 +9,8 @@
   import ThemePicker from '$lib/components/ThemePicker.svelte';
   import SettingsMenu from '$lib/components/SettingsMenu.svelte';
   import BookSwitcher from '$lib/components/BookSwitcher.svelte';
+  import SideNav from '$lib/components/SideNav.svelte';
+  import { NAV, locate } from '$lib/nav';
 
   let { children } = $props();
 
@@ -18,7 +20,22 @@
     untrack(() => void bookStyle.load(id));
   });
 
+  const here = $derived(locate(page.url.pathname));
+  // Narrow windows show the page list as a sheet; it is closed unless opened, and closes on navigation.
+  let narrow = $state(false);
+  let sheetOpen = $state(false);
+  const listOpen = $derived(narrow ? sheetOpen : !settings.navCollapsed);
+  function setListOpen(v: boolean) {
+    if (narrow) sheetOpen = v;
+    else void settings.setNavCollapsed(!v);
+  }
+  $effect(() => { page.url.pathname; untrack(() => (sheetOpen = false)); });
+
   onMount(() => {
+    const mq = window.matchMedia('(max-width: 639px)');
+    narrow = mq.matches;
+    const onMq = () => { narrow = mq.matches; sheetOpen = false; };
+    mq.addEventListener('change', onMq);
     themeStore.applyCached();
     void themeStore.load();
     void settings.load();
@@ -26,7 +43,11 @@
     const onHide = () => void manuscript.flush();
     window.addEventListener('beforeunload', onHide);
     window.addEventListener('blur', onHide);
-    return () => { window.removeEventListener('beforeunload', onHide); window.removeEventListener('blur', onHide); };
+    return () => {
+      mq.removeEventListener('change', onMq);
+      window.removeEventListener('beforeunload', onHide);
+      window.removeEventListener('blur', onHide);
+    };
   });
 </script>
 
@@ -37,24 +58,6 @@
   <header>
     <BookSwitcher books={manuscript.books} activeId={manuscript.book?.book_id ?? null}
                   fallbackTitle={manuscript.book?.title ?? 'WorldForge'} onselect={(id) => void manuscript.switchBook(id)} />
-    <nav aria-label="Main"><a href="/home" aria-current={page.url.pathname.startsWith('/home') ? 'page' : undefined}>Home</a>
-      <a href="/write" aria-current={page.url.pathname.startsWith('/write') ? 'page' : undefined}>Write</a>
-      <a href="/read" aria-current={page.url.pathname.startsWith('/read') ? 'page' : undefined}>Read</a>
-      <a href="/world" aria-current={page.url.pathname.startsWith('/world') ? 'page' : undefined}>World</a>
-      <a href="/wiki" aria-current={page.url.pathname.startsWith('/wiki') ? 'page' : undefined}>Wiki</a>
-      <a href="/atlas" aria-current={page.url.pathname.startsWith('/atlas') ? 'page' : undefined}>Atlas</a>
-      <a href="/boards" aria-current={page.url.pathname.startsWith('/boards') ? 'page' : undefined}>Boards</a>
-      <a href="/timeline" aria-current={page.url.pathname.startsWith('/timeline') ? 'page' : undefined}>Timeline</a>
-      <a href="/glossary" aria-current={page.url.pathname.startsWith('/glossary') ? 'page' : undefined}>Glossary</a>
-      <a href="/bible" aria-current={page.url.pathname.startsWith('/bible') ? 'page' : undefined}>Bible</a>
-      <a href="/lens" aria-current={page.url.pathname.startsWith('/lens') ? 'page' : undefined}>Lens</a>
-      <a href="/graph" aria-current={page.url.pathname.startsWith('/graph') ? 'page' : undefined}>Graph</a>
-      <a href="/family" aria-current={page.url.pathname.startsWith('/family') ? 'page' : undefined}>Family</a>
-      <a href="/audit" aria-current={page.url.pathname.startsWith('/audit') ? 'page' : undefined}>Audit</a>
-      <a href="/progress" aria-current={page.url.pathname.startsWith('/progress') ? 'page' : undefined}>Progress</a>
-      <a href="/import" aria-current={page.url.pathname.startsWith('/import') ? 'page' : undefined}>Import</a>
-      <a href="/export" aria-current={page.url.pathname.startsWith('/export') ? 'page' : undefined}>Export</a>
-      <a href="/backup" aria-current={page.url.pathname.startsWith('/backup') ? 'page' : undefined}>Backup</a></nav>
     <span class="grow"></span>
     <span class="status" aria-live="polite">
       {manuscript.saveState === 'saved' ? 'Saved' : manuscript.saveState === 'error' ? 'Save failed' : 'Saving…'}
@@ -63,17 +66,20 @@
     <SettingsMenu />
   </header>
   {#if manuscript.error}<div class="err" role="alert">{manuscript.error}</div>{/if}
-  <div class="body">{@render children()}</div>
+  <div class="shell">
+    <SideNav areas={NAV} activeAreaId={here?.area.id ?? null} activeHref={here?.page.href ?? null}
+             open={listOpen} {narrow} onopenchange={setListOpen} onnavigate={() => { if (narrow) sheetOpen = false; }} />
+    <div class="body">{@render children()}</div>
+  </div>
 </div>
 {/if}
 
 <style>
   .app { display: flex; flex-direction: column; height: 100vh; }
-  header { display: flex; align-items: center; gap: 1rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--border); background: var(--surface); }
-  nav a { color: var(--fg); text-decoration: none; padding: 0.25rem 0.5rem; border-radius: 4px; }
-  nav a[aria-current] { background: var(--accent-soft); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--border); background: var(--surface); }
   .grow { flex: 1; }
   .status { font-size: 0.8rem; color: var(--muted); }
   .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; }
-  .body { flex: 1; min-height: 0; display: flex; }
+  .shell { flex: 1; min-height: 0; display: flex; }
+  .body { flex: 1; min-height: 0; min-width: 0; display: flex; }
 </style>
