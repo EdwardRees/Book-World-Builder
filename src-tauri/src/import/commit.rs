@@ -11,6 +11,15 @@ pub struct ImportChapter {
     pub title: String,
     pub confidence: Option<f64>,
     pub content: Value,
+    /// Author notes (from imported comments), a TipTap `doc`.
+    #[serde(default)]
+    pub notes: Option<Value>,
+}
+
+/// True when a picture placeholder (`importKey`) was never turned into a stored asset.
+fn unresolved_image(n: &Value) -> bool {
+    n.pointer("/attrs/importKey").is_some()
+        || n.get("content").and_then(Value::as_array).is_some_and(|c| c.iter().any(unresolved_image))
 }
 
 const KINDS: &[&str] = &["front_matter", "part", "prologue", "introduction", "chapter", "epilogue", "back_matter"];
@@ -38,6 +47,14 @@ pub fn commit_import(
         }
         if c.content.get("type").and_then(Value::as_str) != Some("doc") {
             return Err(DbError::Invalid("chapter content must be a TipTap 'doc'".into()));
+        }
+        if let Some(n) = &c.notes {
+            if !n.is_null() && n.get("type").and_then(Value::as_str) != Some("doc") {
+                return Err(DbError::Invalid("chapter notes must be a TipTap 'doc'".into()));
+            }
+        }
+        if unresolved_image(&c.content) {
+            return Err(DbError::Invalid("an imported picture was not stored; run the preview again".into()));
         }
     }
     let tx = conn.unchecked_transaction()?;
@@ -70,12 +87,16 @@ pub fn commit_import(
         let cid = new_id();
         new_ids.push(cid.clone());
         let plain = extract_plain_text(&c.content);
+        let notes = match &c.notes {
+            Some(n) if !n.is_null() => n.to_string(),
+            _ => "{}".to_string(),
+        };
         tx.execute(
             "INSERT INTO chapters (id, book_id, position, kind, number_label, title, content, plain_text, word_count,
-                                   import_id, import_confidence, created_at, updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)",
+                                   import_id, import_confidence, created_at, updated_at, notes)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12,?13)",
             params![cid, book_id, pos, c.kind, c.number_label, c.title, c.content.to_string(), plain,
-                    count_words(&plain), import_id, c.confidence, ts],
+                    count_words(&plain), import_id, c.confidence, ts, notes],
         )?;
     }
     let world_id = crate::mentions::world_of_book(&tx, book_id)?;
@@ -95,6 +116,7 @@ mod tests {
         ImportChapter {
             kind: kind.into(), number_label: label.map(Into::into), title: title.into(), confidence: Some(0.9),
             content: json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]}),
+            notes: None,
         }
     }
 

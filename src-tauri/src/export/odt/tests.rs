@@ -594,7 +594,8 @@ fn round_trip_with_everything_switched_on() {
     let base = imported(&f.odt(&bare()));
     for opts in [ExportOptions { toc: true, ..Default::default() }, ExportOptions { toc: true, ..book_opts() }, ExportOptions { layout: "clean".into(), title_page: true, ..Default::default() }] {
         let prev = imported(&f.odt(&opts));
-        let chapters = |p: &ImportPreview| chapter_list(p).into_iter().filter(|c| c.0 != "front_matter").collect::<Vec<_>>();
+        // "About the author" matter now comes back as its own back-matter item, so it is set aside here too
+        let chapters = |p: &ImportPreview| chapter_list(p).into_iter().filter(|c| c.0 != "front_matter" && c.0 != "back_matter").collect::<Vec<_>>();
         assert_eq!(chapters(&prev), chapters(&base), "{}", opts.layout);
         let last = prev.chapters.iter().find(|c| c.title == "Pictures").unwrap();
         assert!(extract_plain_text(&last.content).contains("After the picture."));
@@ -650,4 +651,13 @@ fn write_sample_odt_for_manual_checks() {
     sample_book(&f);
     update_book_style_title(&f);
     std::fs::write(out, f.odt(&ExportOptions { toc: true, ..Default::default() })).unwrap();
+}
+
+#[test]
+fn odt_round_trip_keeps_numbered_lists_scene_breaks_images_and_notes() {
+    let f = fx();
+    super::super::tests::rich_round_trip_book(&f);
+    let bytes = f.odt(&ExportOptions { notes: "comments".into(), ..bare() });
+    let prev = preview_from_bytes("rt.odt", &bytes).unwrap();
+    super::super::tests::assert_rich_round_trip(&prev);
 }

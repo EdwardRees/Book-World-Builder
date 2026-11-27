@@ -30,11 +30,19 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(async () => '/tmp/m.do
 import Page from './+page.svelte';
 
 let app: ReturnType<typeof mount> | undefined;
+const counts = { tables: 0, notes: 0, images: 0, images_missing_alt: 0, images_skipped: 0, comments: 0, blank_breaks: 0 };
+const doc = (...blocks: unknown[]) => ({ type: 'doc', content: blocks });
+const para = (t: string) => ({ type: 'paragraph', content: [{ type: 'text', text: t }] });
+const proposed = (over: Record<string, unknown> = {}) => ({
+  kind: 'chapter', number_label: '1', title: 'One', confidence: 1, needs_review: false, word_count: 2, content: doc(para('a b')),
+  reason: 'Heading 1 + text pattern "Chapter 1. One"', flags: [], suggest_skip: false, counts, notes: null, ...over
+});
+const previewOf = (chapters: unknown[], over: Record<string, unknown> = {}) => ({
+  source_name: 'm.docx', format: 'docx', tracked_changes_found: false, split_note: 'Chapters split at Heading 1 (1 found).', skipped_images: [], chapters, ...over
+});
+
 beforeEach(() => {
-  api.previewImport.mockResolvedValue({
-    source_name: 'm.docx', format: 'docx', tracked_changes_found: false,
-    chapters: [{ kind: 'chapter', number_label: '1', title: 'One', confidence: 1, needs_review: false, word_count: 2, content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a b' }] }] } }]
-  });
+  api.previewImport.mockResolvedValue(previewOf([proposed()]));
   for (const f of [api.commitImport, api.listChapters, store.manuscript.open, store.manuscript.switchBook, store.manuscript.refreshBooks, goto]) f.mockClear();
   store.manuscript.book = { book_id: 'b1', title: 'Book 1', world_id: 'w' };
   store.manuscript.books = [mkBook(1), mkBook(2), mkBook(3)];
@@ -90,5 +98,130 @@ describe('import target book', () => {
     await reviewScreen();
     expect(document.querySelector('.target')).toBeNull();
     expect(button('Add 1 chapters').textContent).toContain('“Book 1”');
+  });
+});
+
+const texts = (sel: string) => [...document.querySelectorAll(sel)].map((e) => e.textContent!.replace(/\s+/g, ' ').trim());
+
+describe('detection results on the review screen', () => {
+  it('asks for the preview in the world of the target book', async () => {
+    await reviewScreen();
+    expect(api.previewImport).toHaveBeenCalledWith('/tmp/m.docx', 'w');
+  });
+
+  it('shows the split note and, for every item, why it starts there', async () => {
+    api.previewImport.mockResolvedValue(previewOf([
+      proposed(),
+      proposed({ number_label: null, title: 'Interlude', reason: 'Heading 1 + text pattern "Interlude"' })
+    ]));
+    await reviewScreen();
+    expect(texts('[data-testid="split-note"]')).toEqual(['Chapters split at Heading 1 (1 found).']);
+    expect(texts('[data-testid="reason"]')).toEqual(['Starts here: Heading 1 + text pattern "Chapter 1. One"', 'Starts here: Heading 1 + text pattern "Interlude"']);
+  });
+
+  it('shows length findings and counts them as items to check', async () => {
+    api.previewImport.mockResolvedValue(previewOf([
+      proposed({ flags: [{ code: 'short', message: 'Very short (12 words).' }] }),
+      proposed({ title: 'Two' })
+    ]));
+    await reviewScreen();
+    expect(texts('.flagline')).toEqual(['Check: Very short (12 words).']);
+    expect(document.querySelector('.warn')!.textContent).toContain('1 to check');
+    expect(document.querySelectorAll('li.flag')).toHaveLength(1);
+  });
+
+  it('reports tables, notes, comments and images per item and in total', async () => {
+    api.previewImport.mockResolvedValue(previewOf([
+      proposed({
+        counts: { ...counts, tables: 1, notes: 2, comments: 3, images: 2, images_skipped: 1 },
+        content: doc(para('a b'), { type: 'image', attrs: { assetId: 'x', alt: 'A map' } }, { type: 'image', attrs: { assetId: 'y', alt: '' } })
+      })
+    ], { skipped_images: ['b.emf: EMF pictures are not supported (use PNG, JPEG, GIF or WebP)'] }));
+    await reviewScreen();
+    const item = texts('.counts li');
+    expect(item).toContain('2 images, 1 without alt text');
+    expect(item).toContain('1 image not imported');
+    expect(item.some((t) => t.startsWith('1 table'))).toBe(true);
+    expect(item.some((t) => t.startsWith('2 footnotes/endnotes'))).toBe(true);
+    expect(item.some((t) => t.startsWith('3 comments'))).toBe(true);
+    const found = texts('.found li');
+    expect(found).toHaveLength(4);
+    expect(found[0]).toContain('2 images imported');
+    // the alt-text warning matches the export gate
+    expect(document.querySelector('[data-testid="alt-warning"]')!.textContent).toContain('1 image has no alt text');
+    expect(document.querySelector('[data-testid="skipped-images"]')!.textContent).toContain('EMF pictures are not supported');
+  });
+
+  it('has no alt-text warning when every image has alt text', async () => {
+    api.previewImport.mockResolvedValue(previewOf([proposed({ content: doc(para('a'), { type: 'image', attrs: { assetId: 'x', alt: 'ok' } }) })]));
+    await reviewScreen();
+    expect(document.querySelector('[data-testid="alt-warning"]')).toBeNull();
+  });
+});
+
+describe('front matter and skipped items', () => {
+  const withFront = () => previewOf([
+    proposed({ kind: 'front_matter', number_label: null, title: 'Contents', confidence: 0.5, reason: 'Contents list', suggest_skip: true, flags: [{ code: 'skip', message: 'Looks like front matter.' }] }),
+    proposed({ kind: 'front_matter', number_label: null, title: 'Dedication', confidence: 0.5, needs_review: true, reason: 'Dedication' }),
+    proposed()
+  ]);
+
+  it('leaves suggested skips unticked and does not count them as problems', async () => {
+    api.previewImport.mockResolvedValue(withFront());
+    await reviewScreen();
+    const boxes = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(boxes.map((b) => b.checked)).toEqual([false, true, true]);
+    expect(boxes[0].getAttribute('aria-label')).toBe('Import “Contents”');
+    expect(texts('.flagline')).toEqual(['Left out by default: Looks like front matter.']);
+    expect(button('Add 2 chapters')).toBeTruthy();
+    expect(document.querySelector('.commit .hint')!.textContent).toContain('1 item is left out');
+    expect(document.querySelector('.warn')!.textContent).toContain('1 to check'); // only the dedication
+  });
+
+  it('commits only the ticked items, with their author notes', async () => {
+    const notes = doc(para('On “x”: Fix this. (Ed)'));
+    api.previewImport.mockResolvedValue(previewOf([
+      proposed({ kind: 'front_matter', number_label: null, title: 'Contents', suggest_skip: true, flags: [] }),
+      proposed({ notes })
+    ]));
+    await reviewScreen();
+    button('Add 1 chapters').click();
+    await settle();
+    const call = api.commitImport.mock.calls[0] as unknown as [{ chapters: { title: string; notes: unknown }[] }];
+    expect(call[0].chapters.map((c) => c.title)).toEqual(['One']);
+    expect(call[0].chapters[0].notes).toEqual(notes);
+  });
+
+  it('can bring a skipped item in with the keyboard-operable checkbox, and cannot commit with nothing ticked', async () => {
+    api.previewImport.mockResolvedValue(previewOf([proposed({ kind: 'front_matter', number_label: null, title: 'Contents', suggest_skip: true })]));
+    await reviewScreen();
+    expect((button('Add 0 chapters') as HTMLButtonElement).disabled).toBe(true);
+    const box = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    box.click();
+    await settle();
+    expect(box.checked).toBe(true);
+    expect((button('Add 1 chapters') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('offers part as a kind and every control is a native button, select, input or checkbox', async () => {
+    api.previewImport.mockResolvedValue(previewOf([proposed({ kind: 'part', title: 'Part One' })]));
+    await reviewScreen();
+    const kinds = [...document.querySelectorAll<HTMLOptionElement>('select[aria-label="Kind"] option')].map((o) => o.value);
+    expect(kinds).toContain('part');
+    const roles = [...document.querySelectorAll('[onclick], [role="button"]')].filter((e) => !['BUTTON', 'A', 'INPUT', 'SELECT', 'SUMMARY'].includes(e.tagName));
+    expect(roles).toEqual([]);
+  });
+
+  it('shows the pictures in the block list and keeps comment-derived notes out of the text', async () => {
+    api.previewImport.mockResolvedValue(previewOf([proposed({
+      content: doc(para('first'), { type: 'image', attrs: { assetId: 'x', alt: '' } }, para('last')),
+      notes: doc(para('On “first”: Tighten. (Ed)'))
+    })]));
+    await reviewScreen();
+    button('Show text / split').click();
+    await settle();
+    expect(texts('.blocks .txt')).toEqual(['first', '[Image, no alt text]', 'last']);
+    expect(document.querySelector('.blocks')!.textContent).not.toContain('Tighten');
+    expect(document.body.textContent).toContain('Author notes that will be created from comments');
   });
 });

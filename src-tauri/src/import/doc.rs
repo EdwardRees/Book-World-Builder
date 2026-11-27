@@ -1,0 +1,340 @@
+//! Paragraphs -> TipTap JSON, plus the review counts for what the paragraphs held.
+//!
+//! The editor schema has no table, footnote or comment node, so: table rows become one paragraph
+//! each (cells joined with " | "), footnotes and endnotes become `[n]` markers with a numbered
+//! "Notes" list at the end of the chapter, and comments become author notes (never body text).
+
+use super::*;
+use serde_json::json;
+
+pub struct BuildCtx<'a> {
+    pub images: &'a [ParsedImage],
+    pub notes: &'a [Note],
+    pub comments: &'a [Comment],
+    /// The heading level that starts chapters; sub-headings are remapped relative to it.
+    pub heading_base: u8,
+    /// Treat a lone blank paragraph between two body paragraphs as a scene break.
+    pub blank_breaks: bool,
+}
+
+pub struct Built {
+    pub doc: Value,
+    /// Author notes from comments, a TipTap `doc`.
+    pub notes: Option<Value>,
+    pub counts: Counts,
+}
+
+fn run_nodes(runs: &[Run]) -> Vec<Value> {
+    let mut out = vec![];
+    for r in runs {
+        let mut marks = vec![];
+        if r.bold { marks.push(json!({"type":"bold"})); }
+        if r.italic { marks.push(json!({"type":"italic"})); }
+        if r.underline { marks.push(json!({"type":"underline"})); }
+        if r.small_caps { marks.push(json!({"type":"smallCaps"})); }
+        for (i, piece) in r.text.split('\n').enumerate() {
+            if i > 0 {
+                out.push(json!({"type":"hardBreak"}));
+            }
+            if !piece.is_empty() {
+                let mut n = json!({"type":"text","text":piece});
+                if !marks.is_empty() {
+                    n["marks"] = Value::Array(marks.clone());
+                }
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+fn heading_level(n: u8, base: u8) -> u8 {
+    if n <= base.saturating_add(1) { 2 } else { 3 }
+}
+
+fn excerpt(text: &str) -> String {
+    let t: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() > 60 {
+        format!("{}…", t.chars().take(60).collect::<String>().trim_end())
+    } else {
+        t
+    }
+}
+
+struct ListItem {
+    level: u8,
+    ordered: bool,
+    start: i64,
+    id: String,
+    blocks: Vec<Value>,
+}
+
+fn nest_lists(items: &[ListItem], i: &mut usize, level: u8) -> Vec<Value> {
+    struct Cur { ordered: bool, start: i64, id: String, li: Vec<Value> }
+    fn close(cur: Option<Cur>, lists: &mut Vec<Value>) {
+        if let Some(c) = cur {
+            lists.push(if c.ordered {
+                json!({"type":"orderedList","attrs":{"start":c.start},"content":c.li})
+            } else {
+                json!({"type":"bulletList","content":c.li})
+            });
+        }
+    }
+    let mut lists = vec![];
+    let mut cur: Option<Cur> = None;
+    while *i < items.len() && items[*i].level >= level {
+        let it = &items[*i];
+        if it.level > level {
+            let sub = nest_lists(items, i, level + 1);
+            let c = cur.get_or_insert_with(|| Cur { ordered: it.ordered, start: it.start, id: it.id.clone(), li: vec![] });
+            match c.li.last_mut().and_then(|l| l["content"].as_array_mut()) {
+                Some(content) => content.extend(sub),
+                None => {
+                    let mut content = vec![json!({"type":"paragraph"})];
+                    content.extend(sub);
+                    c.li.push(json!({"type":"listItem","content":content}));
+                }
+            }
+            continue;
+        }
+        let same = cur.as_ref().is_some_and(|c| c.ordered == it.ordered && (!it.ordered || c.id == it.id));
+        if !same {
+            close(cur.take(), &mut lists);
+            cur = Some(Cur { ordered: it.ordered, start: it.start, id: it.id.clone(), li: vec![] });
+        }
+        if let Some(c) = cur.as_mut() {
+            c.li.push(json!({"type":"listItem","content":it.blocks.clone()}));
+        }
+        *i += 1;
+    }
+    close(cur, &mut lists);
+    lists
+}
+
+struct Builder<'a> {
+    ctx: &'a BuildCtx<'a>,
+    blocks: Vec<Value>,
+    items: Vec<ListItem>,
+    counts: Counts,
+    note_order: Vec<usize>,
+    comment_notes: Vec<(String, usize)>,
+    seen_comments: Vec<usize>,
+}
+
+impl<'a> Builder<'a> {
+    fn flush_list(&mut self) {
+        if self.items.is_empty() {
+            return;
+        }
+        let items = std::mem::take(&mut self.items);
+        // a level can only be one deeper than the item before it
+        let mut prev: i32 = -1;
+        let items: Vec<ListItem> = items
+            .into_iter()
+            .map(|mut it| {
+                it.level = (it.level as i32).min(prev + 1).max(0) as u8;
+                prev = it.level as i32;
+                it
+            })
+            .collect();
+        let mut i = 0;
+        while i < items.len() {
+            let lists = nest_lists(&items, &mut i, 0);
+            self.blocks.extend(lists);
+        }
+    }
+
+    fn note_no(&mut self, idx: usize) -> usize {
+        match self.note_order.iter().position(|n| *n == idx) {
+            Some(p) => p + 1,
+            None => {
+                self.note_order.push(idx);
+                self.note_order.len()
+            }
+        }
+    }
+
+    fn image_node(&mut self, idx: usize, use_alt: Option<&str>) -> Option<Value> {
+        let img = self.ctx.images.get(idx)?;
+        if img.skipped.is_some() {
+            self.counts.images_skipped += 1;
+            return None;
+        }
+        let alt = use_alt.map(str::trim).filter(|a| !a.is_empty()).unwrap_or(img.alt.trim()).to_string();
+        self.counts.images += 1;
+        if alt.is_empty() {
+            self.counts.images_missing_alt += 1;
+        }
+        Some(json!({"type":"image","attrs":{"assetId":null,"alt":alt,"caption":"","importKey":img.sha}}))
+    }
+
+    /// Splits a paragraph around its pictures. `wrap` turns inline nodes into the paragraph-level block.
+    fn inline_blocks(&mut self, p: &Para, wrap: &dyn Fn(Vec<Value>) -> Value) -> Vec<Value> {
+        let mut out = vec![];
+        let mut cur: Vec<Run> = vec![];
+        let mut emitted_image = false;
+        let mut saw_image = false;
+        for r in &p.runs {
+            if let Some(idx) = r.image {
+                saw_image = true;
+                if cur.iter().any(|c| !c.text.trim().is_empty()) {
+                    out.push(wrap(run_nodes(&std::mem::take(&mut cur))));
+                }
+                cur.clear();
+                if let Some(n) = self.image_node(idx, r.alt.as_deref()) {
+                    out.push(n);
+                    emitted_image = true;
+                }
+            } else if let Some(idx) = r.note {
+                if idx < self.ctx.notes.len() {
+                    let k = self.note_no(idx);
+                    cur.push(Run { text: format!("[{k}]"), ..Default::default() });
+                }
+            } else {
+                cur.push(r.clone());
+            }
+        }
+        if cur.iter().any(|c| !c.text.trim().is_empty()) || (!emitted_image && !saw_image) {
+            out.push(wrap(run_nodes(&cur)));
+        }
+        out
+    }
+
+    fn note_comments(&mut self, p: &Para) {
+        let ex = excerpt(&p.text());
+        self.add_comments(&p.comments, &ex);
+    }
+
+    fn add_comments(&mut self, ids: &[usize], ex: &str) {
+        for &ci in ids {
+            if self.seen_comments.contains(&ci) {
+                continue;
+            }
+            self.seen_comments.push(ci);
+            if let Some(c) = self.ctx.comments.get(ci) {
+                if !c.text.trim().is_empty() {
+                    let anchor = if ex.is_empty() { "an image or blank line".to_string() } else { format!("“{ex}”") };
+                    let who = if c.author.trim().is_empty() { String::new() } else { format!(" ({})", c.author.trim()) };
+                    self.comment_notes.push((format!("On {anchor}: {}{who}", c.text.trim()), ci));
+                }
+            }
+        }
+    }
+}
+
+/// Builds a TipTap doc. Empty spacing paragraphs collapse; consecutive list items group into lists.
+/// `extra_comments` are comments anchored on paragraphs the caller consumed (a chapter heading).
+pub fn build(paras: &[Para], ctx: &BuildCtx, extra_comments: Vec<(usize, String)>) -> Built {
+    let mut b = Builder { ctx, blocks: vec![], items: vec![], counts: Counts::default(), note_order: vec![], comment_notes: vec![], seen_comments: vec![] };
+    for (ci, ex) in &extra_comments {
+        b.add_comments(&[*ci], ex);
+    }
+    let mut last_body = false; // the last non-blank paragraph was plain body text
+    let mut blank_pending = false;
+    for p in paras {
+        b.note_comments(p);
+        if p.is_blank() {
+            blank_pending = true;
+            continue;
+        }
+        let was_blank = std::mem::replace(&mut blank_pending, false);
+        let is_body = matches!(p.kind, ParaKind::Normal) && !p.is_break();
+        if ctx.blank_breaks && was_blank && last_body && is_body {
+            b.flush_list();
+            b.blocks.push(json!({"type":"sceneBreak","attrs":{"style":"default"}}));
+            b.counts.blank_breaks += 1;
+        }
+        last_body = is_body;
+        if p.is_break() {
+            b.flush_list();
+            b.blocks.push(scene_break_node(p, ctx));
+            continue;
+        }
+        match p.kind {
+            ParaKind::ListItem => {
+                let mut blocks = b.inline_blocks(p, &|n| json!({"type":"paragraph","content":n}));
+                if blocks.first().is_none_or(|f| f["type"] != "paragraph") {
+                    blocks.insert(0, json!({"type":"paragraph"}));
+                }
+                let li = p.list.clone().unwrap_or(ListInfo { ordered: false, level: 0, id: String::new(), start: 1 });
+                b.items.push(ListItem { level: li.level, ordered: li.ordered, start: li.start, id: li.id, blocks });
+            }
+            ParaKind::Heading(n) => {
+                b.flush_list();
+                let level = heading_level(n, ctx.heading_base);
+                let blocks = b.inline_blocks(p, &|n| json!({"type":"heading","attrs":{"level":level},"content":n}));
+                b.blocks.extend(blocks);
+            }
+            ParaKind::TableRow | ParaKind::Normal => {
+                b.flush_list();
+                if p.table_start {
+                    b.counts.tables += 1;
+                }
+                let blocks = b.inline_blocks(p, &|n| json!({"type":"paragraph","content":n}));
+                b.blocks.extend(blocks);
+            }
+        }
+    }
+    b.flush_list();
+    if !b.note_order.is_empty() {
+        let order = b.note_order.clone();
+        let items: Vec<Value> = order
+            .iter()
+            .filter_map(|&i| ctx.notes.get(i))
+            .map(|n| json!({"type":"listItem","content":[{"type":"paragraph","content":run_nodes(&n.runs)}]}))
+            .collect();
+        b.counts.notes = items.len();
+        b.blocks.push(json!({"type":"heading","attrs":{"level":3},"content":[{"type":"text","text":"Notes"}]}));
+        b.blocks.push(json!({"type":"orderedList","attrs":{"start":1},"content":items}));
+    }
+    if b.blocks.is_empty() {
+        b.blocks.push(json!({"type":"paragraph"}));
+    }
+    let notes = if b.comment_notes.is_empty() {
+        None
+    } else {
+        b.counts.comments = b.comment_notes.len();
+        let paras: Vec<Value> = b.comment_notes.iter().map(|(t, _)| json!({"type":"paragraph","content":[{"type":"text","text":t}]})).collect();
+        Some(json!({"type":"doc","content":paras}))
+    };
+    Built { doc: json!({"type":"doc","content":b.blocks}), notes, counts: b.counts }
+}
+
+fn scene_break_node(p: &Para, ctx: &BuildCtx) -> Value {
+    if let Some(img) = p.runs.iter().find_map(|r| r.image).and_then(|i| ctx.images.get(i)).filter(|i| i.skipped.is_none()) {
+        return json!({"type":"sceneBreak","attrs":{"style":"asset","assetId":null,"importKey":img.sha}});
+    }
+    let style = if p.text().contains('❦') { "fleuron" } else { "default" };
+    json!({"type":"sceneBreak","attrs":{"style":style}})
+}
+
+/// True when blank paragraphs are rare enough that a lone one between body paragraphs is a scene break.
+pub fn blank_lines_are_breaks(paras: &[Para]) -> bool {
+    let body = |p: &Para| matches!(p.kind, ParaKind::Normal) && !p.is_blank() && !p.is_break();
+    let (mut between, mut other_blank, mut nonblank) = (0usize, 0usize, 0usize);
+    let mut i = 0;
+    while i < paras.len() {
+        if paras[i].is_blank() {
+            let start = i;
+            while i < paras.len() && paras[i].is_blank() {
+                i += 1;
+            }
+            let prev_body = start > 0 && body(&paras[start - 1]);
+            let next_body = i < paras.len() && body(&paras[i]);
+            if prev_body && next_body {
+                between += 1;
+            } else {
+                other_blank += i - start;
+            }
+        } else {
+            nonblank += 1;
+            i += 1;
+        }
+    }
+    let _ = other_blank;
+    between >= 1 && between * 12 <= nonblank
+}
+
+pub fn doc_word_count(doc: &Value) -> i64 {
+    crate::commands::chapters::count_words(&crate::commands::chapters::extract_plain_text(doc))
+}

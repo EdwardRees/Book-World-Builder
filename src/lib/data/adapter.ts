@@ -62,8 +62,11 @@ export interface DataAdapter {
   createManualRevision(id: string): Promise<void>;
   listRevisions(chapterId: string): Promise<Revision[]>;
   restoreRevision(revisionId: string): Promise<Chapter>;
-  /** Parses a .docx/.odt on disk and proposes chapters. Desktop only. */
-  previewImport(path: string): Promise<ImportPreview>;
+  /**
+   * Parses a .docx/.odt on disk and proposes chapters. Desktop only. Pictures in the file are stored as
+   * assets of `worldId` here, so the preview already refers to them by id.
+   */
+  previewImport(path: string, worldId: string): Promise<ImportPreview>;
   commitImport(args: {
     bookId: string; sourceName: string; format: 'docx' | 'odt'; trackedChangesFound: boolean; chapters: ImportChapterInput[];
   }): Promise<ChapterSummary[]>;

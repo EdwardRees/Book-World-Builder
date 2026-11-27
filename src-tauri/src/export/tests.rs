@@ -592,9 +592,11 @@ fn chapter_number_formats_read_digits_words_and_roman_labels() {
     // Word, roman and digit headings are still read back as numbered chapters by the importer.
     set_style(&f, json!({"chapter": {"number_format": "word"}, "matter": {"title_page": false}}));
     let prev = preview_from_bytes("a.docx", &f.export(&book_opts())).unwrap();
-    // (the odd "5B" label is not a pattern the importer knows, so it folds into the chapter before it)
-    assert_eq!(prev.chapters.len(), 3);
+    // The odd "5B" label is not a number pattern the importer knows. It is still a Heading 1, the same level
+    // as the three numbered chapters, so it is split off as an un-numbered chapter and its reason says why.
+    assert_eq!(prev.chapters.len(), 4);
     assert!(prev.chapters.iter().take(3).all(|c| c.kind == "chapter" && c.number_label.is_some()), "{:?}", prev.chapters.iter().map(|c| (&c.kind, &c.number_label)).collect::<Vec<_>>());
+    assert_eq!((prev.chapters[3].number_label.as_deref(), prev.chapters[3].title.as_str(), prev.chapters[3].reason.as_str()), (None, "Chapter 5B. Odd", "Heading 1"));
 }
 
 #[test]
@@ -634,4 +636,70 @@ fn front_and_back_matter_follow_the_fixed_order_and_are_not_chapters() {
     set_style(&f, json!({"matter": {"dedication": {"include": false}, "epigraph": {"text": "  "}}}));
     let d = part(&f.export(&book_opts()), "word/document.xml").unwrap();
     assert!(!d.contains("For Mira") && !d.contains("All rivers"));
+}
+
+/// A two-chapter book with every construct the importer is expected to recognise on the way back:
+/// an ordered list starting at 3, a nested bullet list, all three scene-break styles, an image with alt
+/// text and a chapter note. Shared by the DOCX and ODT round-trip tests.
+pub(super) fn rich_round_trip_book(f: &Fx) {
+    let pic = f.image("pic.png", "");
+    let orn = f.image("orn.png", "");
+    let li = |t: &str| json!({"type":"listItem","content":[p(vec![text(t)])]});
+    f.add("chapter", Some("1"), "Lists and breaks", doc(vec![
+        p(vec![text("Before the lists.")]),
+        json!({"type":"orderedList","attrs":{"start":3},"content":[li("third"), li("fourth")]}),
+        json!({"type":"bulletList","content":[li("a bullet"), json!({"type":"listItem","content":[p(vec![text("parent")]), json!({"type":"bulletList","content":[li("nested")]})]})]}),
+        p(vec![text("Between.")]),
+        json!({"type":"orderedList","attrs":{"start":1},"content":[li("restart one")]}),
+        json!({"type":"sceneBreak","attrs":{"style":"fleuron"}}),
+        p(vec![text("After the fleuron.")]),
+        json!({"type":"sceneBreak","attrs":{"style":"asset","assetId":orn}}),
+        p(vec![text("After the ornament.")]),
+        json!({"type":"sceneBreak","attrs":{"style":"default"}}),
+        p(vec![text("After the default break.")]),
+    ]));
+    f.add("chapter", Some("2"), "Pictures", doc(vec![
+        json!({"type":"image","attrs":{"assetId":pic,"alt":"A red square","caption":""}}),
+        p(vec![text("After the picture.")]),
+    ]));
+    let ch = crate::commands::chapters::list_chapters(&f.c, &f.book_id).unwrap();
+    let first = ch.iter().find(|c| c.title == "Lists and breaks").unwrap();
+    update_chapter_breakdown(&f.c, &first.id, BreakdownUpdate { notes: Some(doc(vec![p(vec![text("Check the timeline.")])]).to_string()), ..Default::default() }).unwrap();
+}
+
+pub(super) fn assert_rich_round_trip(prev: &crate::import::ImportPreview) {
+    let titles: Vec<_> = prev.chapters.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(titles, ["Lists and breaks", "Pictures"]);
+    let c1 = &prev.chapters[0];
+    let blocks = c1.content["content"].as_array().unwrap();
+    let ordered: Vec<_> = blocks.iter().filter(|n| n["type"] == "orderedList").collect();
+    assert_eq!(ordered.len(), 2, "two separate numbered lists: {}", c1.content);
+    assert_eq!(ordered[0]["attrs"]["start"], 3, "a list that starts at 3 still starts at 3");
+    assert_eq!(ordered[0]["content"].as_array().unwrap().len(), 2);
+    assert_eq!(ordered[1]["attrs"]["start"], 1);
+    let bullets = blocks.iter().find(|n| n["type"] == "bulletList").expect("bullet list");
+    let nested = &bullets["content"][1]["content"];
+    assert!(nested.as_array().unwrap().iter().any(|n| n["type"] == "bulletList"), "nested bullets stay nested: {bullets}");
+    let styles: Vec<_> = blocks.iter().filter(|n| n["type"] == "sceneBreak").map(|n| n["attrs"]["style"].as_str().unwrap()).collect();
+    assert_eq!(styles, ["fleuron", "asset", "default"], "scene-break styles survive");
+    let asset_break = blocks.iter().find(|n| n["attrs"]["style"] == "asset").unwrap();
+    assert!(asset_break["attrs"]["importKey"].is_string(), "the ornament image comes back as the break's asset");
+    assert!(!extract_plain_text(&c1.content).contains("❦"), "the glyph is not left in the text");
+    let notes = c1.notes.as_ref().expect("author notes come back").to_string();
+    assert!(notes.contains("Check the timeline."), "{notes}");
+    assert!(!extract_plain_text(&c1.content).contains("Check the timeline"));
+    let c2 = &prev.chapters[1];
+    assert_eq!(c2.counts.images, 1);
+    assert_eq!(c2.counts.images_missing_alt, 0);
+    let img = c2.content["content"].as_array().unwrap().iter().find(|n| n["type"] == "image").unwrap();
+    assert_eq!(img["attrs"]["alt"], "A red square");
+}
+
+#[test]
+fn round_trip_keeps_numbered_lists_scene_breaks_images_and_notes() {
+    let f = fx();
+    rich_round_trip_book(&f);
+    let bytes = f.export(&ExportOptions { notes: "comments".into(), ..bare() });
+    let prev = preview_from_bytes("rt.docx", &bytes).unwrap();
+    assert_rich_round_trip(&prev);
 }

@@ -68,6 +68,12 @@ export interface ChapterMeta {
 export interface TipTapNode { type: string; text?: string; attrs?: Record<string, unknown>; content?: TipTapNode[]; marks?: unknown[] }
 export interface TipTapDoc { type: 'doc'; content: TipTapNode[] }
 
+/** A finding about one proposed chapter: `short`, `long`, `empty` (length) or `skip` (not manuscript text). */
+export interface ImportFlag { code: string; message: string }
+/** What the importer found inside one chapter. */
+export interface ImportCounts {
+  tables: number; notes: number; images: number; images_missing_alt: number; images_skipped: number; comments: number; blank_breaks: number;
+}
 export interface ProposedChapter {
   kind: ChapterKind;
   number_label: string | null;
@@ -76,15 +82,28 @@ export interface ProposedChapter {
   needs_review: boolean;
   word_count: number;
   content: TipTapDoc;
+  /** Why this item starts here, e.g. `Heading 1` or `text pattern "Chapter 3"`. */
+  reason: string;
+  flags: ImportFlag[];
+  /** Contents, copyright and title pages: left out unless the author includes them. */
+  suggest_skip: boolean;
+  counts: ImportCounts;
+  /** Author notes made from imported comments. */
+  notes: TipTapDoc | null;
 }
 export interface ImportPreview {
   source_name: string;
   format: 'docx' | 'odt';
   tracked_changes_found: boolean;
+  /** What the splitter keyed on, for example "Chapters split at Heading 2 (30 found)." */
+  split_note: string;
   chapters: ProposedChapter[];
+  /** One line per picture that could not be imported. */
+  skipped_images: string[];
 }
 export interface ImportChapterInput {
   kind: ChapterKind; number_label: string | null; title: string; confidence: number | null; content: TipTapDoc;
+  notes: TipTapDoc | null;
 }
 
 // ---- Entries, aliases, mentions ----

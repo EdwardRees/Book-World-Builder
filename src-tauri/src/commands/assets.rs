@@ -137,9 +137,21 @@ pub fn import_asset(conn: &Connection, data_dir: &Path, world_id: &str, src: &Pa
     if bytes.len() as u64 > MAX_ASSET_BYTES {
         return Err(too_big());
     }
-    let (mime, ext) = sniff_mime(&bytes)
+    import_asset_bytes(conn, data_dir, world_id, &name, &bytes)
+}
+
+/// The shared core of every image import (a picked file, or a picture inside an imported manuscript):
+/// size cap, content sniffing, de-duplication by hash, and a stored name built from a fresh id.
+/// `name` is display-only.
+pub fn import_asset_bytes(conn: &Connection, data_dir: &Path, world_id: &str, name: &str, bytes: &[u8]) -> DbResult<Asset> {
+    world_exists(conn, world_id)?;
+    let name = name.to_string();
+    if bytes.len() as u64 > MAX_ASSET_BYTES {
+        return Err(DbError::Invalid(format!("{name} is larger than {} MB", MAX_ASSET_BYTES / 1024 / 1024)));
+    }
+    let (mime, ext) = sniff_mime(bytes)
         .ok_or_else(|| DbError::Invalid(format!("{name} is not a PNG, JPEG, GIF or WebP image")))?;
-    let sha = hex(&Sha256::digest(&bytes));
+    let sha = hex(&Sha256::digest(bytes));
 
     let existing: Option<(Asset, String)> = conn
         .query_row(

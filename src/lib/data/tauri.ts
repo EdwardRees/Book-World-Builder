@@ -27,7 +27,7 @@ export const tauriAdapter: DataAdapter = {
   createManualRevision: (id) => invoke('create_manual_revision_cmd', { id }),
   listRevisions: (chapterId) => invoke('list_revisions_cmd', { chapterId }),
   restoreRevision: (revisionId) => invoke('restore_revision_cmd', { revisionId }),
-  previewImport: (path) => invoke('preview_import_cmd', { path }),
+  previewImport: (path, worldId) => invoke('preview_import_cmd', { path, worldId }),
   commitImport: ({ bookId, sourceName, format, trackedChangesFound, chapters }) =>
     invoke('commit_import_cmd', { bookId, sourceName, format, trackedChangesFound, chapters }),
 

@@ -157,11 +157,14 @@ pub fn restore_revision_cmd(db: State<Db>, revision_id: String) -> DbResult<Chap
 }
 
 #[tauri::command]
-pub fn preview_import_cmd(path: String) -> DbResult<crate::import::ImportPreview> {
+pub fn preview_import_cmd(db: State<Db>, dir: State<AppDir>, path: String, world_id: String) -> DbResult<crate::import::ImportPreview> {
     let p = std::path::Path::new(&path);
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-    let bytes = std::fs::read(p).map_err(|e| DbError::Invalid(format!("Could not read {name}: {e}")))?;
-    crate::import::preview_from_bytes(&name, &bytes)
+    let bytes = crate::import::read_input_file(p)?;
+    let mut preview = crate::import::preview_from_bytes(&name, &bytes)?;
+    // Pictures go into the asset store now so the review (and the commit) refer to them by id.
+    db.with(|c| crate::import::store::store_images(c, &dir.0, &world_id, &mut preview))?;
+    Ok(preview)
 }
 
 #[tauri::command]
