@@ -395,6 +395,75 @@ describe('BoardCanvas', () => {
     });
   });
 
+  describe('snapping', () => {
+    const guidesOn = { grid: false, gridSize: 20, guides: true };
+    const gridOn = { grid: true, gridSize: 50, guides: false };
+    const hit = (target: Element, type: string, x: number, y: number, init: MouseEventInit = {}) => {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, ...init }));
+      flushSync();
+    };
+
+    it('a dragged item snaps to another item\'s edges and shows guides while dragging', () => {
+      const { calls } = setup({ snap: guidesOn });
+      hit(el('a'), 'pointerdown', 0, 0);
+      hit(el('a'), 'pointermove', 297, 195); // left edge 3 from b's, top 5 from c's
+      expect(calls.moveBatches.at(-1)).toEqual([{ id: 'a', x: 300, y: 200 }]);
+      expect(document.querySelectorAll('svg.guides line').length).toBeGreaterThan(0);
+      expect(document.querySelector('svg.guides')!.getAttribute('aria-hidden')).toBe('true');
+      hit(el('a'), 'pointerup', 297, 195);
+      expect(calls.moveBatches.at(-1)).toEqual([{ id: 'a', x: 300, y: 200 }]);
+      expect(document.querySelector('svg.guides')).toBeNull();
+    });
+
+    it('holding Alt drags freely', () => {
+      const { calls } = setup({ snap: guidesOn });
+      hit(el('a'), 'pointerdown', 0, 0);
+      hit(el('a'), 'pointermove', 297, 195, { altKey: true });
+      expect(calls.moveBatches.at(-1)).toEqual([{ id: 'a', x: 297, y: 195 }]);
+      expect(document.querySelector('svg.guides')).toBeNull();
+    });
+
+    it('the threshold shrinks as you zoom in, so snapping stays a few screen pixels', () => {
+      const { calls } = setup({ snap: guidesOn, view: { zoom: 4, cx: 0, cy: 0 } });
+      hit(el('a'), 'pointerdown', 0, 0);
+      hit(el('a'), 'pointermove', 4 * 297, 4 * 195); // 3 and 5 units away = 12 and 20 pixels: too far at 4x
+      expect(calls.moveBatches.at(-1)).toEqual([{ id: 'a', x: 297, y: 195 }]);
+    });
+
+    it('snaps to the grid, and a group snaps as one box', () => {
+      const { calls } = setup({ snap: gridOn, selectedIds: ['a', 'b'] });
+      hit(el('a'), 'pointerdown', 0, 0);
+      hit(el('a'), 'pointermove', 23, 61);
+      expect(calls.moveBatches.at(-1)).toEqual([{ id: 'a', x: 0, y: 50 }, { id: 'b', x: 300, y: 50 }]);
+    });
+
+    it('nothing snaps with snapping off, and arrow keys never snap', () => {
+      const { calls } = setup();
+      hit(el('a'), 'pointerdown', 0, 0);
+      hit(el('a'), 'pointermove', 297, 195);
+      expect(calls.moveBatches.at(-1)).toEqual([{ id: 'a', x: 297, y: 195 }]);
+      hit(el('a'), 'pointerup', 297, 195);
+      unmount(app!); app = undefined; document.body.innerHTML = '';
+      const on = setup({ snap: gridOn });
+      el('a').focus();
+      key(el('a'), 'ArrowRight');
+      expect(on.calls.moveBatches.at(-1)).toEqual([{ id: 'a', x: 10, y: 0 }]);
+    });
+
+    it('a resize handle snaps the dragged edge, and Alt turns it off', () => {
+      const sizes: Box[] = [];
+      setup({ selectedIds: ['a'], snap: guidesOn, onresize: (_id: string, b: Box) => sizes.push(b) });
+      const h = document.querySelector<HTMLElement>('[data-handle="e"]')!;
+      hit(h, 'pointerdown', 0, 0);
+      hit(h, 'pointermove', 197, 0); // right edge 297 -> b's left edge 300
+      expect(sizes.at(-1)).toEqual({ x: 0, y: 0, width: 300, height: 50 });
+      hit(h, 'pointermove', 197, 0, { altKey: true });
+      expect(sizes.at(-1)!.width).toBe(297);
+      hit(h, 'pointerup', 197, 0, { altKey: true });
+      expect(document.querySelector('svg.guides')).toBeNull();
+    });
+  });
+
   describe('resizing', () => {
     const setupResize = (over: Record<string, unknown> = {}) => {
       const sizes: [string, Box, boolean, string][] = [];

@@ -13,6 +13,8 @@
   import type { Debounced, View } from '$lib/boards';
   import { sizeSentence } from '$lib/boardResize';
   import type { Box } from '$lib/boardResize';
+  import { DEFAULT_SNAP, MAX_GRID, MIN_GRID, parseSnap } from '$lib/boardSnap';
+  import type { SnapSettings } from '$lib/boardSnap';
   import { createHistory, invert, isNoop } from '$lib/boardHistory';
   import type { BoardCommand, GeoBox, ItemPatch } from '$lib/boardHistory';
   import { allIds, countItems, pruneSelection, sameIds, selectionBounds } from '$lib/boardSelection';
@@ -109,6 +111,17 @@
     detail = { ...detail, items: detail.items.map((i) => { const c = changes.get(i.id); return c ? { ...i, ...c } : i; }) };
   }
   const patchLocal = (id: string, patch: Partial<BoardItem>) => patchLocalMany(new Map([[id, patch]]));
+
+  // ---- snapping (remembered in the app settings; a read or write that fails is ignored) ----
+  const SNAP_SETTING = 'boards.snap';
+  let snap = $state<SnapSettings>(DEFAULT_SNAP);
+  function changeSnap(patch: Partial<SnapSettings>) {
+    snap = parseSnap({ ...snap, ...patch });
+    data.setSetting(SNAP_SETTING, JSON.stringify(snap)).catch(() => {});
+  }
+  onMount(() => {
+    data.getSetting(SNAP_SETTING).then((v) => { if (v) snap = parseSnap(JSON.parse(v)); }).catch(() => {});
+  });
 
   // ---- selection ----
   let selectionNote: Debounced<[]> | null = null;
@@ -604,6 +617,12 @@
         {/if}
       </div>
       {#if mode === 'canvas'}
+        <div class="group snap" role="group" aria-label="Snapping">
+          <label class="check"><input type="checkbox" checked={snap.guides} onchange={(e) => changeSnap({ guides: e.currentTarget.checked })} /> Alignment guides</label>
+          <label class="check"><input type="checkbox" checked={snap.grid} onchange={(e) => changeSnap({ grid: e.currentTarget.checked })} /> Snap to grid</label>
+          <label>Grid size <input type="number" class="grid-size" min={MIN_GRID} max={MAX_GRID} step="5" value={snap.gridSize}
+                                   onchange={(e) => { changeSnap({ gridSize: Number(e.currentTarget.value) }); e.currentTarget.value = String(snap.gridSize); }} /></label>
+        </div>
         <div class="group" role="group" aria-label="Zoom">
           <button type="button" onclick={() => zoomBy(1 / 1.25)} aria-label="Zoom out">−</button>
           <span class="zoom" aria-live="off">{Math.round(view.zoom * 100)}%</span>
@@ -615,13 +634,13 @@
 
     <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
       {#if mode === 'canvas'}
-        <BoardCanvas items={detail.items} links={detail.links} {selectedIds} {imageUrls} bind:view {lockImages} {dragSelects}
+        <BoardCanvas items={detail.items} links={detail.links} {selectedIds} {imageUrls} bind:view {lockImages} {dragSelects} {snap}
                      onselectset={setSelection} onmove={onmove} {onresize} ondelete={(ids) => void requestDelete(ids)} />
       {:else}
         <BoardList items={detail.items} links={detail.links} {selectedIds} onselectset={setSelection} ondisconnect={(id) => void disconnect(id)} />
       {/if}
     </div>
-    <p class="hint">Drag to move items and to pan; drag a handle on the selected item to resize it (Shift keeps proportions). Shift-click or Ctrl/Cmd-click adds to the selection, Shift+drag on empty canvas draws a selection rectangle, and Ctrl/Cmd+A selects all. Keyboard: Tab moves between items, arrow keys move the selected items, Alt plus arrow keys resize the focused one (Shift for larger steps), Shift+Space starts adding items to the selection (Tab moves, Space adds or removes, Esc clears), Delete removes the selection. The list view and the panel on the right do everything without dragging.</p>
+    <p class="hint">Drag to move items and to pan; drag a handle on the selected item to resize it (Shift keeps proportions). Dragging snaps to other items and, if you turn it on, to a grid; hold Alt to drag freely. Ctrl/Cmd+Z undoes and Shift+Ctrl/Cmd+Z (or Ctrl+Y) redoes. Shift-click or Ctrl/Cmd-click adds to the selection, Shift+drag on empty canvas draws a selection rectangle, and Ctrl/Cmd+A selects all. Keyboard: Tab moves between items, arrow keys move the selected items, Alt plus arrow keys resize the focused one (Shift for larger steps), Shift+Space starts adding items to the selection (Tab moves, Space adds or removes, Esc clears), Delete removes the selection. The list view and the panel on the right do everything without dragging.</p>
   {/if}
 </main>
 
@@ -672,6 +691,8 @@
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: end; }
   .group { display: flex; gap: 0.25rem; flex-wrap: wrap; align-items: end; }
+  label.check { flex-direction: row; align-items: center; gap: 0.3rem; color: var(--fg); align-self: center; }
+  .grid-size { width: 4.5rem; }
   .zoom { min-width: 3rem; text-align: center; align-self: center; }
   .stage { flex: 1; height: 62vh; min-height: 20rem; border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); overflow: hidden; }
   .hint { color: var(--muted); font-size: 0.85rem; margin: 0; }

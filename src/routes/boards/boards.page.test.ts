@@ -27,6 +27,8 @@ const api = vi.hoisted(() => ({
   createBoardLink: vi.fn(async (b: string, from: string, to: string, label: string | null) => ({ id: 'ln', board_id: b, from_item_id: from, to_item_id: to, label })),
   updateBoardLink: vi.fn(),
   deleteBoardLink: vi.fn(async () => {}),
+  getSetting: vi.fn(async (_k: string): Promise<string | null> => null),
+  setSetting: vi.fn(async (_k: string, _v: string) => {}),
   assetDataUrl: vi.fn(async () => 'data:image/png;base64,AAAA')
 }));
 vi.mock('$lib/data', () => ({ data: api }));
@@ -269,6 +271,44 @@ describe('boards page', () => {
       button('Yes, delete').click();
       await settle();
       expect(document.querySelector('.inspector h2')!.textContent).toBe('Selected item');
+    });
+  });
+
+  describe('snapping settings', () => {
+    it('starts with guides on and the grid off, and remembers a change in the app settings', async () => {
+      await open();
+      const guides = field('Alignment guides') as HTMLInputElement, grid = field('Snap to grid') as HTMLInputElement;
+      expect([guides.checked, grid.checked, field('Grid size').value]).toEqual([true, false, '20']);
+      const saved = () => { const c = api.setSetting.mock.calls.at(-1)!; return [c[0], JSON.parse(c[1])]; };
+      grid.click();
+      flushSync();
+      expect(saved()).toEqual(['boards.snap', { grid: true, gridSize: 20, guides: true }]);
+      const size = field('Grid size');
+      size.value = '35';
+      size.dispatchEvent(new Event('change', { bubbles: true }));
+      flushSync();
+      expect(saved()).toEqual(['boards.snap', { grid: true, gridSize: 35, guides: true }]);
+      size.value = '9999';
+      size.dispatchEvent(new Event('change', { bubbles: true }));
+      flushSync();
+      expect(size.value).toBe('200'); // clamped to the allowed range, and shown that way
+    });
+
+    it('restores the saved settings, ignoring anything invalid', async () => {
+      api.getSetting.mockResolvedValueOnce(JSON.stringify({ grid: true, gridSize: 40, guides: false }));
+      await open();
+      expect([(field('Alignment guides') as HTMLInputElement).checked, (field('Snap to grid') as HTMLInputElement).checked, field('Grid size').value]).toEqual([false, true, '40']);
+    });
+
+    it('survives a broken saved value and a failing settings store', async () => {
+      api.getSetting.mockResolvedValueOnce('{not json');
+      api.setSetting.mockRejectedValueOnce(new Error('disk full'));
+      await open();
+      expect((field('Alignment guides') as HTMLInputElement).checked).toBe(true);
+      (field('Snap to grid') as HTMLInputElement).click();
+      await settle();
+      expect((field('Snap to grid') as HTMLInputElement).checked).toBe(true);
+      expect(document.querySelector('[role=alert]')).toBeNull();
     });
   });
 

@@ -10,7 +10,12 @@
   import type { Box } from '$lib/boardResize';
   import { allIds, idsInRect, marqueeSelection, pressSelection, rectFromPoints, sameIds } from '$lib/boardSelection';
   import { createNodeDrag } from '$lib/viewLayout';
+  import { SNAP_PIXELS, isSnapping, snapMove, snapResize } from '$lib/boardSnap';
+  import type { Guide, SnapSettings } from '$lib/boardSnap';
+  import { boundsOf } from '$lib/boards';
   import type { BoardItem, BoardLink } from '$lib/types';
+
+  const NO_SNAP: SnapSettings = { grid: false, gridSize: 20, guides: false };
 
   let {
     items,
@@ -20,6 +25,7 @@
     view = $bindable(),
     lockImages = true,
     dragSelects = false,
+    snap = NO_SNAP,
     onselectset,
     onmove,
     onresize,
@@ -35,6 +41,8 @@
     lockImages?: boolean;
     /** Dragging empty canvas draws a selection rectangle instead of panning (Shift+drag always does). */
     dragSelects?: boolean;
+    /** Grid and alignment-guide snapping for pointer drags and resizes (holding Alt turns it off; arrow keys never snap). */
+    snap?: SnapSettings;
     /** The selection changed: a click, the rectangle, Select all, Escape (an empty list). */
     onselectset: (ids: string[]) => void;
     /** Items moved together (drag or arrow keys; `commit` is true when a drag ended). */
@@ -123,13 +131,30 @@
   let origins = new Map<string, { x: number; y: number }>();
   let pressAdditive = false;
 
+  /** Alignment guides to draw while something is dragged or resized. */
+  let guides = $state<Guide[]>([]);
+  /** Alt was held at the last pointer move: snapping is off for it. */
+  let altHeld = false;
+  const rectOf = (i: BoardItem): Box => ({ x: i.x, y: i.y, width: i.width, height: i.height });
+  const othersOf = (ids: string[]): Box[] => items.filter((i) => !ids.includes(i.id)).map(rectOf);
+
   const drag = createNodeDrag({
     pos: (id) => { const i = byId.get(id); return i ? { x: i.x, y: i.y } : null; },
     zoom: () => view.zoom,
     move: (id, x, y, commit) => {
       const o = origins.get(id);
       if (!o) return;
-      const dx = x - o.x, dy = y - o.y;
+      let dx = x - o.x, dy = y - o.y;
+      if (isSnapping(snap) && !altHeld) {
+        // Snap the box around everything that is being dragged, so a group keeps its shape.
+        const start = boundsOf(dragIds.flatMap((d) => { const i = byId.get(d), p = origins.get(d); return i && p ? [{ x: p.x, y: p.y, width: i.width, height: i.height }] : []; }));
+        if (start) {
+          const r = snapMove({ x: start.x + dx, y: start.y + dy, width: start.w, height: start.h }, othersOf(dragIds), snap, SNAP_PIXELS / view.zoom);
+          dx += r.dx; dy += r.dy;
+          guides = commit ? [] : r.guides;
+        }
+      } else guides = [];
+      if (commit) guides = [];
       onmove(dragIds.flatMap((d) => {
         const p = origins.get(d);
         if (!p) return [];
@@ -160,6 +185,11 @@
   function endItemGesture(ev?: PointerEvent) {
     drag.cancel(ev);
     pressedId = null;
+    guides = [];
+  }
+  function moveItem(ev: PointerEvent) {
+    altHeld = ev.altKey;
+    drag.move(ev);
   }
 
   // ---- resize handles (shown when exactly one item is selected) ----
@@ -167,7 +197,12 @@
     box: (id) => { const i = byId.get(id); return i ? { x: i.x, y: i.y, width: i.width, height: i.height } : null; },
     zoom: () => view.zoom,
     lock: (id) => lockImages && byId.get(id)?.kind === 'image',
-    resize: (id, box, _ev, commit) => onresize?.(id, box, commit, 'pointer')
+    resize: (id, box, _ev, commit) => { if (commit) guides = []; onresize?.(id, box, commit, 'pointer'); }
+  }, (box, handle, id, ev) => {
+    if (ev.altKey || !isSnapping(snap)) { guides = []; return box; }
+    const r = snapResize(box, handle, othersOf([id]), snap, SNAP_PIXELS / view.zoom);
+    guides = r.guides;
+    return r.box;
   });
   const handled = $derived(selectedIds.length === 1 ? (byId.get(selectedIds[0]) ?? null) : null);
 
@@ -269,12 +304,20 @@
         {/if}
       {/each}
     </svg>
+    {#if guides.length}
+      <svg class="guides" aria-hidden="true" width="1" height="1">
+        {#each guides as g, n (n)}
+          {#if g.axis === 'x'}<line x1={g.pos} y1={g.from} x2={g.pos} y2={g.to} class="guide" vector-effect="non-scaling-stroke" />
+          {:else}<line x1={g.from} y1={g.pos} x2={g.to} y2={g.pos} class="guide" vector-effect="non-scaling-stroke" />{/if}
+        {/each}
+      </svg>
+    {/if}
     {#each items as it (it.id)}
       {@const sel = chosen.has(it.id)}
       <div class="item {it.kind}" class:selected={sel} data-item={it.id} role="group" aria-roledescription="board item"
            aria-label={itemLabel(it, links, sel)} tabindex={it.id === stop ? 0 : -1}
            style="left: {it.x}px; top: {it.y}px; width: {it.width}px; height: {it.height}px; z-index: {it.z + 1}; --fill: {safeColor(it.color)}"
-           onpointerdown={(e) => downItem(e, it)} onpointermove={drag.move} onpointerup={drag.up} onpointercancel={endItemGesture}
+           onpointerdown={(e) => downItem(e, it)} onpointermove={moveItem} onpointerup={drag.up} onpointercancel={endItemGesture}
            onfocus={() => focused(it)} onkeydown={(e) => itemKey(e, it)}>
         {#if it.kind === 'note'}
           <p class="text">{it.text ?? ''}</p>
@@ -317,6 +360,8 @@
   .viewport:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
   .world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
   .links { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 0; }
+  .guides { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 999999; }
+  .guide { stroke: var(--accent); stroke-width: 1px; stroke-dasharray: 4 3; }
   .link { stroke: var(--fg); stroke-width: 2px; opacity: 0.7; }
   .link-label { fill: var(--fg); paint-order: stroke; stroke: var(--surface); stroke-linejoin: round; }
   .item { position: absolute; box-sizing: border-box; overflow: hidden; padding: 0.5rem; border-radius: calc(var(--radius) * 1.5); background: var(--fill, #fff); color: #1b1b1b; border: 1px solid rgb(0 0 0 / 0.25); box-shadow: 0 2px 6px rgb(0 0 0 / 0.2); cursor: move; font-size: 14px; line-height: 1.35; }
