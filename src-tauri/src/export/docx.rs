@@ -3,6 +3,7 @@
 //! Only what the app's editor produces is mapped. Anything unknown keeps its text and loses its
 //! styling; nothing app-only (mentions, highlights, ids) is ever written.
 
+use super::style::{self, MatterKind, MatterPage};
 use super::styles::{self, Layout};
 use super::{ExportBook, ExportChapter, ExportOptions, ImageData, ImageSource};
 use crate::commands::chapters::extract_plain_text;
@@ -126,6 +127,9 @@ fn run(text: &str, m: Marks) -> String {
 struct PPr<'a> {
     style: Option<&'a str>,
     keep_next: bool,
+    page_break: bool,
+    /// Space above, in twips (overrides the style's).
+    before: Option<u32>,
     num: Option<(u32, u32)>,
     jc: Option<&'a str>,
 }
@@ -135,7 +139,9 @@ impl PPr<'_> {
         let mut s = String::new();
         if let Some(st) = self.style { s.push_str(&format!(r#"<w:pStyle w:val="{st}"/>"#)); }
         if self.keep_next { s.push_str("<w:keepNext/>"); }
+        if self.page_break { s.push_str("<w:pageBreakBefore/>"); }
         if let Some((id, lvl)) = self.num { s.push_str(&format!(r#"<w:numPr><w:ilvl w:val="{lvl}"/><w:numId w:val="{id}"/></w:numPr>"#)); }
+        if let Some(b) = self.before { s.push_str(&format!(r#"<w:spacing w:before="{b}"/>"#)); }
         if let Some(j) = self.jc { s.push_str(&format!(r#"<w:jc w:val="{j}"/>"#)); }
         if s.is_empty() { s } else { format!("<w:pPr>{s}</w:pPr>") }
     }
@@ -181,6 +187,9 @@ struct Builder<'a> {
     warnings: Vec<String>,
     webp: usize,
     unreadable: usize,
+    /// Widest and tallest an inline image may be, in EMU (from the page and margins).
+    max_img_w: i64,
+    max_img_h: i64,
 }
 
 fn image_rid(n: usize) -> String {
@@ -348,7 +357,8 @@ impl<'a> Builder<'a> {
                 return;
             }
         }
-        let glyph = if choice.style == "fleuron" { FLEURON } else { STARS };
+        let custom = self.book.style.as_ref().map(|s| s.scene_break_glyph.as_str()).filter(|g| !g.is_empty());
+        let glyph = if choice.style == "fleuron" { FLEURON } else { custom.unwrap_or(STARS) };
         self.body.push_str(&para(PPr { style: Some("SceneBreak"), jc: Some("center"), ..Default::default() }, &run(glyph, Marks::default())));
     }
 
@@ -360,7 +370,7 @@ impl<'a> Builder<'a> {
         match img {
             Some(img) => {
                 let alt = if own_alt.is_empty() { img.alt.trim().to_string() } else { own_alt };
-                let drawing = self.drawing(&id, &img, &alt, styles::TEXT_WIDTH_EMU, styles::MAX_IMAGE_HEIGHT_EMU);
+                let drawing = self.drawing(&id, &img, &alt, self.max_img_w, self.max_img_h);
                 self.body.push_str(&para(
                     PPr { style: Some("BodyText"), jc: Some("center"), keep_next: !caption.is_empty(), ..Default::default() },
                     &format!("<w:r>{drawing}</w:r>"),
@@ -418,6 +428,25 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// One front or back matter page. The first paragraph starts a new page; headed pages use a non-chapter style.
+    fn matter_page(&mut self, m: &MatterPage) {
+        let mut first = true;
+        if let Some(h) = m.heading {
+            self.body.push_str(&para(PPr { style: Some("MatterHeading"), ..Default::default() }, &run(h, Marks::default())));
+            first = false;
+        }
+        for text in &m.paragraphs {
+            let (style, before) = match m.kind {
+                MatterKind::Copyright => ("MatterSmall", None),
+                MatterKind::Dedication => ("MatterCentered", if first { Some(2880) } else { None }),
+                MatterKind::Epigraph => ("MatterCentered", if first { Some(2400) } else { None }),
+                _ => ("MatterBody", None),
+            };
+            self.body.push_str(&para(PPr { style: Some(style), page_break: first && m.heading.is_none(), before, ..Default::default() }, &run(text, Marks::default())));
+            first = false;
+        }
+    }
+
     /// A TOC field whose cached result is only a placeholder: cached entries such as "Chapter 1. X"
     /// would be read back as chapter headings. Word fills the field in on open (see `updateFields`).
     fn toc(&mut self) {
@@ -428,7 +457,11 @@ impl<'a> Builder<'a> {
     }
 
     fn chapter(&mut self, c: &ExportChapter) {
-        let heading = run(&chapter_heading(c), Marks::default());
+        let text = match &self.book.style {
+            Some(s) => style::chapter_heading(&c.kind, c.number_label.as_deref(), &c.title, s.number_format, s.show_chapter_title),
+            None => chapter_heading(c),
+        };
+        let heading = run(&text, Marks::default());
         let notes_text = if self.opts.notes == "comments" { extract_plain_text(&c.notes) } else { String::new() };
         let paras: Vec<&str> = notes_text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         if paras.is_empty() {
@@ -461,19 +494,37 @@ pub struct Built {
 }
 
 pub fn build(book: &ExportBook, chapters: &[ExportChapter], opts: &ExportOptions, images: &mut dyn ImageSource) -> DbResult<Built> {
-    let layout: Layout = styles::layout(&opts.layout)?;
+    let resolved = book.style.as_ref();
+    let layout: Layout = match resolved {
+        Some(s) => styles::layout_from_style(s),
+        None => styles::layout(&opts.layout)?,
+    };
+    let (pg_w, pg_h, mar_top, mar_bottom, mar_inner, mar_outer, mirror) = styles::page_geometry(resolved);
+    let (max_img_w, max_img_h) = match resolved {
+        Some(s) => (style::mm_to_emu(s.text_width_mm()), style::mm_to_emu(s.text_height_mm()) - 91_440),
+        None => (styles::TEXT_WIDTH_EMU, styles::MAX_IMAGE_HEIGHT_EMU),
+    };
+    // With the book layout the style decides the title page; otherwise the export form does.
+    let title_page = resolved.map(|s| s.title_page).unwrap_or(opts.title_page);
     let mut b = Builder {
         opts, book, images, body: String::new(), media: vec![], media_rel: HashMap::new(), next_docpr: 0,
         ordered: vec![], next_num: 1, used_lists: false, comments: vec![], pending_num: None, warnings: vec![], webp: 0, unreadable: 0,
+        max_img_w, max_img_h,
     };
-    if opts.title_page {
+    if title_page {
         b.title_page();
+    }
+    for m in resolved.map(|s| s.front.as_slice()).unwrap_or(&[]) {
+        b.matter_page(m);
     }
     if opts.toc {
         b.toc();
     }
     for c in chapters {
         b.chapter(c);
+    }
+    for m in resolved.map(|s| s.back.as_slice()).unwrap_or(&[]) {
+        b.matter_page(m);
     }
     if b.webp > 0 {
         b.warnings.push(format!("{} WebP image(s) were embedded as WebP; older versions of Word may not display them.", b.webp));
@@ -483,10 +534,10 @@ pub fn build(book: &ExportBook, chapters: &[ExportChapter], opts: &ExportOptions
     }
 
     let has_comments = !b.comments.is_empty();
-    let title_pg = if opts.title_page { "<w:titlePg/>" } else { "" };
+    let title_pg = if title_page { "<w:titlePg/>" } else { "" };
     let document = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{w}" xmlns:r="{r}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>{body}<w:sectPr><w:footerReference w:type="default" r:id="rId4"/><w:pgSz w:w="{pw}" w:h="{ph}"/><w:pgMar w:top="{m}" w:right="{m}" w:bottom="{m}" w:left="{m}" w:header="720" w:footer="720" w:gutter="0"/>{title_pg}</w:sectPr></w:body></w:document>"#,
-        w = styles::NS_W, r = styles::NS_R, body = b.body, pw = styles::PAGE_W, ph = styles::PAGE_H, m = styles::MARGIN,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{w}" xmlns:r="{r}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>{body}<w:sectPr><w:footerReference w:type="default" r:id="rId4"/><w:pgSz w:w="{pw}" w:h="{ph}"/><w:pgMar w:top="{mt}" w:right="{mo}" w:bottom="{mb}" w:left="{mi}" w:header="{hf}" w:footer="{hf}" w:gutter="0"/>{title_pg}</w:sectPr></w:body></w:document>"#,
+        w = styles::NS_W, r = styles::NS_R, body = b.body, pw = pg_w, ph = pg_h, mt = mar_top, mb = mar_bottom, mi = mar_inner, mo = mar_outer, hf = 720.min(mar_top / 2).min(mar_bottom / 2),
     );
 
     let rels_ns = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -544,7 +595,7 @@ pub fn build(book: &ExportBook, chapters: &[ExportChapter], opts: &ExportOptions
         put("word/document.xml", document.as_bytes(), deflate)?;
         put("word/_rels/document.xml.rels", doc_rels.as_bytes(), deflate)?;
         put("word/styles.xml", styles::styles_xml(&layout, &book.language).as_bytes(), deflate)?;
-        put("word/settings.xml", styles::settings_xml(opts.toc).as_bytes(), deflate)?;
+        put("word/settings.xml", styles::settings_xml(opts.toc, mirror).as_bytes(), deflate)?;
         put("word/footer1.xml", styles::footer_xml().as_bytes(), deflate)?;
         if b.used_lists {
             put("word/numbering.xml", styles::numbering_xml(&b.ordered).as_bytes(), deflate)?;

@@ -15,8 +15,10 @@ import type {
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
   AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
-  Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
+
+type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
 
 /** The single interface the UI uses for data. Never call invoke() elsewhere. */
 export interface DataAdapter {
@@ -39,6 +41,12 @@ export interface DataAdapter {
   getBookStyle(bookId: string): Promise<BookStyle>;
   /** Merge patch: given keys are replaced, null removes a key, other keys are kept. Returns the new config. */
   updateBookStyle(bookId: string, patch: Partial<Record<keyof BookStyle, unknown>>): Promise<BookStyle>;
+  /** The book's typed style settings (page size, margins, fonts, chapter headings, front/back matter); defaults when none are saved. */
+  getBookLayout(bookId: string): Promise<BookLayoutState>;
+  /** Merge patch (nested objects merge); validated as a whole. Rejects with a readable message and saves nothing when invalid. */
+  updateBookLayout(bookId: string, patch: DeepPartial<BookLayoutSettings>): Promise<BookLayoutState>;
+  /** Removes the saved settings; returns the built-in defaults. */
+  resetBookLayout(bookId: string): Promise<BookLayoutState>;
   listChapters(bookId: string): Promise<ChapterSummary[]>;
   getChapter(id: string): Promise<Chapter>;
   createChapter(args: {

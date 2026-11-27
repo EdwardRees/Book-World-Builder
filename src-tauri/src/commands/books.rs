@@ -85,7 +85,7 @@ pub fn get_book_info(conn: &Connection, book_id: &str) -> DbResult<Option<BookIn
     Ok(conn.query_row(&format!("SELECT {BOOK_COLS} FROM books b WHERE b.id=?1"), [book_id], book_info_row).optional()?)
 }
 
-fn require_book(conn: &Connection, book_id: &str) -> DbResult<BookInfo> {
+pub(crate) fn require_book(conn: &Connection, book_id: &str) -> DbResult<BookInfo> {
     get_book_info(conn, book_id)?.ok_or_else(|| DbError::NotFound(format!("book {book_id}")))
 }
 

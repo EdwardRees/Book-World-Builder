@@ -1,5 +1,6 @@
 //! Layout presets and the static OOXML parts that depend on them (styles, numbering, settings, footer).
 
+use super::style::{mm_to_twips, pt_to_twips, ResolvedStyle};
 use crate::db::{DbError, DbResult};
 
 /// US Letter, in twips.
@@ -13,7 +14,7 @@ pub const MAX_IMAGE_HEIGHT_EMU: i64 = 7_315_200;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     pub name: &'static str,
-    pub font: &'static str,
+    pub font: String,
     /// Body size in half-points.
     pub size: u32,
     /// Line spacing in 240ths of a line (480 = double).
@@ -27,6 +28,43 @@ pub struct Layout {
     pub h3_size: u32,
     /// Blank space above a chapter heading, in twips.
     pub h1_before: u32,
+    /// Whether each chapter heading starts a new page.
+    pub h1_page_break: bool,
+}
+
+/// The "book" layout: everything comes from the book's style settings.
+pub fn layout_from_style(s: &ResolvedStyle) -> Layout {
+    let half = |pt: f64| (pt * 2.0).round().max(2.0) as u32;
+    Layout {
+        name: "book",
+        font: s.font_concrete.clone(),
+        size: half(s.font_size_pt),
+        line: (s.line_height * 240.0).round().max(240.0) as u32,
+        after: pt_to_twips(s.paragraph_gap_pt()),
+        first_indent: pt_to_twips(s.first_indent_pt()),
+        h1_size: half(s.font_size_pt * 1.8),
+        h2_size: half(s.font_size_pt * 1.4),
+        h3_size: half(s.font_size_pt * 1.15),
+        h1_before: mm_to_twips(s.chapter_drop_mm),
+        h1_page_break: s.chapter_new_page,
+    }
+}
+
+/// Page size and margins of the section, in twips: (width, height, top, bottom, inner, outer, mirrored).
+/// The fixed presets keep US Letter with 1 inch margins; the "book" layout uses the style's trim and margins.
+pub fn page_geometry(style: Option<&ResolvedStyle>) -> (u32, u32, u32, u32, u32, u32, bool) {
+    match style {
+        Some(s) => (
+            mm_to_twips(s.page_w_mm),
+            mm_to_twips(s.page_h_mm),
+            mm_to_twips(s.margin_top_mm),
+            mm_to_twips(s.margin_bottom_mm),
+            mm_to_twips(s.margin_inner_mm),
+            mm_to_twips(s.margin_outer_mm),
+            true,
+        ),
+        None => (PAGE_W, PAGE_H, MARGIN, MARGIN, MARGIN, MARGIN, false),
+    }
 }
 
 /// 'manuscript': Times New Roman 12 pt, double spaced, 1 in margins, first-line indent.
@@ -34,12 +72,12 @@ pub struct Layout {
 pub fn layout(preset: &str) -> DbResult<Layout> {
     match preset {
         "manuscript" => Ok(Layout {
-            name: "manuscript", font: "Times New Roman", size: 24, line: 480, after: 0, first_indent: 720,
-            h1_size: 24, h2_size: 24, h3_size: 24, h1_before: 2880,
+            name: "manuscript", font: "Times New Roman".into(), size: 24, line: 480, after: 0, first_indent: 720,
+            h1_size: 24, h2_size: 24, h3_size: 24, h1_before: 2880, h1_page_break: true,
         }),
         "clean" => Ok(Layout {
-            name: "clean", font: "Georgia", size: 22, line: 276, after: 160, first_indent: 0,
-            h1_size: 40, h2_size: 30, h3_size: 25, h1_before: 480,
+            name: "clean", font: "Georgia".into(), size: 22, line: 276, after: 160, first_indent: 0,
+            h1_size: 40, h2_size: 30, h3_size: 25, h1_before: 480, h1_page_break: true,
         }),
         other => Err(DbError::Invalid(format!("Unknown layout '{other}'. Use 'manuscript' or 'clean'."))),
     }
@@ -59,7 +97,8 @@ fn style(id: &str, name: &str, based: Option<&str>, next: Option<&str>, ppr: &st
 
 pub fn styles_xml(l: &Layout, lang: &str) -> String {
     let lang = crate::export::docx::xml_escape(lang);
-    let f = l.font;
+    let xml_attr = crate::export::docx::xml_escape;
+    let f = xml_attr(&l.font);
     let sz = |n: u32| format!(r#"<w:sz w:val="{n}"/><w:szCs w:val="{n}"/>"#);
     let spacing = |before: u32, after: u32, line: u32| format!(r#"<w:spacing w:before="{before}" w:after="{after}" w:line="{line}" w:lineRule="auto"/>"#);
     let mut s = String::new();
@@ -76,7 +115,8 @@ pub fn styles_xml(l: &Layout, lang: &str) -> String {
     s.push_str(&style("BodyText", "Body Text", Some("Normal"), None, &body_ind, "", "<w:qFormat/>"));
     // Chapter headings: real Heading 1, centred, each on a new page.
     let h1_ppr = format!(
-        r#"<w:keepNext/><w:keepLines/><w:pageBreakBefore/>{}<w:jc w:val="center"/><w:outlineLvl w:val="0"/>"#,
+        r#"<w:keepNext/><w:keepLines/>{}{}<w:jc w:val="center"/><w:outlineLvl w:val="0"/>"#,
+        if l.h1_page_break { "<w:pageBreakBefore/>" } else { "" },
         spacing(l.h1_before, 480, 240)
     );
     s.push_str(&style("Heading1", "heading 1", Some("Normal"), Some("BodyText"), &h1_ppr, &format!("<w:b/><w:bCs/>{}", sz(l.h1_size)), "<w:uiPriority w:val=\"9\"/><w:qFormat/>"));
@@ -96,6 +136,12 @@ pub fn styles_xml(l: &Layout, lang: &str) -> String {
     s.push_str(&style("CodeBlock", "Code Block", Some("Normal"), None, &spacing(0, 0, 240), r#"<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>"#, ""));
     s.push_str(&style("SceneBreak", "Scene Break", Some("Normal"), Some("BodyText"), &format!("<w:keepLines/>{}<w:jc w:val=\"center\"/>", spacing(0, 0, l.line)), "", "<w:qFormat/>"));
     s.push_str(&style("Caption", "caption", Some("Normal"), None, &format!("{}<w:jc w:val=\"center\"/>", spacing(60, 200, 240)), &format!("<w:i/><w:iCs/>{}", sz(l.size.saturating_sub(2).max(18))), "<w:uiPriority w:val=\"35\"/><w:qFormat/>"));
+    // Front and back matter (book layout). Deliberately not Heading 1: they are not chapters, so they stay out of
+    // the table of contents and are not read back as chapters when the file is imported again.
+    s.push_str(&style("MatterHeading", "Matter Heading", Some("Normal"), Some("MatterBody"), &format!("<w:keepNext/><w:pageBreakBefore/>{}<w:jc w:val=\"center\"/>", spacing(l.h1_before, 480, 240)), &format!("<w:b/><w:bCs/>{}", sz(l.h2_size)), "<w:qFormat/>"));
+    s.push_str(&style("MatterBody", "Matter Body", Some("Normal"), None, &spacing(0, l.after.max(120), l.line), "", "<w:qFormat/>"));
+    s.push_str(&style("MatterSmall", "Matter Small", Some("Normal"), None, &spacing(0, 120, 276), &sz(l.size.saturating_sub(2).max(16)), "<w:qFormat/>"));
+    s.push_str(&style("MatterCentered", "Matter Centered", Some("Normal"), None, &format!(r#"{}<w:ind w:left="720" w:right="720"/><w:jc w:val="center"/>"#, spacing(0, 200, l.line)), "<w:i/><w:iCs/>", "<w:qFormat/>"));
     s.push_str(&style("BookTitle", "Book Title", Some("Normal"), Some("BookSubtitle"), &format!("{}<w:jc w:val=\"center\"/>", spacing(3600, 240, 240)), &format!("<w:b/><w:bCs/>{}", sz(56)), "<w:qFormat/>"));
     s.push_str(&style("BookSubtitle", "Book Subtitle", Some("Normal"), Some("BookAuthor"), &format!("{}<w:jc w:val=\"center\"/>", spacing(0, 240, 240)), &format!("<w:i/><w:iCs/>{}", sz(32)), "<w:qFormat/>"));
     s.push_str(&style("BookAuthor", "Book Author", Some("Normal"), None, &format!("{}<w:jc w:val=\"center\"/>", spacing(480, 0, 240)), &sz(28), "<w:qFormat/>"));
@@ -142,10 +188,12 @@ pub fn numbering_xml(ordered_starts: &[(u32, u32, i64)]) -> String {
 }
 
 /// `updateFields` asks Word to refresh the table of contents (and page numbers) when the file opens.
-pub fn settings_xml(update_fields: bool) -> String {
+/// `mirror` makes the inner margin the one next to the spine on both facing pages.
+pub fn settings_xml(update_fields: bool, mirror: bool) -> String {
     let uf = if update_fields { r#"<w:updateFields w:val="true"/>"# } else { "" };
+    let mm = if mirror { "<w:mirrorMargins/>" } else { "" };
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="{NS_W}"><w:defaultTabStop w:val="720"/>{uf}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="{NS_W}">{mm}<w:defaultTabStop w:val="720"/>{uf}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#
     )
 }
 

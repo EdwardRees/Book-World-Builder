@@ -488,10 +488,150 @@ fn export_covers_only_the_chosen_book() {
     let titles = |id: &str| load_chapters(&f.c, id, None).unwrap().into_iter().map(|c| c.title).collect::<Vec<_>>();
     assert_eq!(titles(&f.book_id), ["First book chapter"]);
     assert_eq!(titles(&b2.book_id), ["Second book chapter"]);
-    let book = load_book(&f.c, &b2.book_id).unwrap();
+    let book = load_book(&f.c, &b2.book_id, false).unwrap();
     assert_eq!((book.title.as_str(), book.author.as_deref()), ("Book Two", Some("A. Writer")));
     let built = export_docx_bytes(&f.c, &f.data, &b2.book_id, &ExportOptions::default()).unwrap();
     let prev = preview_from_bytes("Two.docx", &built.bytes).unwrap();
     let all = serde_json::to_string(&prev.chapters.iter().map(|c| &c.content).collect::<Vec<_>>()).unwrap();
     assert!(all.contains("Second book chapter") && !all.contains("First book chapter"), "the other book's text must not leak in");
+}
+
+// ---- book layout (per-book style settings) ----
+
+fn book_opts() -> ExportOptions {
+    ExportOptions { layout: "book".into(), title_page: false, toc: false, ..Default::default() }
+}
+fn set_style(f: &Fx, patch: Value) {
+    crate::commands::book_styles::update_style_settings(&f.c, &f.book_id, &patch).unwrap();
+}
+fn chapter_list(p: &crate::import::ImportPreview) -> Vec<(String, Option<String>, String)> {
+    p.chapters.iter().filter(|c| c.kind != "front_matter").map(|c| (c.kind.clone(), c.number_label.clone(), c.title.clone())).collect()
+}
+
+#[test]
+fn book_layout_uses_the_default_style_when_nothing_is_saved() {
+    let f = fx();
+    sample_book(&f);
+    let bytes = f.export(&book_opts());
+    parse_all_xml(&bytes);
+    let d = part(&bytes, "word/document.xml").unwrap();
+    // trade 152 x 229 mm, margins 20 / 15 / 20 / 20 mm (inner = left, outer = right)
+    assert!(d.contains(r#"<w:pgSz w:w="8617" w:h="12983"/>"#), "{d}");
+    assert!(d.contains(r#"w:top="1134" w:right="850" w:bottom="1134" w:left="1134""#));
+    let s = part(&bytes, "word/styles.xml").unwrap();
+    assert!(s.contains(r#"w:ascii="Georgia""#) && s.contains(r#"<w:sz w:val="22"/>"#) && s.contains(r#"w:line="336""#));
+    assert!(s.contains(r#"<w:ind w:firstLine="330"/>"#), "indent paragraphs");
+    assert!(s.contains("<w:pageBreakBefore/>"));
+    assert!(part(&bytes, "word/settings.xml").unwrap().contains("<w:mirrorMargins/>"));
+    assert!(d.contains("Chapter 1. The Beginning") && d.contains("Chapter 12. Rain: a study"));
+}
+
+#[test]
+fn manuscript_and_clean_layouts_ignore_the_style_settings() {
+    let f = fx();
+    sample_book(&f);
+    let strip = |b: Vec<u8>| ["word/document.xml", "word/styles.xml", "word/settings.xml"].map(|n| part(&b, n).unwrap());
+    let before = strip(f.export(&ExportOptions { layout: "manuscript".into(), ..bare() }));
+    set_style(&f, json!({"trim": {"preset": "a5"}, "body": {"font_family": "Verdana", "paragraph_style": "spaced"}, "scene_break_glyph": "~",
+        "matter": {"dedication": {"include": true, "text": "For Mira"}}}));
+    let after = strip(f.export(&ExportOptions { layout: "manuscript".into(), ..bare() }));
+    assert_eq!(before, after);
+    let d = &after[0];
+    assert!(d.contains(r#"w:w="12240" w:h="15840""#) && !d.contains("For Mira") && !d.contains("~"));
+    assert!(!after[2].contains("mirrorMargins"));
+}
+
+#[test]
+fn book_layout_honours_fonts_spacing_glyph_and_chapter_headings() {
+    let f = fx();
+    f.add("chapter", Some("5"), "The Road", doc(vec![p(vec![text("Onward.")]),
+        json!({"type":"sceneBreak","attrs":{"style":"default"}}), json!({"type":"sceneBreak","attrs":{"style":"fleuron"}}), p(vec![text("More.")])]));
+    f.add("epilogue", None, "Epilogue", doc(vec![p(vec![text("End.")])]));
+    set_style(&f, json!({
+        "trim": {"preset": "custom", "width_mm": 120, "height_mm": 190},
+        "margins": {"inner_mm": 18, "outer_mm": 10, "top_mm": 15, "bottom_mm": 25},
+        "body": {"font_family": "serif", "font_size_pt": 12, "line_height": 1.5, "paragraph_style": "spaced"},
+        "scene_break_glyph": "~ & <>",
+        "chapter": {"number_format": "roman", "show_title": false, "new_page": false, "drop_mm": 0}
+    }));
+    let bytes = f.export(&book_opts());
+    parse_all_xml(&bytes);
+    let d = part(&bytes, "word/document.xml").unwrap();
+    assert!(d.contains(r#"w:w="6803" w:h="10772""#), "custom page size");
+    assert!(d.contains(r#"w:top="850" w:right="567" w:bottom="1417" w:left="1020""#));
+    assert!(d.contains("Chapter V<") && !d.contains("The Road</w:t>") && d.contains(">Epilogue<"), "{d}");
+    assert!(d.contains("~ &amp; &lt;&gt;") && d.contains("❦"), "glyph replaces '* * *' only; fleuron stays");
+    assert!(!d.contains("* * *"));
+    let s = part(&bytes, "word/styles.xml").unwrap();
+    assert!(s.contains(r#"w:ascii="Times New Roman""#), "generic serif becomes a concrete family");
+    assert!(s.contains(r#"<w:sz w:val="24"/>"#) && s.contains(r#"w:line="360""#));
+    assert!(!s.contains("firstLine"), "spaced paragraphs have no indent");
+    assert!(s.contains(r#"w:after="192""#), "paragraph gap = 0.8 em of 12 pt");
+    let h1 = &s[s.find(r#"w:styleId="Heading1""#).unwrap()..];
+    let h1 = &h1[..h1.find("</w:style>").unwrap()];
+    assert!(!h1.contains("pageBreakBefore") && h1.contains(r#"w:before="0""#), "{h1}");
+}
+
+#[test]
+fn chapter_number_formats_read_digits_words_and_roman_labels() {
+    let f = fx();
+    f.add("chapter", Some("2"), "Two", doc(vec![p(vec![text("a")])]));
+    f.add("chapter", Some("Three"), "Three", doc(vec![p(vec![text("b")])]));
+    f.add("chapter", Some("IV"), "Four", doc(vec![p(vec![text("c")])]));
+    f.add("chapter", Some("5B"), "Odd", doc(vec![p(vec![text("d")])]));
+    for (fmt, want) in [("word", ["Chapter Two. Two", "Chapter Three. Three", "Chapter Four. Four", "Chapter 5B. Odd"]),
+                        ("roman", ["Chapter II. Two", "Chapter III. Three", "Chapter IV. Four", "Chapter 5B. Odd"]),
+                        ("number", ["Chapter 2. Two", "Chapter 3. Three", "Chapter 4. Four", "Chapter 5B. Odd"]),
+                        ("none", ["Two", "Three", "Four", "Odd"])] {
+        set_style(&f, json!({"chapter": {"number_format": fmt}}));
+        let d = part(&f.export(&book_opts()), "word/document.xml").unwrap();
+        for w in want {
+            assert!(d.contains(&format!(">{w}<")), "{fmt}: {w}");
+        }
+    }
+    // Word, roman and digit headings are still read back as numbered chapters by the importer.
+    set_style(&f, json!({"chapter": {"number_format": "word"}, "matter": {"title_page": false}}));
+    let prev = preview_from_bytes("a.docx", &f.export(&book_opts())).unwrap();
+    // (the odd "5B" label is not a pattern the importer knows, so it folds into the chapter before it)
+    assert_eq!(prev.chapters.len(), 3);
+    assert!(prev.chapters.iter().take(3).all(|c| c.kind == "chapter" && c.number_label.is_some()), "{:?}", prev.chapters.iter().map(|c| (&c.kind, &c.number_label)).collect::<Vec<_>>());
+}
+
+#[test]
+fn front_and_back_matter_follow_the_fixed_order_and_are_not_chapters() {
+    let f = fx();
+    sample_book(&f);
+    update_book_style_title(&f);
+    let on = |t: &str| json!({"include": true, "text": t});
+    set_style(&f, json!({"matter": {
+        "title_page": true,
+        "epigraph": on("\"All rivers run.\"\n- Anon"),
+        "about_author": on("A. Writer lives by the sea."),
+        "copyright": on("(c) 2026 A. Writer\n\nAll rights reserved."),
+        "acknowledgements": on("Thanks to <everyone> & more."),
+        "dedication": on("For Mira"),
+    }}));
+    let base = preview_from_bytes("a.docx", &f.export(&book_opts())).unwrap();
+    let bytes = f.export(&ExportOptions { toc: true, ..book_opts() });
+    parse_all_xml(&bytes);
+    let d = part(&bytes, "word/document.xml").unwrap();
+    let pos = |needle: &str| d.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
+    let order = ["The Tide", "(c) 2026 A. Writer", "All rights reserved.", "For Mira", "All rivers run.", "Contents", "Chapter 1. The Beginning", "Epilogue<", "Acknowledgements<", "Thanks to &lt;everyone&gt; &amp; more.", "About the Author<", "lives by the sea"];
+    let at: Vec<usize> = order.iter().map(|n| pos(n)).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{order:?} -> {at:?}");
+    assert!(d.contains(r#"<w:br/>"#), "single line breaks inside a paragraph are kept");
+    // Matter is never Heading 1, so the table of contents and the importer do not see chapters.
+    assert!(!d.contains(r#"<w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t xml:space="preserve">Acknowledgements"#));
+    assert_eq!(d.matches(r#"w:val="Heading1""#).count(), 5, "one per chapter only");
+    assert!(d.contains(r#"<w:pStyle w:val="MatterHeading"/>"#));
+    let prev = preview_from_bytes("b.docx", &bytes).unwrap();
+    assert_eq!(chapter_list(&prev), chapter_list(&base));
+    // title page off in the style wins over the export form's checkbox
+    set_style(&f, json!({"matter": {"title_page": false}}));
+    let d = part(&f.export(&ExportOptions { title_page: true, ..book_opts() }), "word/document.xml").unwrap();
+    assert!(!d.contains("BookTitle") && !d.contains("<w:titlePg/>"));
+    // excluded or blank pages are skipped
+    set_style(&f, json!({"matter": {"dedication": {"include": false}, "epigraph": {"text": "  "}}}));
+    let d = part(&f.export(&book_opts()), "word/document.xml").unwrap();
+    assert!(!d.contains("For Mira") && !d.contains("All rivers"));
 }

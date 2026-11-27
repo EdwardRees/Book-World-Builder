@@ -3,9 +3,11 @@
 //! atomic file write.
 
 pub mod docx;
+pub mod style;
 pub mod styles;
 
 use crate::commands::assets::{images_missing_alt, resolve_asset_path, sniff_mime, MissingAlt, MAX_ASSET_BYTES};
+use crate::commands::book_styles::get_style_settings;
 use crate::commands::books::get_book_style;
 use crate::db::{new_id, DbError, DbResult};
 use rusqlite::{Connection, OptionalExtension};
@@ -25,7 +27,7 @@ pub struct ExportOptions {
     pub title_page: bool,
     /// Insert a Word table-of-contents field (filled in when the file is opened in Word).
     pub toc: bool,
-    /// 'manuscript' | 'clean'
+    /// 'manuscript' | 'clean' | 'book' (the book's own style settings: page size, margins, fonts, front/back matter)
     pub layout: String,
     /// 'drop' | 'comments'
     pub notes: String,
@@ -48,6 +50,8 @@ pub struct ExportBook {
     /// The book default for scene breaks: '***' | 'fleuron' | 'asset'.
     pub scene_break_style: String,
     pub scene_break_asset: Option<String>,
+    /// The book's resolved style settings; set only for the 'book' layout.
+    pub style: Option<style::ResolvedStyle>,
 }
 
 #[derive(Debug, Clone)]
@@ -134,7 +138,7 @@ fn parse_doc(s: &str) -> Value {
     serde_json::from_str(s).unwrap_or(Value::Null)
 }
 
-fn load_book(conn: &Connection, book_id: &str) -> DbResult<ExportBook> {
+fn load_book(conn: &Connection, book_id: &str, use_style: bool) -> DbResult<ExportBook> {
     let (title, subtitle, author, language): (String, Option<String>, Option<String>, String) = conn
         .query_row("SELECT title, subtitle, author, language FROM books WHERE id=?1", [book_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .optional()?
@@ -148,6 +152,7 @@ fn load_book(conn: &Connection, book_id: &str) -> DbResult<ExportBook> {
         language,
         scene_break_style: sb.and_then(|s| s.get("style")).and_then(Value::as_str).unwrap_or("***").to_string(),
         scene_break_asset: sb.and_then(|s| s.get("asset_id")).and_then(Value::as_str).map(str::to_string),
+        style: if use_style { Some(style::resolve(&get_style_settings(conn, book_id)?.settings)) } else { None },
     })
 }
 
@@ -185,7 +190,7 @@ pub fn export_docx_bytes(conn: &Connection, data_dir: &Path, book_id: &str, opts
     if !matches!(opts.notes.as_str(), "drop" | "comments") {
         return Err(DbError::Invalid("Notes must be 'drop' or 'comments'.".into()));
     }
-    let book = load_book(conn, book_id)?;
+    let book = load_book(conn, book_id, opts.layout == "book")?;
     let chapters = load_chapters(conn, book_id, opts.chapter_ids.as_deref())?;
     let mut images = DbImages::new(conn, data_dir);
     docx::build(&book, &chapters, opts, &mut images)

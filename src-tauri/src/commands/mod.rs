@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod book_states;
+pub mod book_styles;
 pub mod boards;
 pub mod books;
 pub mod chapters;
@@ -20,6 +21,7 @@ pub mod timeline;
 use crate::db::{DbError, DbResult};
 use assets::{Asset, AssetUsage, DeleteReport, MissingAlt};
 use book_states::{BookEntryState, BookState, SeriesBible};
+use book_styles::StyleState;
 use boards::{BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove};
 use books::{BookSummary, BookUpdate, DeleteBookReport, DeleteImpact};
 use chapters::*;
@@ -533,6 +535,23 @@ pub fn get_book_style_cmd(db: State<Db>, book_id: String) -> DbResult<serde_json
 #[tauri::command]
 pub fn update_book_style_cmd(db: State<Db>, book_id: String, patch: serde_json::Value) -> DbResult<serde_json::Value> {
     db.with(|c| books::update_book_style(c, &book_id, &patch))
+}
+
+/// Typed per-book style settings (trim, margins, fonts, chapter headings, front/back matter). Defaults when none are saved.
+#[tauri::command]
+pub fn get_book_layout_cmd(db: State<Db>, book_id: String) -> DbResult<StyleState> {
+    db.with(|c| book_styles::get_style_settings(c, &book_id))
+}
+
+/// Merge patch over the current settings; validated as a whole, nothing is saved when it is rejected.
+#[tauri::command]
+pub fn update_book_layout_cmd(db: State<Db>, book_id: String, patch: serde_json::Value) -> DbResult<StyleState> {
+    db.with(|c| book_styles::update_style_settings(c, &book_id, &patch))
+}
+
+#[tauri::command]
+pub fn reset_book_layout_cmd(db: State<Db>, book_id: String) -> DbResult<StyleState> {
+    db.with(|c| book_styles::reset_style_settings(c, &book_id))
 }
 
 // ---------------------------------------------------------------

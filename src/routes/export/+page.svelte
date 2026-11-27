@@ -12,7 +12,8 @@
   let seededFor = '';
   let titlePage = $state(true);
   let toc = $state(false);
-  let layout = $state<'manuscript' | 'clean'>('manuscript');
+  let layout = $state<'manuscript' | 'clean' | 'book'>('manuscript');
+  let styleSaved = $state(false);
   let notes = $state<'drop' | 'comments'>('drop');
   let allowMissingAlt = $state(false);
 
@@ -29,6 +30,21 @@
       seededFor = id;
       result = null;
     }
+  });
+
+  // A book with saved style settings exports with them by default; otherwise the standard manuscript layout stays.
+  async function loadStyle(id: string) {
+    try {
+      const st = await data.getBookLayout(id);
+      styleSaved = st.saved;
+      layout = st.saved ? 'book' : 'manuscript';
+    } catch {
+      styleSaved = false;
+    }
+  }
+  $effect(() => {
+    const id = manuscript.book?.book_id;
+    if (id) untrack(() => void loadStyle(id));
   });
 
   async function refreshMissing() {
@@ -138,7 +154,11 @@
 
     <fieldset>
       <legend>Front of the book</legend>
-      <label class="inline"><input type="checkbox" bind:checked={titlePage} /> Title page (title, subtitle and author from Book details)</label>
+      {#if layout === 'book'}
+        <p class="muted">With the Book style layout, the title page, copyright, dedication and other front and back pages come from <a href="/export/style">Book style</a>.</p>
+      {:else}
+        <label class="inline"><input type="checkbox" bind:checked={titlePage} /> Title page (title, subtitle and author from Book details)</label>
+      {/if}
       <label class="inline"><input type="checkbox" bind:checked={toc} aria-describedby="toc-help" /> Table of contents</label>
       <p id="toc-help" class="muted">A Word table-of-contents field built from the chapter headings. It shows a one-line placeholder
         until Word updates it; Word offers to do that when the file opens (answer Yes), or right-click it and choose Update Field.</p>
@@ -150,7 +170,10 @@
         Standard manuscript: Times New Roman 12 pt, double spaced, 1 inch margins, first-line indents</label>
       <label class="inline"><input type="radio" name="layout" value="clean" bind:group={layout} />
         Clean: Georgia 11 pt, 1.15 spacing, no indents</label>
-      <p class="muted">US Letter pages. Fonts are the ones named; Word substitutes another if they are not installed.</p>
+      <label class="inline"><input type="radio" name="layout" value="book" bind:group={layout} />
+        Book style: page size, margins, fonts, chapter headings and front and back matter from this book’s
+        <a href="/export/style">Book style settings</a>{#if !styleSaved} (defaults until you save some){/if}</label>
+      <p class="muted">The first two use US Letter pages. Fonts are the ones named; Word substitutes another if they are not installed.</p>
     </fieldset>
 
     <fieldset>

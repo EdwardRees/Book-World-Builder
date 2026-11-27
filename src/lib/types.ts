@@ -243,13 +243,35 @@ export interface BookStyle {
   [key: string]: unknown;
 }
 
+// ---- Book layout (typed per-book style: trim, margins, fonts, chapter headings, front/back matter) ----
+export type NumberFormat = 'none' | 'number' | 'word' | 'roman';
+export interface MatterText { include: boolean; text: string }
+export interface BookLayoutSettings {
+  trim: { preset: string; width_mm: number; height_mm: number };
+  margins: { inner_mm: number; outer_mm: number; top_mm: number; bottom_mm: number };
+  body: { font_family: string; font_size_pt: number; line_height: number; paragraph_style: 'indent' | 'spaced' };
+  scene_break_glyph: string;
+  chapter: { number_format: NumberFormat; show_title: boolean; new_page: boolean; drop_mm: number };
+  matter: {
+    title_page: boolean;
+    copyright: MatterText; dedication: MatterText; epigraph: MatterText;
+    acknowledgements: MatterText; about_author: MatterText;
+  };
+}
+export interface BookLayoutState {
+  settings: BookLayoutSettings;
+  /** False while the book still uses the built-in defaults. */
+  saved: boolean;
+}
+
 export interface ExportOptions {
   /** Null exports the whole book. */
   chapter_ids: string[] | null;
   title_page: boolean;
   /** A Word table-of-contents field, filled in when the file is opened in Word. */
   toc: boolean;
-  layout: 'manuscript' | 'clean';
+  /** 'book' uses the book's own style settings (page size, margins, fonts, front and back matter). */
+  layout: 'manuscript' | 'clean' | 'book';
   /** What to do with each chapter's author notes. */
   notes: 'drop' | 'comments';
   /** Export even though some images have no alt text. */

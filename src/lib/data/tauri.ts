@@ -12,6 +12,9 @@ export const tauriAdapter: DataAdapter = {
   updateBook: (bookId, update) => invoke('update_book_cmd', { bookId, update }),
   getBookStyle: (bookId) => invoke('get_book_style_cmd', { bookId }),
   updateBookStyle: (bookId, patch) => invoke('update_book_style_cmd', { bookId, patch }),
+  getBookLayout: (bookId) => invoke('get_book_layout_cmd', { bookId }),
+  updateBookLayout: (bookId, patch) => invoke('update_book_layout_cmd', { bookId, patch }),
+  resetBookLayout: (bookId) => invoke('reset_book_layout_cmd', { bookId }),
   listChapters: (bookId) => invoke('list_chapters_cmd', { bookId }),
   getChapter: (id) => invoke('get_chapter_cmd', { id }),
   createChapter: ({ bookId, kind, numberLabel = null, title, afterId = null }) =>
