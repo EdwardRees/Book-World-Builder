@@ -1,6 +1,6 @@
 //! Full-text search (FTS5) over entries and chapters, and the alias-aware manuscript find.
 //!
-//! The indexes (`entries_fts`, `chapters_fts`) are maintained by SQL triggers (migration 0002), so every write
+//! The indexes (`entries_fts`, `chapters_fts`, and `facts_fts` from migration 0011) are maintained by SQL triggers, so every write
 //! path keeps them in sync. Entry bodies are indexed through the derived `entries.body_text` column (plain
 //! text, never TipTap JSON); chapters through `chapters.plain_text`.
 //!
@@ -25,6 +25,19 @@ pub enum SearchScope {
     All,
     Entries,
     Chapters,
+    /// Only story-lens fact text (`facts_fts`, migration 0011).
+    Facts,
+}
+
+/// A story-lens fact whose text matched. The lens page opens it at `/lens?mode=fact&fact=<id>`.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct FactHit {
+    pub id: String,
+    /// Matches wrapped in HIT_START/HIT_END.
+    pub snippet: String,
+    pub is_true: bool,
+    pub about_entry_id: Option<String>,
+    pub about_entry_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -65,6 +78,8 @@ pub struct ViaEntry {
 pub struct SearchResults {
     pub entries: Vec<EntryHit>,
     pub chapters: Vec<ChapterHit>,
+    /// Facts whose text matches (scope `all` and `facts`).
+    pub facts: Vec<FactHit>,
 }
 
 /// Turns free text into a safe FTS5 query, or None when it has no searchable word.
@@ -87,6 +102,22 @@ fn entry_hits(conn: &Connection, world_id: &str, q: &str, limit: usize) -> DbRes
     )?;
     let rows = st.query_map(params![q, world_id, HIT_START.to_string(), HIT_END.to_string(), limit as i64], |r| {
         Ok(EntryHit { id: r.get(0)?, snippet: r.get(1)?, name: r.get(2)?, slug: r.get(3)?, entry_type: r.get(4)?, summary: r.get(5)? })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Facts of the world whose text matches. Joined back to `facts` (and its subject entry, which may be gone) at query
+/// time, so an index row without a live fact never shows.
+fn fact_hits(conn: &Connection, world_id: &str, q: &str, limit: usize) -> DbResult<Vec<FactHit>> {
+    let mut st = conn.prepare(
+        "SELECT x.id, snippet(facts_fts, 2, ?3, ?4, '…', 16), x.is_true, e.id, e.name
+         FROM facts_fts f JOIN facts x ON x.id = f.fact_id AND x.world_id = f.world_id
+         LEFT JOIN entries e ON e.id = x.about_entry_id
+         WHERE facts_fts MATCH ?1 AND f.world_id = ?2
+         ORDER BY bm25(facts_fts, 0, 0, 1), x.created_at, x.id LIMIT ?5",
+    )?;
+    let rows = st.query_map(params![q, world_id, HIT_START.to_string(), HIT_END.to_string(), limit as i64], |r| {
+        Ok(FactHit { id: r.get(0)?, snippet: r.get(1)?, is_true: r.get::<_, i64>(2)? != 0, about_entry_id: r.get(3)?, about_entry_name: r.get(4)? })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -137,17 +168,20 @@ fn chapter_text_hits(conn: &Connection, world_id: &str, q: &str, limit: usize) -
     Ok(out)
 }
 
-/// Searches entry names, aliases, summaries and bodies, and chapter titles and text. Results are ranked by
+/// Searches entry names, aliases, summaries and bodies, chapter titles and text, and story-lens fact text. Results are ranked by
 /// relevance (names weigh most). Blank or symbol-only input gives empty results.
 pub fn search(conn: &Connection, world_id: &str, query: &str, scope: SearchScope, limit: usize) -> DbResult<SearchResults> {
     let Some(q) = fts_query(query) else { return Ok(SearchResults::default()) };
     let limit = limit.clamp(1, 200);
     let mut res = SearchResults::default();
-    if scope != SearchScope::Chapters {
+    if matches!(scope, SearchScope::All | SearchScope::Entries) {
         res.entries = entry_hits(conn, world_id, &q, limit)?;
     }
-    if scope != SearchScope::Entries {
+    if matches!(scope, SearchScope::All | SearchScope::Chapters) {
         res.chapters = chapter_text_hits(conn, world_id, &q, limit)?.into_iter().map(|(_, c)| c).collect();
+    }
+    if matches!(scope, SearchScope::All | SearchScope::Facts) {
+        res.facts = fact_hits(conn, world_id, &q, limit)?;
     }
     Ok(res)
 }
@@ -502,5 +536,62 @@ mod tests {
         let (t, b): (Option<String>, Option<String>) =
             conn.query_row("SELECT template_id, builtin_template FROM entries WHERE id='e1'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert!(t.is_none() && b.is_none(), "existing entries are untouched");
+    }
+
+    fn fact(conn: &Connection, world: &str, text: &str, about: Option<&str>) -> String {
+        use crate::commands::knowledge::{create_fact, FactEdit};
+        create_fact(conn, world, FactEdit { text: text.into(), about_entry_id: about.map(str::to_string), is_true: true, from_chapter_id: None, reveal_chapter_id: None }).unwrap().id
+    }
+    fn fact_ids(r: &SearchResults) -> Vec<&str> {
+        r.facts.iter().map(|f| f.id.as_str()).collect()
+    }
+
+    #[test]
+    fn fact_text_is_searchable_and_follows_edits_and_deletes() {
+        use crate::commands::knowledge::{delete_fact, update_fact, FactEdit};
+        let (conn, b) = setup();
+        let w = &b.world_id;
+        let mira = create_entry(&conn, w, "character", "Mira Cole").unwrap().summary.id;
+        let f1 = fact(&conn, w, "The ferrywoman is the lost heir", Some(&mira));
+        let f2 = fact(&conn, w, "Zoë keeps a café secret", None);
+        let r = search(&conn, w, "heir", SearchScope::Facts, 10).unwrap();
+        assert_eq!(fact_ids(&r), [f1.as_str()]);
+        assert_eq!((r.facts[0].about_entry_name.as_deref(), r.facts[0].is_true), (Some("Mira Cole"), true));
+        assert!(r.facts[0].snippet.contains(HIT_START) && r.facts[0].snippet.contains(HIT_END), "matches are marked");
+        assert!(r.entries.is_empty() && r.chapters.is_empty(), "facts scope returns only facts");
+        assert_eq!(fact_ids(&search(&conn, w, "he", SearchScope::Facts, 10).unwrap()), [f1.as_str()], "prefix match");
+        assert_eq!(fact_ids(&search(&conn, w, "CAFE", SearchScope::All, 10).unwrap()), [f2.as_str()], "case and diacritics are folded; scope all includes facts");
+        assert!(search(&conn, w, "heir", SearchScope::Entries, 10).unwrap().facts.is_empty());
+        assert!(search(&conn, w, "heir", SearchScope::Chapters, 10).unwrap().facts.is_empty());
+        // facts never leak into entry or chapter search through body_text
+        assert!(search(&conn, w, "heir", SearchScope::All, 10).unwrap().entries.is_empty());
+        // hostile input is quoted, not parsed
+        for q in ["\"", "heir OR", "NEAR(", "heir*", "a:b", "-heir", "(heir"] {
+            search(&conn, w, q, SearchScope::Facts, 10).unwrap_or_else(|e| panic!("{q:?}: {e}"));
+        }
+        // an edit replaces the old words; the subject entry going away keeps the fact (and its hit)
+        update_fact(&conn, &f1, FactEdit { text: "The ferrywoman is a decoy".into(), about_entry_id: Some(mira.clone()), is_true: false, from_chapter_id: None, reveal_chapter_id: None }).unwrap();
+        assert!(search(&conn, w, "heir", SearchScope::Facts, 10).unwrap().facts.is_empty());
+        let r = search(&conn, w, "decoy", SearchScope::Facts, 10).unwrap();
+        assert_eq!((fact_ids(&r), r.facts[0].is_true), (vec![f1.as_str()], false));
+        delete_entry(&conn, &mira).unwrap();
+        let r = search(&conn, w, "decoy", SearchScope::Facts, 10).unwrap();
+        assert_eq!((fact_ids(&r), r.facts[0].about_entry_name.clone()), (vec![f1.as_str()], None));
+        delete_fact(&conn, &f1).unwrap();
+        assert!(search(&conn, w, "decoy", SearchScope::Facts, 10).unwrap().facts.is_empty());
+        assert_eq!(fts_rows(&conn, "facts_fts"), 1, "no stale rows");
+    }
+
+    #[test]
+    fn fact_search_is_limited_to_the_world_and_a_world_delete_clears_the_index() {
+        let (conn, b) = setup();
+        conn.execute("INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w2','Other','t','t')", []).unwrap();
+        fact(&conn, &b.world_id, "shared words here", None);
+        fact(&conn, "w2", "shared words there", None);
+        assert_eq!(search(&conn, &b.world_id, "shared", SearchScope::Facts, 10).unwrap().facts.len(), 1);
+        assert_eq!(search(&conn, "w2", "shared", SearchScope::Facts, 10).unwrap().facts.len(), 1);
+        conn.execute("DELETE FROM worlds WHERE id='w2'", []).unwrap();
+        assert_eq!(fts_rows(&conn, "facts_fts"), 1);
+        assert!(search(&conn, "w2", "shared", SearchScope::Facts, 10).unwrap().facts.is_empty());
     }
 }

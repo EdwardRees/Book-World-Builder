@@ -573,7 +573,14 @@ export interface IndexEntry {
 }
 export type IndexSort = 'name' | 'recent';
 
-export type SearchScope = 'all' | 'entries' | 'chapters';
+export type SearchScope = 'all' | 'entries' | 'chapters' | 'facts';
+/** A story-lens fact whose text matched; open it at `/lens?mode=fact&fact=<id>`. */
+export interface FactHit {
+  id: string;
+  /** Matches wrapped in \u0001 ... \u0002; split with snippetParts(). Never render as HTML. */
+  snippet: string;
+  is_true: boolean; about_entry_id: string | null; about_entry_name: string | null;
+}
 export interface EntryHit {
   id: string; name: string; slug: string; type: EntryType; summary: string | null;
   /** Matches wrapped in \u0001 ... \u0002; split with snippetParts(). Never render as HTML. */
@@ -584,7 +591,7 @@ export interface ChapterHit {
   chapter_id: string; book_id: string; book_title: string; kind: ChapterKind; number_label: string | null;
   title: string; position: number; snippet: string | null; via_entries: ViaEntry[];
 }
-export interface SearchResults { entries: EntryHit[]; chapters: ChapterHit[] }
+export interface SearchResults { entries: EntryHit[]; chapters: ChapterHit[]; facts: FactHit[] }
 export interface FoundEntry { entry_id: string; name: string; slug: string; type: EntryType; matched: string; terms: string[] }
 export interface ManuscriptFind { entries: FoundEntry[]; chapters: ChapterHit[] }
 

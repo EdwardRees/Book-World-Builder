@@ -190,6 +190,17 @@ fn facts_and_who_knows_them_are_never_published() {
         }).unwrap();
     }
     const MARKERS: &[&str] = &["FACTSECRETTEXT", "lost heir", "FACTLIETEXT", "is cursed", "KNOWHOWMARKER", "KNOWNOTESMARKER", "suspects"];
+    // The fact text really is in the search index (so a leak through the index path would be caught below), and it is
+    // reachable only through the fact search.
+    use crate::commands::search::{search, SearchScope};
+    let found = search(&f.c, &f.world, "FACTSECRETTEXT", SearchScope::Facts, 10).unwrap();
+    assert_eq!(found.facts.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), [fact.id.as_str()]);
+    assert_eq!(search(&f.c, &f.world, "FACTLIETEXT cursed", SearchScope::Facts, 10).unwrap().facts.len(), 1);
+    let all = search(&f.c, &f.world, "FACTSECRETTEXT", SearchScope::All, 10).unwrap();
+    assert!(all.entries.is_empty() && all.chapters.is_empty(), "fact text is not in the entry or chapter indexes");
+    let mut ents = f.c.prepare("SELECT body_text, summary FROM entries WHERE world_id=?1").unwrap();
+    let texts: Vec<(String, Option<String>)> = ents.query_map([&f.world], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|x| x.unwrap()).collect();
+    assert!(texts.iter().all(|(b, s)| !b.contains("FACTSECRETTEXT") && !s.clone().unwrap_or_default().contains("FACTSECRETTEXT")), "body_text never holds fact text");
     for h in [Horizon::Everything, ch(&f.ch1), ch(&f.ch3)] {
         let mut o = opts(h);
         o.include_states = true;

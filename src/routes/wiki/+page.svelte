@@ -9,7 +9,7 @@
   import { snippetParts } from '$lib/wiki/snippet';
   import { ENTRY_TYPES, chapterRefLabel, typeLabel } from '$lib/world';
   import type {
-    ChapterHit, EntryHit, EntryType, FoundEntry, IndexEntry, PlaceTreeNode, Tag
+    ChapterHit, EntryHit, EntryType, FactHit, FoundEntry, IndexEntry, PlaceTreeNode, Tag
   } from '$lib/types';
 
   /*
@@ -19,11 +19,11 @@
    *   /wiki?view=type          grouped by type   (&type=place: just that type)
    *   /wiki?view=tags          all tags          (&tag=main cast: entries with that tag)
    *   /wiki?view=places        the place hierarchy as a collapsible tree
-   *   /wiki?q=mira             search            (&scope=entries|manuscript, &aliases=0 to match text only)
+   *   /wiki?q=mira             search            (&scope=entries|manuscript|facts, &aliases=0 to match text only)
    */
   const params = $derived(page.url.searchParams);
   const q = $derived((params.get('q') ?? '').trim());
-  const scope = $derived((params.get('scope') === 'entries' ? 'entries' : params.get('scope') === 'manuscript' ? 'manuscript' : 'all'));
+  const scope = $derived((params.get('scope') === 'entries' ? 'entries' : params.get('scope') === 'manuscript' ? 'manuscript' : params.get('scope') === 'facts' ? 'facts' : 'all'));
   const expand = $derived(params.get('aliases') !== '0');
   const tagName = $derived(params.get('tag'));
   const typeParam = $derived(ENTRY_TYPES.some((t) => t.type === params.get('type')) ? (params.get('type') as EntryType) : null);
@@ -38,6 +38,7 @@
   let places = $state<PlaceTreeNode[]>([]);
   let entryHits = $state<EntryHit[]>([]);
   let chapterHits = $state<ChapterHit[]>([]);
+  let factHits = $state<FactHit[]>([]);
   let foundEntries = $state<FoundEntry[]>([]);
   let loading = $state(false);
   let error = $state<string | null>(null);
@@ -52,11 +53,13 @@
     (async () => {
       try {
         if (v === 'search') {
-          const [r, f] = await Promise.all([
-            sc === 'manuscript' ? Promise.resolve(null) : data.search(w, qq, 'entries', 40),
-            sc === 'entries' ? Promise.resolve(null) : data.findInManuscript(w, qq, ex, 200)
+          const [r, f, fx] = await Promise.all([
+            sc === 'manuscript' || sc === 'facts' ? Promise.resolve(null) : data.search(w, qq, 'entries', 40),
+            sc === 'entries' || sc === 'facts' ? Promise.resolve(null) : data.findInManuscript(w, qq, ex, 200),
+            sc === 'all' || sc === 'facts' ? data.search(w, qq, 'facts', 40) : Promise.resolve(null)
           ]);
           if (!live) return;
+          factHits = fx?.facts ?? [];
           entryHits = r?.entries ?? [];
           chapterHits = f?.chapters ?? [];
           foundEntries = f?.entries ?? [];
@@ -132,14 +135,15 @@
     <a href={searchUrl({ scope: null })} aria-current={scope === 'all' ? 'true' : undefined}>Everything</a>
     <a href={searchUrl({ scope: 'entries' })} aria-current={scope === 'entries' ? 'true' : undefined}>Entries</a>
     <a href={searchUrl({ scope: 'manuscript' })} aria-current={scope === 'manuscript' ? 'true' : undefined}>Manuscript</a>
-    {#if scope !== 'entries'}
+    <a href={searchUrl({ scope: 'facts' })} aria-current={scope === 'facts' ? 'true' : undefined}>Facts</a>
+    {#if scope === 'all' || scope === 'manuscript'}
       <button type="button" class="opt" aria-pressed={expand} onclick={() => goto(searchUrl({ aliases: expand ? '0' : null }))}>
         Include other names of a matching entry
       </button>
     {/if}
   </div>
 
-  {#if scope !== 'manuscript'}
+  {#if scope === 'all' || scope === 'entries'}
     <section aria-labelledby="r-entries">
       <h2 id="r-entries">Entries <span class="count">{entryHits.length}</span></h2>
       {#if entryHits.length === 0 && !loading}<p class="muted">No entries match.</p>{/if}
@@ -154,7 +158,26 @@
     </section>
   {/if}
 
-  {#if scope !== 'entries'}
+  {#if scope === 'all' || scope === 'facts'}
+    <section aria-labelledby="r-facts">
+      <h2 id="r-facts">Story facts <span class="count">{factHits.length}</span></h2>
+      <p class="muted">Secrets, lies and rumours from the Story lens. These are for you only and are never published.</p>
+      {#if factHits.length === 0 && !loading}<p class="muted">No facts match.</p>{/if}
+      <ul class="hits">
+        {#each factHits as h (h.id)}
+          <li data-fact={h.id}>
+            <a class="name" href={`/lens?mode=fact&fact=${encodeURIComponent(h.id)}`}
+               aria-label={`Who knows this fact in the Story lens: ${snippetParts(h.snippet).map((p) => p.text).join('')}`}>Who knows this?</a>
+            {#if !h.is_true}<span class="type">lie or rumour</span>{/if}
+            {#if h.about_entry_name}<span class="type">about {h.about_entry_name}</span>{/if}
+            <p class="snip">{#each snippetParts(h.snippet) as p}{#if p.hit}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}</p>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
+
+  {#if scope === 'all' || scope === 'manuscript'}
     <section aria-labelledby="r-chapters">
       <h2 id="r-chapters">In the manuscript <span class="count">{chapterHits.length}</span></h2>
       {#each foundEntries as f (f.entry_id)}

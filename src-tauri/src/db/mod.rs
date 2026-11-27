@@ -12,6 +12,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0008_view_layouts", include_str!("migrations/0008_view_layouts.sql")),
     ("0009_board_link_direction", include_str!("migrations/0009_board_link_direction.sql")),
     ("0010_book_cover", include_str!("migrations/0010_book_cover.sql")),
+    ("0011_facts_fts", include_str!("migrations/0011_facts_fts.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -290,7 +291,7 @@ pub(crate) mod tests {
 
         migrate(&conn).unwrap();
         assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
-        assert_eq!(MIGRATIONS.len(), 10);
+        assert_eq!(MIGRATIONS.len(), 11);
         assert!(columns(&conn).contains(&"direction".to_string()));
         assert_eq!(snapshot(&conn), before, "existing connectors are untouched");
         let dirs: Vec<String> = conn.prepare("SELECT direction FROM board_links ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
@@ -334,7 +335,7 @@ pub(crate) mod tests {
 
         migrate(&conn).unwrap();
         assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
-        assert_eq!(MIGRATIONS.len(), 10);
+        assert_eq!(MIGRATIONS.len(), 11);
         assert!(has("facts") && has("fact_knowledge") && has("view_layouts"));
         assert!(has("entry_book_states"));
         assert_eq!(snapshot(&conn), before, "existing data is untouched");
@@ -377,5 +378,39 @@ pub(crate) mod tests {
         assert_eq!(conn.query_row("SELECT cover_asset_id IS NULL FROM books WHERE id='b1'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
         assert_eq!(conn.query_row("SELECT count(*) FROM books", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
         migrate(&conn).unwrap(); // running again changes nothing
+    }
+
+    #[test]
+    fn migration_0011_backfills_existing_facts_and_keeps_the_index_in_step() {
+        let conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrate_to(&conn, 10).unwrap();
+        conn.execute_batch(
+            "INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w','World','t','t');
+             INSERT INTO facts (id, world_id, text, created_at, updated_at) VALUES ('f1','w','The ferryman is the lost heir','t','t');
+             INSERT INTO facts (id, world_id, text, created_at, updated_at) VALUES ('f2','w','Zoë hides a café','t','t');",
+        )
+        .unwrap();
+        let hits = |c: &Connection, q: &str| -> Vec<String> {
+            c.prepare("SELECT fact_id FROM facts_fts WHERE facts_fts MATCH ?1 ORDER BY fact_id").unwrap().query_map([q], |r| r.get::<_, String>(0)).unwrap().map(|x| x.unwrap()).collect()
+        };
+        migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
+        assert_eq!(hits(&conn, "\"heir\"*"), ["f1"], "existing facts are backfilled");
+        assert_eq!(hits(&conn, "\"cafe\"*"), ["f2"], "diacritics are folded");
+        assert_eq!(conn.query_row("SELECT count(*) FROM facts", [], |r| r.get::<_, i64>(0)).unwrap(), 2, "facts are untouched");
+        assert_eq!(conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+        // the triggers: update, insert, delete and a world's cascade
+        conn.execute("UPDATE facts SET text='The ferryman is a decoy' WHERE id='f1'", []).unwrap();
+        assert!(hits(&conn, "\"heir\"*").is_empty());
+        assert_eq!(hits(&conn, "\"decoy\"*"), ["f1"]);
+        conn.execute("INSERT INTO facts (id, world_id, text, created_at, updated_at) VALUES ('f3','w','A third secret','t','t')", []).unwrap();
+        assert_eq!(hits(&conn, "\"third\"*"), ["f3"]);
+        conn.execute("DELETE FROM facts WHERE id='f3'", []).unwrap();
+        assert!(hits(&conn, "\"third\"*").is_empty());
+        migrate(&conn).unwrap(); // running again changes nothing
+        assert_eq!(conn.query_row("SELECT count(*) FROM facts_fts", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        conn.execute("DELETE FROM worlds WHERE id='w'", []).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM facts_fts", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "a world's cascade removes its index rows");
     }
 }
