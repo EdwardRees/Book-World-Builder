@@ -1,0 +1,157 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BookInfo, BookSummary, Chapter, ChapterSummary } from '$lib/types';
+
+const info = (n: number): BookInfo => ({ world_id: 'w', book_id: `b${n}`, title: `Book ${n}`, subtitle: null, author: null, trim_size: '5x8' });
+const summary = (n: number, order = n): BookSummary => ({
+  book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: order, trim_size: '5x8',
+  chapter_count: 1, word_count: 0, last_edited: 't'
+});
+const sum = (id: string): ChapterSummary => ({ id, position: 1, kind: 'chapter', number_label: '1', title: id, word_count: 0, status: 'draft' });
+const chapter = (id: string, book: string): Chapter => ({
+  ...sum(id), book_id: book, content: '{}', summary_text: null, pov_entry_id: null, location_entry_id: null, timeline_note: null, notes: '{}', updated_at: 't'
+});
+
+// chapters by book; the book each chapter lives in
+let chaptersOf: Record<string, string[]>;
+let activeId: string;
+let books: BookSummary[];
+const api = vi.hoisted(() => ({
+  getBook: vi.fn(), listBooks: vi.fn(), setActiveBook: vi.fn(), listChapters: vi.fn(), createChapter: vi.fn(), getChapter: vi.fn(),
+  createBook: vi.fn(), updateBook: vi.fn(), reorderBooks: vi.fn(), deleteBook: vi.fn(), saveChapterContent: vi.fn(),
+  updateChapterBreakdown: vi.fn()
+}));
+vi.mock('$lib/data', () => ({ data: api }));
+import { manuscript } from './manuscript.svelte';
+
+const bookOf = (id: string) => Object.keys(chaptersOf).find((b) => chaptersOf[b].includes(id))!;
+
+beforeEach(() => {
+  chaptersOf = { b1: ['c1', 'c2'], b2: ['d1'], b3: [] };
+  activeId = 'b1';
+  books = [summary(1), summary(2), summary(3)];
+  for (const f of Object.values(api)) f.mockReset();
+  api.getBook.mockImplementation(async () => info(Number(activeId.slice(1))));
+  api.listBooks.mockImplementation(async () => books);
+  api.setActiveBook.mockImplementation(async (id: string) => { activeId = id; return info(Number(id.slice(1))); });
+  api.listChapters.mockImplementation(async (b: string) => chaptersOf[b].map(sum));
+  api.getChapter.mockImplementation(async (id: string) => chapter(id, bookOf(id)));
+  api.createChapter.mockImplementation(async ({ bookId }: { bookId: string }) => { chaptersOf[bookId].push('new-' + bookId); return sum('new-' + bookId); });
+  api.saveChapterContent.mockResolvedValue({ word_count: 0, updated_at: 't', revision_created: false });
+  manuscript.error = null;
+});
+
+describe('manuscript store with several books', () => {
+  it('starts in the active book and lists every book', async () => {
+    activeId = 'b2';
+    await manuscript.init();
+    expect(manuscript.error).toBeNull();
+    expect(manuscript.book?.book_id).toBe('b2');
+    expect(manuscript.chapters.map((c) => c.id)).toEqual(['d1']);
+    expect(manuscript.current?.id).toBe('d1');
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b1', 'b2', 'b3']);
+  });
+
+  it('switches books: persists the choice, swaps outline and chapter together, and flushes unsaved text first', async () => {
+    await manuscript.init();
+    manuscript.queueSave('c1', '{"type":"doc"}');
+    await manuscript.switchBook('b2');
+    expect(api.saveChapterContent).toHaveBeenCalledWith('c1', '{"type":"doc"}');
+    expect(api.saveChapterContent.mock.invocationCallOrder[0]).toBeLessThan(api.setActiveBook.mock.invocationCallOrder[0]);
+    expect(api.setActiveBook).toHaveBeenCalledWith('b2');
+    expect(manuscript.book?.book_id).toBe('b2');
+    expect(manuscript.chapters.map((c) => c.id)).toEqual(['d1']);
+    expect(manuscript.current?.id).toBe('d1');
+    await manuscript.switchBook('b2');
+    expect(api.setActiveBook).toHaveBeenCalledTimes(1); // already active: nothing to do
+  });
+
+  it('gives an empty book its first chapter when switching to it', async () => {
+    await manuscript.init();
+    await manuscript.switchBook('b3');
+    expect(api.createChapter).toHaveBeenCalledWith(expect.objectContaining({ bookId: 'b3', title: 'Untitled' }));
+    expect(manuscript.chapters.map((c) => c.id)).toEqual(['new-b3']);
+    expect(manuscript.current?.id).toBe('new-b3');
+  });
+
+  it('reports a failed switch and stays in the current book', async () => {
+    await manuscript.init();
+    api.setActiveBook.mockRejectedValueOnce('not found: book b9');
+    await manuscript.switchBook('b9');
+    expect(manuscript.error).toContain('not found');
+    expect(manuscript.book?.book_id).toBe('b1');
+    expect(manuscript.chapters.map((c) => c.id)).toEqual(['c1', 'c2']);
+  });
+
+  it('opening a chapter of another book makes that book active, so outline and editor agree', async () => {
+    await manuscript.init();
+    await manuscript.open('d1');
+    expect(api.setActiveBook).toHaveBeenCalledWith('b2');
+    expect(manuscript.book?.book_id).toBe('b2');
+    expect(manuscript.chapters.map((c) => c.id)).toEqual(['d1']);
+    expect(manuscript.current?.id).toBe('d1');
+    // a chapter of the same book is just opened
+    api.setActiveBook.mockClear();
+    await manuscript.open('d1');
+    expect(api.setActiveBook).not.toHaveBeenCalled();
+  });
+
+  it('adds new chapters to the active book after a cross-book open', async () => {
+    await manuscript.init();
+    await manuscript.open('d1');
+    await manuscript.addChapter('chapter');
+    expect(api.createChapter).toHaveBeenCalledWith(expect.objectContaining({ bookId: 'b2', afterId: 'd1' }));
+  });
+
+  it('creates a book and refreshes the list; a rejected create leaves the list alone', async () => {
+    await manuscript.init();
+    api.createBook.mockImplementation(async (_w: string, title: string) => { books = [...books, { ...summary(4), title }]; return { ...info(4), title }; });
+    const b = await manuscript.createBook('Four', null, null);
+    expect(api.createBook).toHaveBeenCalledWith('w', 'Four', null, null);
+    expect(b?.title).toBe('Four');
+    expect(manuscript.books).toHaveLength(4);
+    api.createBook.mockRejectedValueOnce('Title must be 1 to 300 characters');
+    await expect(manuscript.createBook('', null, null)).rejects.toContain('Title must be');
+    expect(manuscript.books).toHaveLength(4);
+  });
+
+  it('renames the active book in both places and any other book in the list only', async () => {
+    await manuscript.init();
+    api.updateBook.mockImplementation(async (id: string, u: { title?: string }) => {
+      books = books.map((b) => (b.book_id === id ? { ...b, title: u.title ?? b.title } : b));
+      return { ...info(Number(id.slice(1))), title: u.title ?? 'x' };
+    });
+    await manuscript.updateAnyBook('b2', { title: 'Renamed two' });
+    expect(manuscript.book?.title).toBe('Book 1');
+    expect(manuscript.books[1].title).toBe('Renamed two');
+    await manuscript.updateBook({ title: 'Renamed one' });
+    expect(manuscript.book?.title).toBe('Renamed one');
+    expect(manuscript.books[0].title).toBe('Renamed one');
+  });
+
+  it('reorders books from the backend answer', async () => {
+    await manuscript.init();
+    api.reorderBooks.mockResolvedValue([summary(2, 1), summary(1, 2), summary(3, 3)]);
+    await manuscript.reorderBooks(['b2', 'b1', 'b3']);
+    expect(api.reorderBooks).toHaveBeenCalledWith('w', ['b2', 'b1', 'b3']);
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b2', 'b1', 'b3']);
+  });
+
+  it('deleting the active book loads the neighbour the backend picked; deleting another leaves the editor alone', async () => {
+    await manuscript.init();
+    api.deleteBook.mockImplementation(async (id: string) => {
+      books = books.filter((b) => b.book_id !== id);
+      delete chaptersOf[id];
+      activeId = id === 'b1' ? 'b2' : activeId;
+      return { impact: { chapter_count: 0, word_count: 0, cleared_references: 0 }, books, active: info(Number(activeId.slice(1))) };
+    });
+    await manuscript.deleteBook('b3');
+    expect(api.deleteBook).toHaveBeenCalledWith('b3', true);
+    expect(manuscript.book?.book_id).toBe('b1');
+    expect(manuscript.current?.id).toBe('c1');
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b1', 'b2']);
+    await manuscript.deleteBook('b1');
+    expect(manuscript.book?.book_id).toBe('b2');
+    expect(manuscript.chapters.map((c) => c.id)).toEqual(['d1']);
+    expect(manuscript.current?.id).toBe('d1');
+  });
+});

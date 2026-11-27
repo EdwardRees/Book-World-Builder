@@ -4,6 +4,7 @@
 use super::names::{known_set, scan_candidates, ChapterText};
 use super::{chapter_label, finding, Finding, Target, SEVERITY_INFO, SEVERITY_WARNING};
 use crate::commands::assets::images_missing_alt;
+use crate::commands::books::STORY_ORDER;
 use crate::commands::entries::{collision_index, world_alias_rows};
 use crate::commands::links;
 use crate::commands::relationships::chapter_ranks;
@@ -92,11 +93,10 @@ pub fn unmentioned_entry(conn: &Connection, world_id: &str) -> DbResult<Vec<Find
 /// Recurring capitalized names with no entry, alias or glossary term (see [`super::names`]).
 /// Subject: the normalized lowercase name.
 pub fn unknown_name_candidate(conn: &Connection, world_id: &str) -> DbResult<Vec<Finding>> {
-    let mut st = conn.prepare(
+    let mut st = conn.prepare(&format!(
         "SELECT c.id, c.kind, c.number_label, c.title, c.plain_text FROM chapters c
-         JOIN books b ON b.id = c.book_id WHERE b.world_id=?1
-         ORDER BY b.series_order, b.created_at, b.id, c.position",
-    )?;
+         JOIN books b ON b.id = c.book_id WHERE b.world_id=?1 ORDER BY {STORY_ORDER}"
+    ))?;
     let chapters = st
         .query_map([world_id], |r| {
             Ok(ChapterText { chapter_id: r.get(0)?, kind: r.get(1)?, number_label: r.get(2)?, title: r.get(3)?, plain_text: r.get(4)? })

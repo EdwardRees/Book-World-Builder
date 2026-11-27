@@ -12,6 +12,7 @@ V1 is built (all 17 steps of the IDEA.md build order). It has automated test cov
 
 ## Features
 
+- **Multi-book worlds**: one world can hold several books. The Home page lists them as cards (title, chapters, words, last edited) with create, rename, move up/down and delete (with a confirmation that says what is lost). A book switcher in the header sets the active book, which Write, Read, Import, Export and Progress work on. Entries, wiki, maps, graph, family, timeline and boards stay world-wide, and "appears in" lists chapters grouped by book. Import lets you choose the target book; export covers the active book only.
 - **Writing**: chapter editor with outline, word counts, autosave, revision history, and block moving (drag handle or Alt+↑/↓), and custom blocks: letters (Ctrl/Cmd+Alt+L) and text threads (Ctrl/Cmd+Alt+T; Enter adds a message, Ctrl/Cmd+Alt+S switches side, Ctrl/Cmd+Alt+Backspace removes one). They export to DOCX as styled, indented paragraphs. Tab indents; Esc then Tab leaves the editor.
 - **Spell-check and autocorrect**: bundled Hunspell-compatible dictionary. Names and glossary terms are never "corrected".
 - **Import and export**: DOCX and ODT import with chapter detection and a review screen. DOCX export.
@@ -59,6 +60,7 @@ The database is created on first launch as `worldforge.db` in the app data direc
 - **Pure wiki components**: `src/lib/wiki/` components take props and callbacks only. A test forbids importing stores, data, or Tauri there.
 - **Calendars and dates**: the pure `calendar` module (validate, compare, format, age) is Rust-only; the UI gets formatted labels and ages from commands. Eras have stable ids and share one year line; the default calendar is created lazily per world. Structured life dates are stored in an entry's `fields` under `_born` and `_died`.
 - **Boards**: `boards`, `board_items` and `board_links` (migration 0004). Coordinates are board units (pixels at zoom 1). Deleting an entry or an image removes the cards or image items that show it, and their connectors (cascade, no placeholders); notes are never affected. Colours are a fixed list of names. Position changes and edits are applied locally at once and sent to the adapter after a short pause (`moveBoardItems` batches a drag or a run of arrow-key nudges), and are flushed when the board is left. Updating an entry keeps its `_`-prefixed fields (life dates) when an incoming `fields` object lacks them.
+- **Books and the active book**: `commands/books.rs` holds list/create/update/reorder/delete and the active-book setting (`settings.active_book_id`, falling back to the first book in story order, so older single-book databases need no migration). `get_book` returns the active book. The one story-order clause is `STORY_ORDER` in that file; every cross-book query uses it. `manuscript.open(id)` switches the active book when it is given a chapter from another book, so the outline and the editor never disagree. Deleting a book cascades its chapters, revisions, mentions, imports and search rows; relationship, membership, family, partnership, reveal and timeline links to its chapters are set to NULL and the rows are kept (a NULL start means "from the start", a NULL end means "ongoing").
 - **Story order** is (book series order, chapter position). "As of chapter N" queries use inclusive bounds where NULL means open.
 
 ## Conventions
@@ -70,7 +72,7 @@ The database is created on first launch as `worldforge.db` in the app data direc
 ## Project layout
 
 ```
-src/routes/        pages: write, read, import, world, wiki, graph, atlas, family,
+src/routes/        pages: home, write, read, import, world, wiki, graph, atlas, family,
                    timeline, boards, glossary, progress, audit, export, backup
 src/lib/data/      adapter + Tauri implementation
 src/lib/editor/    TipTap extensions
@@ -87,6 +89,7 @@ src-tauri/src/     Rust: db, commands, calendar, mentions, import, export, spell
 - Import does not bring over footnotes, images, or comments. Tables become plain paragraphs. Chapter detection rules are untuned on real manuscripts.
 - Re-importing an exported DOCX loses some formatting (numbered lists become bullets, scene-break styles reset).
 - Maps are the minimal useful version.
+- Multi-book: opening the app still lands on Write (the active book), not Home. Books have no cover images. A new book starts with one empty "Untitled" chapter. Deleting a book clears the chapter bounds of relationships, memberships and similar links that pointed into it (they become open-ended); it does not try to re-point them. Entry notes per book (an entry's state in a specific book) are not built yet. Multi-book screens have automated tests only, not a manual pass in the real app.
 - Boards: items cannot be resized by dragging (use the size fields), there is no multi-select, undo, snapping or free-hand drawing, and connectors are straight lines without arrowheads. A long press-and-drag on touch screens is untested. Boards have automated tests only (Rust, vitest with jsdom), not a manual pass in the real app, and are not part of the published wiki.
 - Calendars have no leap years, year-zero rules or weekday calculation (weekday names are display only). Months are referenced by position, so reordering months changes what stored dates mean. Birth and death use the calendar they were entered in; ages across two calendars are not computed. The timeline is a list (no visual time axis) and is not part of the published wiki. The timeline and calendar screens have automated tests only, not a manual pass.
 

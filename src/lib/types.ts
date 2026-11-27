@@ -3,12 +3,26 @@ export type ChapterKind =
 export type ChapterStatus = 'draft' | 'revising' | 'final';
 
 export interface BookInfo {
-  world_id: string; book_id: string; title: string; author: string | null;
+  world_id: string; book_id: string; title: string; subtitle: string | null; author: string | null;
   /** Page size in inches, 'WxH' (e.g. '5x8'). */
   trim_size: string;
 }
-/** Omitted keys are unchanged; null clears the author. */
-export interface BookUpdate { title?: string; author?: string | null; trim_size?: string }
+/** Omitted keys are unchanged; null clears the subtitle or author. */
+export interface BookUpdate { title?: string; subtitle?: string | null; author?: string | null; trim_size?: string }
+/** A book as listed on the world home screen (story order; `series_order` is 1..n). */
+export interface BookSummary {
+  book_id: string; world_id: string; title: string; subtitle: string | null; author: string | null;
+  series_order: number; trim_size: string; chapter_count: number; word_count: number;
+  /** ISO timestamp of the latest chapter edit. */
+  last_edited: string;
+}
+/** What deleting a book removes or detaches. */
+export interface DeleteImpact {
+  chapter_count: number; word_count: number;
+  /** Relationship, membership, family, reveal and timeline rows whose chapter link is cleared (the rows stay). */
+  cleared_references: number;
+}
+export interface DeleteBookReport { impact: DeleteImpact; books: BookSummary[]; active: BookInfo }
 
 export interface ChapterSummary {
   id: string;
@@ -21,6 +35,8 @@ export interface ChapterSummary {
 }
 
 export interface Chapter extends ChapterSummary {
+  /** The book this chapter belongs to. */
+  book_id: string;
   /** TipTap JSON, serialized */
   content: string;
   summary_text: string | null;

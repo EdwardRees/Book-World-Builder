@@ -19,7 +19,7 @@ pub mod timeline;
 use crate::db::{DbError, DbResult};
 use assets::{Asset, AssetUsage, DeleteReport, MissingAlt};
 use boards::{BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove};
-use books::BookUpdate;
+use books::{BookSummary, BookUpdate, DeleteBookReport, DeleteImpact};
 use chapters::*;
 use entries::*;
 use family::{
@@ -56,7 +56,37 @@ impl Db {
 
 #[tauri::command]
 pub fn get_book(db: State<Db>) -> DbResult<BookInfo> {
-    db.with(ensure_default_book)
+    db.with(books::active_book)
+}
+
+#[tauri::command]
+pub fn list_books_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<BookSummary>> {
+    db.with(|c| books::list_books(c, &world_id))
+}
+
+#[tauri::command]
+pub fn create_book_cmd(db: State<Db>, world_id: String, title: String, subtitle: Option<String>, author: Option<String>) -> DbResult<BookInfo> {
+    db.with(|c| books::create_book(c, &world_id, &title, subtitle, author))
+}
+
+#[tauri::command]
+pub fn reorder_books_cmd(db: State<Db>, world_id: String, ordered_ids: Vec<String>) -> DbResult<Vec<BookSummary>> {
+    db.with(|c| books::reorder_books(c, &world_id, &ordered_ids))
+}
+
+#[tauri::command]
+pub fn book_delete_impact_cmd(db: State<Db>, book_id: String) -> DbResult<DeleteImpact> {
+    db.with(|c| books::delete_impact(c, &book_id))
+}
+
+#[tauri::command]
+pub fn delete_book_cmd(db: State<Db>, book_id: String, confirm: bool) -> DbResult<DeleteBookReport> {
+    db.with(|c| books::delete_book(c, &book_id, confirm))
+}
+
+#[tauri::command]
+pub fn set_active_book_cmd(db: State<Db>, book_id: String) -> DbResult<BookInfo> {
+    db.with(|c| books::set_active_book(c, &book_id))
 }
 
 #[tauri::command]

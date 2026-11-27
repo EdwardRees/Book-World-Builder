@@ -1,11 +1,14 @@
 import { data } from '$lib/data';
 import { mergePatch } from '$lib/breakdown';
-import type { BookInfo, BreakdownUpdate, Chapter, ChapterKind, ChapterMeta, ChapterSummary } from '$lib/types';
+import type { BookInfo, BookSummary, BookUpdate, BreakdownUpdate, Chapter, ChapterKind, ChapterMeta, ChapterSummary } from '$lib/types';
 
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'error';
 
 class Manuscript {
+  /** The active book. Book-scoped screens (write, read, import, export, progress) work on it. */
   book = $state<BookInfo | null>(null);
+  /** Every book in the world, in story order (for the switcher and the world home). */
+  books = $state<BookSummary[]>([]);
   chapters = $state<ChapterSummary[]>([]);
   current = $state<Chapter | null>(null);
   /** Bumped whenever `current` is replaced wholesale, so the editor remounts. */
@@ -24,25 +27,101 @@ class Manuscript {
 
   async init() {
     try {
-      this.book = await data.getBook();
-      this.chapters = await data.listChapters(this.book.book_id);
-      if (this.chapters.length === 0) {
-        const first = await data.createChapter({
-          bookId: this.book.book_id, kind: 'chapter', numberLabel: '1', title: 'Untitled'
-        });
-        this.chapters = [first];
-      }
-      await this.open(this.chapters[0].id);
+      await this.#enter(await data.getBook());
     } catch (e) {
       this.error = String(e);
     }
   }
 
-  async open(id: string) {
-    await this.flush();
-    this.current = await data.getChapter(id);
+  /** Makes `info` the active book: loads its chapters (adding a first one to an empty book) and opens one. */
+  async #enter(info: BookInfo) {
+    let chapters = await data.listChapters(info.book_id);
+    if (chapters.length === 0) {
+      const first = await data.createChapter({ bookId: info.book_id, kind: 'chapter', numberLabel: '1', title: 'Untitled' });
+      chapters = [first];
+    }
+    const first = await data.getChapter(chapters[0].id);
+    // book and chapters change together, so nothing sees a new book with the old outline
+    this.book = info;
+    this.chapters = chapters;
+    await this.#show(first);
+    await this.refreshBooks();
+  }
+
+  async #show(ch: Chapter) {
+    this.current = ch;
     this.version++;
     this.saveState = 'saved';
+  }
+
+  /** Reloads the book list (counts, titles, order) after anything that changes them. */
+  async refreshBooks() {
+    if (!this.book) return;
+    this.books = await data.listBooks(this.book.world_id);
+  }
+
+  /** Switches the active book (remembered across launches). Unsaved text is saved first. */
+  async switchBook(bookId: string) {
+    if (this.book?.book_id === bookId) return;
+    await this.flush();
+    this.error = null;
+    try {
+      await this.#enter(await data.setActiveBook(bookId));
+    } catch (e) {
+      this.error = String(e);
+    }
+  }
+
+  async createBook(title: string, subtitle: string | null, author: string | null): Promise<BookInfo | null> {
+    if (!this.book) return null;
+    const b = await data.createBook(this.book.world_id, title, subtitle, author);
+    await this.refreshBooks();
+    return b;
+  }
+
+  async updateBook(update: BookUpdate) {
+    if (!this.book) return;
+    this.book = await data.updateBook(this.book.book_id, update);
+    await this.refreshBooks();
+  }
+
+  /** Renames or edits any book (not only the active one). */
+  async updateAnyBook(bookId: string, update: BookUpdate) {
+    const info = await data.updateBook(bookId, update);
+    if (this.book?.book_id === bookId) this.book = info;
+    await this.refreshBooks();
+  }
+
+  async reorderBooks(ids: string[]) {
+    if (!this.book) return;
+    this.books = await data.reorderBooks(this.book.world_id, ids);
+  }
+
+  /** Deletes a book. When it was the active one the neighbour the backend chose is loaded. */
+  async deleteBook(bookId: string) {
+    await this.flush();
+    const wasActive = this.book?.book_id === bookId;
+    const report = await data.deleteBook(bookId, true);
+    this.books = report.books;
+    if (wasActive) await this.#enter(report.active);
+    return report;
+  }
+
+  /**
+   * Opens a chapter in the editor. A chapter of another book (reached from "appears in", the wiki, the
+   * timeline, search...) makes that book the active one first, so the outline and the editor agree.
+   */
+  async open(id: string) {
+    await this.flush();
+    const ch = await data.getChapter(id);
+    if (this.book && ch.book_id && ch.book_id !== this.book.book_id) {
+      const info = await data.setActiveBook(ch.book_id);
+      const chapters = await data.listChapters(ch.book_id);
+      this.book = info;
+      this.chapters = chapters;
+      await this.refreshBooks();
+    }
+    await this.#show(ch);
   }
 
   /** Called by the editor on every change; debounced. */

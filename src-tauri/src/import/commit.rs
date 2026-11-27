@@ -41,6 +41,7 @@ pub fn commit_import(
         }
     }
     let tx = conn.unchecked_transaction()?;
+    crate::mentions::world_of_book(&tx, book_id)?; // NotFound for an unknown book
 
     // Drop the untouched placeholder chapter, if that's all there is.
     let existing: Vec<(String, i64, String, String)> = {
@@ -124,5 +125,27 @@ mod tests {
         assert!(commit_import(&conn, &b.book_id, "m.odt", "odt", false, vec![]).is_err());
         assert!(commit_import(&conn, &b.book_id, "m.odt", "odt", false, vec![ch("bogus", None, "x", "y")]).is_err());
         assert!(commit_import(&conn, &b.book_id, "m.pdf", "pdf", false, vec![ch("chapter", None, "x", "y")]).is_err());
+    }
+
+    #[test]
+    fn imports_into_the_chosen_book_only() {
+        use crate::commands::books::create_book;
+        let conn = open_in_memory().unwrap();
+        let b1 = ensure_default_book(&conn).unwrap();
+        let b2 = create_book(&conn, &b1.world_id, "Two", None, None).unwrap();
+        create_chapter(&conn, &b1.book_id, "chapter", Some("1".into()), "Mine", None).unwrap();
+        create_chapter(&conn, &b2.book_id, "chapter", Some("1".into()), "Untitled", None).unwrap();
+        let e = crate::commands::entries::create_entry(&conn, &b1.world_id, "character", "Mira").unwrap().summary.id;
+        commit_import(&conn, &b2.book_id, "two.docx", "docx", false, vec![ch("chapter", Some("1"), "Landfall", "Mira lands"), ch("chapter", Some("2"), "Camp", "x")]).unwrap();
+        let t = |id: &str| list_chapters(&conn, id).unwrap().into_iter().map(|c| c.title).collect::<Vec<_>>();
+        assert_eq!(t(&b1.book_id), ["Mine"], "the other book is untouched");
+        assert_eq!(t(&b2.book_id), ["Landfall", "Camp"], "the placeholder in the target book was replaced");
+        let imports: Vec<String> = conn.prepare("SELECT book_id FROM imports").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        assert_eq!(imports, [b2.book_id.clone()]);
+        // mentions are indexed world-wide, so the entry now appears in book 2
+        let ap = crate::commands::entries::entry_appearances(&conn, &e).unwrap();
+        assert_eq!(ap.len(), 1);
+        assert_eq!(ap[0].book_id, b2.book_id);
+        assert!(matches!(commit_import(&conn, "nope", "x.docx", "docx", false, vec![ch("chapter", None, "x", "y")]), Err(DbError::NotFound(_))));
     }
 }

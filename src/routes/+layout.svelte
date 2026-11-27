@@ -1,6 +1,6 @@
 <script lang="ts">
   import '../app.css';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { page } from '$app/state';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { settings } from '$lib/stores/settings.svelte';
@@ -8,14 +8,21 @@
   import { themeStore } from '$lib/stores/theme.svelte';
   import ThemePicker from '$lib/components/ThemePicker.svelte';
   import SettingsMenu from '$lib/components/SettingsMenu.svelte';
+  import BookSwitcher from '$lib/components/BookSwitcher.svelte';
 
   let { children } = $props();
+
+  // The book style follows the active book (switching books, or opening a chapter of another book).
+  $effect(() => {
+    const id = manuscript.book?.book_id;
+    untrack(() => void bookStyle.load(id));
+  });
 
   onMount(() => {
     themeStore.applyCached();
     void themeStore.load();
     void settings.load();
-    void manuscript.init().then(() => bookStyle.load(manuscript.book?.book_id));
+    void manuscript.init();
     const onHide = () => void manuscript.flush();
     window.addEventListener('beforeunload', onHide);
     window.addEventListener('blur', onHide);
@@ -25,8 +32,10 @@
 
 <div class="app">
   <header>
-    <strong>{manuscript.book?.title ?? 'WorldForge'}</strong>
-    <nav aria-label="Main"><a href="/write" aria-current={page.url.pathname.startsWith('/write') ? 'page' : undefined}>Write</a>
+    <BookSwitcher books={manuscript.books} activeId={manuscript.book?.book_id ?? null}
+                  fallbackTitle={manuscript.book?.title ?? 'WorldForge'} onselect={(id) => void manuscript.switchBook(id)} />
+    <nav aria-label="Main"><a href="/home" aria-current={page.url.pathname.startsWith('/home') ? 'page' : undefined}>Home</a>
+      <a href="/write" aria-current={page.url.pathname.startsWith('/write') ? 'page' : undefined}>Write</a>
       <a href="/read" aria-current={page.url.pathname.startsWith('/read') ? 'page' : undefined}>Read</a>
       <a href="/world" aria-current={page.url.pathname.startsWith('/world') ? 'page' : undefined}>World</a>
       <a href="/wiki" aria-current={page.url.pathname.startsWith('/wiki') ? 'page' : undefined}>Wiki</a>

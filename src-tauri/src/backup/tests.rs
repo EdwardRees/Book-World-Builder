@@ -536,3 +536,38 @@ fn a_version_2_backup_still_restores_and_is_upgraded() {
     // And inspect (no restore) accepts it too.
     assert_eq!(inspect_backup(&e.conn, &e.data, &e.file_ref(&p)).unwrap().manifest.schema_version, 2);
 }
+
+#[test]
+fn restore_round_trip_keeps_several_books_their_order_and_the_active_book() {
+    use crate::commands::books::{active_book, create_book, delete_book, list_books, reorder_books, set_active_book};
+    let mut e = env();
+    e.chapter("Alpha", "first book text");
+    let b2 = create_book(&e.conn, &e.world_id, "Second", Some("Sub".into()), None).unwrap();
+    let b3 = create_book(&e.conn, &e.world_id, "Third", None, Some("Me".into())).unwrap();
+    for (b, t) in [(&b2.book_id, "Beta"), (&b3.book_id, "Gamma")] {
+        let ch = create_chapter(&e.conn, b, "chapter", Some("1".into()), t, None).unwrap();
+        let doc = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":t}]}]});
+        save_chapter_content(&e.conn, &ch.id, &doc.to_string(), 300).unwrap();
+    }
+    reorder_books(&e.conn, &e.world_id, &[b3.book_id.clone(), e.book_id.clone(), b2.book_id.clone()]).unwrap();
+    set_active_book(&e.conn, &b2.book_id).unwrap();
+    let world = e.world_id.clone();
+    let summary = move |c: &Connection| list_books(c, &world).unwrap().into_iter().map(|b| (b.title, b.series_order, b.chapter_count, b.word_count)).collect::<Vec<_>>();
+    let expected = summary(&e.conn);
+    assert_eq!(expected.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["Third", "Untitled Book", "Second"]);
+    let zip = e.dest("books.zip");
+    let info = create_backup(&e.conn, &e.data, &zip, "manual").unwrap();
+    assert_eq!(info.manifest.counts.chapters, 3);
+
+    // wreck the book list, then restore
+    delete_book(&e.conn, &b3.book_id, true).unwrap();
+    create_book(&e.conn, &e.world_id, "Extra", None, None).unwrap();
+    set_active_book(&e.conn, &e.book_id).unwrap();
+    assert_ne!(summary(&e.conn), expected);
+    e.restore(&zip).unwrap();
+    assert_eq!(summary(&e.conn), expected, "books, order and totals come back");
+    assert_eq!(active_book(&e.conn).unwrap().book_id, b2.book_id, "the active book is part of the backup");
+    assert_eq!(get_chapter(&e.conn, &list_chapters(&e.conn, &b3.book_id).unwrap()[0].id).unwrap().book_id, b3.book_id);
+    let mut fk = e.conn.prepare("PRAGMA foreign_key_check").unwrap();
+    assert_eq!(fk.query_map([], |_| Ok(())).unwrap().count(), 0);
+}

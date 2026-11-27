@@ -9,7 +9,7 @@
 
   const chapters = $derived(manuscript.chapters);
   let selected = $state<string[]>([]);
-  let seeded = false;
+  let seededFor = '';
   let titlePage = $state(true);
   let toc = $state(false);
   let layout = $state<'manuscript' | 'clean'>('manuscript');
@@ -21,11 +21,13 @@
   let error = $state<string | null>(null);
   let result = $state<ExportResult | null>(null);
 
-  // Start with every chapter ticked once the book has loaded.
+  // Start with every chapter ticked once the book has loaded, and again when another book becomes active.
   $effect(() => {
-    if (!seeded && chapters.length) {
+    const id = manuscript.book?.book_id ?? '';
+    if (chapters.length && seededFor !== id) {
       selected = chapters.map((c) => c.id);
-      seeded = true;
+      seededFor = id;
+      result = null;
     }
   });
 
@@ -96,6 +98,7 @@
 
 <main>
   <h1>Export to Word</h1>
+  {#if manuscript.book}<p class="lead">Exporting <strong>{manuscript.book.title}</strong> only. Switch books from the header to export another.</p>{/if}
   <p class="lead">Write the book as a Word (.docx) file. Chapter headings use real Heading 1 styles and each chapter
     starts on a new page. Mentions, highlights and other app-only marks are never written.</p>
 

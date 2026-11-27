@@ -476,3 +476,22 @@ fn write_sample_docx_for_manual_checks() {
     let opts = ExportOptions { toc: true, notes: "comments".into(), layout: std::env::var("WF_LAYOUT").unwrap_or("manuscript".into()), ..Default::default() };
     std::fs::write(out, export_docx_bytes(&f.c, &f.data, &f.book_id, &opts).unwrap().bytes).unwrap();
 }
+
+#[test]
+fn export_covers_only_the_chosen_book() {
+    let f = fx();
+    let b2 = crate::commands::books::create_book(&f.c, &f.world_id, "Book Two", Some("The sequel".into()), Some("A. Writer".into())).unwrap();
+    for (book, title) in [(&f.book_id, "First book chapter"), (&b2.book_id, "Second book chapter")] {
+        let ch = create_chapter(&f.c, book, "chapter", Some("1".into()), title, None).unwrap();
+        save_chapter_content(&f.c, &ch.id, &json!({"type":"doc","content":[{"type":"paragraph","content":[text(title)]}]}).to_string(), 300).unwrap();
+    }
+    let titles = |id: &str| load_chapters(&f.c, id, None).unwrap().into_iter().map(|c| c.title).collect::<Vec<_>>();
+    assert_eq!(titles(&f.book_id), ["First book chapter"]);
+    assert_eq!(titles(&b2.book_id), ["Second book chapter"]);
+    let book = load_book(&f.c, &b2.book_id).unwrap();
+    assert_eq!((book.title.as_str(), book.author.as_deref()), ("Book Two", Some("A. Writer")));
+    let built = export_docx_bytes(&f.c, &f.data, &b2.book_id, &ExportOptions::default()).unwrap();
+    let prev = preview_from_bytes("Two.docx", &built.bytes).unwrap();
+    let all = serde_json::to_string(&prev.chapters.iter().map(|c| &c.content).collect::<Vec<_>>()).unwrap();
+    assert!(all.contains("Second book chapter") && !all.contains("First book chapter"), "the other book's text must not leak in");
+}

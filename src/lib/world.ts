@@ -36,6 +36,19 @@ export function chapterRefLabel(c: { kind: ChapterKind | string; number_label: s
   return c.title || c.kind.replace(/_/g, ' ');
 }
 
+export interface BookGroup<T> { book_id: string; book_title: string; items: T[] }
+
+/** Groups rows (appearances, chapters) by book, keeping the incoming order, which is story order. */
+export function groupByBook<T extends { book_id: string; book_title: string }>(items: T[]): BookGroup<T>[] {
+  const groups: BookGroup<T>[] = [];
+  for (const it of items) {
+    let g = groups.find((x) => x.book_id === it.book_id);
+    if (!g) groups.push((g = { book_id: it.book_id, book_title: it.book_title, items: [] }));
+    g.items.push(it);
+  }
+  return groups;
+}
+
 /** Human sentence for an alias that collides with other entries. */
 export function collisionMessage(names: string[]): string {
   if (names.length === 0) return '';

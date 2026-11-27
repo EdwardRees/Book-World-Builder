@@ -1,8 +1,8 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { data } from '$lib/data';
   import { manuscript, chapterLabel } from '$lib/stores/manuscript.svelte';
   import { bookStyle } from '$lib/stores/bookStyle.svelte';
+  import type { BookUpdate } from '$lib/types';
   import MissingAltWarnings from '$lib/components/MissingAltWarnings.svelte';
   import {
     TRIM_SIZES, estimatePages, percentThrough, positionOf, statusCounts, totalWords, wordsPerPage
@@ -22,11 +22,11 @@
   const trimOptions = $derived(TRIM_SIZES.includes(trim) ? TRIM_SIZES : [...TRIM_SIZES, trim]);
   const SOURCE_NOTE = { override: 'your setting', table: 'typical for this trim size', area: 'scaled from the page area', default: 'a general default' };
 
-  async function saveBook(update: { title?: string; author?: string | null; trim_size?: string }) {
+  async function saveBook(update: BookUpdate) {
     if (!manuscript.book) return;
     error = null;
     try {
-      manuscript.book = await data.updateBook(manuscript.book.book_id, update);
+      await manuscript.updateBook(update);
     } catch (e) {
       error = String(e);
     }
@@ -53,6 +53,7 @@
 
 <main>
   <h1>Where you are</h1>
+  {#if manuscript.book}<p class="muted">In <strong>{manuscript.book.title}</strong>{#if manuscript.books.length > 1} (book {manuscript.books.findIndex((b) => b.book_id === manuscript.book?.book_id) + 1} of {manuscript.books.length}){/if}. Switch books from the header or the Home page.</p>{/if}
   {#if error}<div class="err" role="alert">{error}</div>{/if}
 
   <section aria-labelledby="pos-h">
@@ -120,6 +121,7 @@
     {#if manuscript.book}
       <div class="row">
         <label>Title <input value={manuscript.book.title} onchange={(e) => saveBook({ title: e.currentTarget.value })} /></label>
+        <label>Subtitle <input value={manuscript.book.subtitle ?? ''} onchange={(e) => saveBook({ subtitle: e.currentTarget.value.trim() || null })} /></label>
         <label>Author <input value={manuscript.book.author ?? ''} onchange={(e) => saveBook({ author: e.currentTarget.value.trim() || null })} /></label>
       </div>
     {/if}

@@ -3,6 +3,12 @@ import type { DataAdapter } from './adapter';
 
 export const tauriAdapter: DataAdapter = {
   getBook: () => invoke('get_book'),
+  listBooks: (worldId) => invoke('list_books_cmd', { worldId }),
+  createBook: (worldId, title, subtitle = null, author = null) => invoke('create_book_cmd', { worldId, title, subtitle, author }),
+  reorderBooks: (worldId, orderedIds) => invoke('reorder_books_cmd', { worldId, orderedIds }),
+  bookDeleteImpact: (bookId) => invoke('book_delete_impact_cmd', { bookId }),
+  deleteBook: (bookId, confirm) => invoke('delete_book_cmd', { bookId, confirm }),
+  setActiveBook: (bookId) => invoke('set_active_book_cmd', { bookId }),
   updateBook: (bookId, update) => invoke('update_book_cmd', { bookId, update }),
   getBookStyle: (bookId) => invoke('get_book_style_cmd', { bookId }),
   updateBookStyle: (bookId, patch) => invoke('update_book_style_cmd', { bookId, patch }),

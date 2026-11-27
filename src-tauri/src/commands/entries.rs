@@ -1,3 +1,4 @@
+use super::books::STORY_ORDER;
 use super::chapters::double_option;
 use super::links;
 use crate::db::{new_id, now, DbError, DbResult};
@@ -741,11 +742,11 @@ pub fn delete_alias(conn: &Connection, alias_id: &str) -> DbResult<Entry> {
 /// Chapters an entry appears in, in reading order (book order, then position).
 pub fn entry_appearances(conn: &Connection, entry_id: &str) -> DbResult<Vec<Appearance>> {
     entry_world(conn, entry_id)?;
-    let mut st = conn.prepare(
+    let mut st = conn.prepare(&format!(
         "SELECT c.id, b.id, b.title, c.kind, c.number_label, c.title, c.position, m.mention_count
          FROM mentions m JOIN chapters c ON c.id = m.chapter_id JOIN books b ON b.id = c.book_id
-         WHERE m.entry_id = ?1 ORDER BY b.series_order, b.created_at, c.position",
-    )?;
+         WHERE m.entry_id = ?1 ORDER BY {STORY_ORDER}"
+    ))?;
     let rows = st.query_map([entry_id], |r| {
         Ok(Appearance {
             chapter_id: r.get(0)?,

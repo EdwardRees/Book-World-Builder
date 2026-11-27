@@ -11,6 +11,10 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
   let expanded = $state<number | null>(null);
+  /** Chosen target book; empty means the active book. */
+  let targetId = $state('');
+  const effectiveTarget = $derived(manuscript.books.some((b) => b.book_id === targetId) ? targetId : (manuscript.book?.book_id ?? ''));
+  const targetBook = $derived(manuscript.books.find((b) => b.book_id === effectiveTarget) ?? null);
 
   const KINDS: ChapterKind[] = ['front_matter', 'prologue', 'introduction', 'chapter', 'epilogue', 'back_matter'];
 
@@ -45,13 +49,14 @@
   }
 
   async function commit() {
-    if (!preview || !manuscript.book) return;
+    if (!preview || !manuscript.book || !effectiveTarget) return;
+    const bookId = effectiveTarget;
     busy = true;
     error = null;
     try {
       await manuscript.flush();
       await data.commitImport({
-        bookId: manuscript.book.book_id,
+        bookId,
         sourceName: preview.source_name,
         format: preview.format,
         trackedChangesFound: preview.tracked_changes_found,
@@ -59,8 +64,13 @@
           kind: c.kind, number_label: c.number_label, title: c.title, confidence: c.confidence, content: c.content
         }))
       });
-      manuscript.chapters = await data.listChapters(manuscript.book.book_id);
-      await manuscript.open(manuscript.chapters[0].id);
+      if (bookId !== manuscript.book.book_id) {
+        await manuscript.switchBook(bookId); // also opens its first chapter
+      } else {
+        manuscript.chapters = await data.listChapters(bookId);
+        await manuscript.open(manuscript.chapters[0].id);
+      }
+      await manuscript.refreshBooks();
       await goto('/write');
     } catch (e) {
       error = String(e);
@@ -128,9 +138,16 @@
       </ol>
 
       <div class="commit">
-        <button class="primary" onclick={commit} disabled={busy || chapters.length === 0}>
-          Add {chapters.length} chapters to “{manuscript.book?.title}”</button>
-        <p class="hint">They’re added after your existing chapters. You can edit everything afterwards.</p>
+        {#if manuscript.books.length > 1}
+          <label class="target">Add to book
+            <select value={effectiveTarget} onchange={(e) => (targetId = e.currentTarget.value)}>
+              {#each manuscript.books as b (b.book_id)}<option value={b.book_id}>{b.series_order}. {b.title}</option>{/each}
+            </select>
+          </label>
+        {/if}
+        <button class="primary" onclick={commit} disabled={busy || chapters.length === 0 || !effectiveTarget}>
+          Add {chapters.length} chapters to “{targetBook?.title ?? manuscript.book?.title}”</button>
+        <p class="hint">They’re added after that book’s existing chapters. You can edit everything afterwards.</p>
       </div>
     </section>
   {/if}
@@ -164,5 +181,6 @@
   .blocks button { flex-shrink: 0; font-size: 0.75rem; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
   .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .commit { position: sticky; bottom: 0; background: var(--bg); padding: 0.75rem 0; }
+  .target { display: block; margin-bottom: 0.5rem; }
   .hint { color: var(--muted); font-size: 0.8rem; margin: 0.3rem 0 0; }
 </style>

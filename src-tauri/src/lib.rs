@@ -49,6 +49,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_book,
+            list_books_cmd,
+            create_book_cmd,
+            reorder_books_cmd,
+            book_delete_impact_cmd,
+            delete_book_cmd,
+            set_active_book_cmd,
             list_chapters_cmd,
             get_chapter_cmd,
             create_chapter_cmd,

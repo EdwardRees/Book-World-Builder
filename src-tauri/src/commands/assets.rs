@@ -5,6 +5,7 @@
 //! from a fresh id plus an extension derived from the sniffed content type, and every stored
 //! `rel_path` is re-validated before it is touched.
 
+use super::books::STORY_ORDER;
 use crate::db::{new_id, now, DbError, DbResult};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -267,10 +268,10 @@ pub fn asset_usage(conn: &Connection, id: &str) -> DbResult<AssetUsage> {
     let mut u = AssetUsage::default();
     let mut st = conn.prepare("SELECT id, name FROM entries WHERE profile_asset_id=?1 ORDER BY name")?;
     u.profile_entries = st.query_map([id], |r| Ok(NameRef { id: r.get(0)?, name: r.get(1)? }))?.collect::<Result<_, _>>()?;
-    let mut st = conn.prepare(
+    let mut st = conn.prepare(&format!(
         "SELECT c.id, c.title, c.content, c.notes FROM chapters c JOIN books b ON b.id=c.book_id
-         WHERE b.world_id=?1 AND (c.content LIKE ?2 OR c.notes LIKE ?2) ORDER BY b.series_order, c.position",
-    )?;
+         WHERE b.world_id=?1 AND (c.content LIKE ?2 OR c.notes LIKE ?2) ORDER BY {STORY_ORDER}"
+    ))?;
     for row in st.query_map(params![asset.world_id, like], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
     })? {

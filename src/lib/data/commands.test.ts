@@ -11,8 +11,13 @@ describe('Tauri command registration', () => {
   it('registers every command the adapter invokes', () => {
     expect([...invoked].filter((n) => !registered.has(n))).toEqual([]);
   });
-  it('has no registered command the adapter never calls (apart from get_book)', () => {
+  it('has no registered command the adapter never calls', () => {
     expect([...registered].filter((n) => !invoked.has(n))).toEqual([]);
+  });
+  it('includes the book commands', () => {
+    for (const n of ['get_book', 'list_books_cmd', 'create_book_cmd', 'reorder_books_cmd', 'book_delete_impact_cmd', 'delete_book_cmd', 'set_active_book_cmd']) {
+      expect(registered.has(n)).toBe(true);
+    }
   });
   it('includes the board commands', () => {
     for (const n of ['list_boards_cmd', 'get_board_cmd', 'move_board_items_cmd', 'create_board_link_cmd', 'boards_for_entry_cmd']) expect(registered.has(n)).toBe(true);

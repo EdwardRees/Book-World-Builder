@@ -1,4 +1,5 @@
 //! Relationships, group memberships and the connection graph (IDEA.md 4.4, 4.5).
+use super::books::STORY_ORDER;
 use super::chapters::double_option;
 use crate::db::{new_id, now, DbError, DbResult};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -216,10 +217,9 @@ pub(crate) fn entry_info(conn: &Connection, id: &str) -> DbResult<(String, Strin
 /// Story-order rank of every chapter in the world: books by series_order, then chapters by position.
 /// Book creation time and id break ties between books sharing a series_order.
 pub(crate) fn chapter_ranks(conn: &Connection, world_id: &str) -> DbResult<HashMap<String, i64>> {
-    let mut stmt = conn.prepare(
-        "SELECT c.id FROM chapters c JOIN books b ON b.id = c.book_id WHERE b.world_id=?1
-         ORDER BY b.series_order, b.created_at, b.id, c.position",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT c.id FROM chapters c JOIN books b ON b.id = c.book_id WHERE b.world_id=?1 ORDER BY {STORY_ORDER}"
+    ))?;
     let ids = stmt.query_map([world_id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
     Ok(ids.into_iter().enumerate().map(|(i, id)| (id, i as i64)).collect())
 }
@@ -386,11 +386,10 @@ pub fn list_world_relationships(conn: &Connection, world_id: &str) -> DbResult<V
 
 /// Every chapter in the world in story order (for chapter pickers and the graph slider).
 pub fn list_world_chapters(conn: &Connection, world_id: &str) -> DbResult<Vec<WorldChapter>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT c.id, b.id, b.title, c.kind, c.number_label, c.title, c.position FROM chapters c
-         JOIN books b ON b.id = c.book_id WHERE b.world_id=?1
-         ORDER BY b.series_order, b.created_at, b.id, c.position",
-    )?;
+         JOIN books b ON b.id = c.book_id WHERE b.world_id=?1 ORDER BY {STORY_ORDER}"
+    ))?;
     let rows = stmt
         .query_map([world_id], |r| {
             Ok(WorldChapter {

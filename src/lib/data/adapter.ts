@@ -14,12 +14,25 @@ import type {
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
   AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
-  Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
 /** The single interface the UI uses for data. Never call invoke() elsewhere. */
 export interface DataAdapter {
+  /** The active book (the persisted choice, else the first book in story order). */
   getBook(): Promise<BookInfo>;
+  /** Books of the world in story order, with chapter and word totals. */
+  listBooks(worldId: string): Promise<BookSummary[]>;
+  /** Appended at the end of the story order. Title is required. */
+  createBook(worldId: string, title: string, subtitle?: string | null, author?: string | null): Promise<BookInfo>;
+  /** Must list every book of the world exactly once; renumbers 1..n. */
+  reorderBooks(worldId: string, orderedIds: string[]): Promise<BookSummary[]>;
+  /** What deleting would remove (for the confirmation). */
+  bookDeleteImpact(bookId: string): Promise<DeleteImpact>;
+  /** Needs confirm=true; refuses the world's last book. Chapters go with it, links to them are cleared. */
+  deleteBook(bookId: string, confirm: boolean): Promise<DeleteBookReport>;
+  /** Persists the active book and returns it. */
+  setActiveBook(bookId: string): Promise<BookInfo>;
   /** Title, author and trim size ('5x8', '5.5x8.5'; inches). Rejects an invalid trim size. */
   updateBook(bookId: string, update: BookUpdate): Promise<BookInfo>;
   getBookStyle(bookId: string): Promise<BookStyle>;

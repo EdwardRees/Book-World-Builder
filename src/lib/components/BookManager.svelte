@@ -1,0 +1,227 @@
+<script lang="ts">
+  /**
+   * The books of a world as cards: create, rename, reorder (buttons, no dragging needed) and delete with a
+   * confirmation that says what will be lost. Takes props and callbacks only; the page wires them to the store.
+   */
+  import { tick } from 'svelte';
+  import { formatEdited, plural } from '$lib/books';
+  import type { BookSummary, DeleteImpact } from '$lib/types';
+
+  let {
+    books,
+    activeId,
+    oncreate,
+    onupdate,
+    onmove,
+    ondelete,
+    onimpact,
+    onopen
+  }: {
+    books: BookSummary[];
+    activeId: string | null;
+    oncreate: (title: string, subtitle: string | null, author: string | null) => Promise<void>;
+    onupdate: (bookId: string, update: { title: string; subtitle: string | null; author: string | null }) => Promise<void>;
+    onmove: (bookId: string, dir: -1 | 1) => Promise<void>;
+    ondelete: (bookId: string) => Promise<void>;
+    onimpact: (bookId: string) => Promise<DeleteImpact>;
+    /** Make the book active and go and work in it. */
+    onopen: (bookId: string) => void;
+  } = $props();
+
+  let error = $state<string | null>(null);
+  let status = $state('');
+  let busy = $state(false);
+
+  // create form
+  let newTitle = $state('');
+  let newSubtitle = $state('');
+  let newAuthor = $state('');
+  let titleInput: HTMLInputElement | undefined = $state();
+
+  // rename form
+  let editingId = $state<string | null>(null);
+  let editTitle = $state('');
+  let editSubtitle = $state('');
+  let editAuthor = $state('');
+
+  // delete confirmation
+  let deleting = $state<{ id: string; impact: DeleteImpact } | null>(null);
+
+  const blank = (s: string) => (s.trim() === '' ? null : s.trim());
+
+  async function guard(fn: () => Promise<void>) {
+    error = null;
+    busy = true;
+    try {
+      await fn();
+    } catch (e) {
+      error = String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  const create = (e: SubmitEvent) => {
+    e.preventDefault();
+    return guard(async () => {
+      const title = newTitle.trim();
+      await oncreate(title, blank(newSubtitle), blank(newAuthor));
+      newTitle = newSubtitle = newAuthor = '';
+      status = `Added “${title}” as book ${books.length}.`;
+      titleInput?.focus();
+    });
+  };
+
+  async function startEdit(b: BookSummary) {
+    deleting = null;
+    editingId = b.book_id;
+    editTitle = b.title;
+    editSubtitle = b.subtitle ?? '';
+    editAuthor = b.author ?? '';
+    await tick();
+    document.getElementById(`edit-title-${b.book_id}`)?.focus();
+  }
+  async function stopEdit(bookId: string) {
+    editingId = null;
+    await tick();
+    document.querySelector<HTMLElement>(`[data-book="${bookId}"] [data-act="rename"]`)?.focus();
+  }
+  const saveEdit = (e: SubmitEvent, bookId: string) => {
+    e.preventDefault();
+    return guard(async () => {
+      await onupdate(bookId, { title: editTitle.trim(), subtitle: blank(editSubtitle), author: blank(editAuthor) });
+      status = `Saved “${editTitle.trim()}”.`;
+      await stopEdit(bookId);
+    });
+  };
+
+  const move = (b: BookSummary, i: number, dir: -1 | 1) =>
+    guard(async () => {
+      await onmove(b.book_id, dir);
+      status = `Moved “${b.title}” to position ${i + 1 + dir} of ${books.length}.`;
+      await tick();
+      const li = document.querySelector(`[data-book="${b.book_id}"]`);
+      const want = li?.querySelector<HTMLButtonElement>(`[data-act="${dir < 0 ? 'up' : 'down'}"]`);
+      (want && !want.disabled ? want : li?.querySelector<HTMLButtonElement>('[data-act="up"]:not(:disabled), [data-act="down"]:not(:disabled)'))?.focus();
+    });
+
+  async function askDelete(b: BookSummary) {
+    editingId = null;
+    await guard(async () => {
+      deleting = { id: b.book_id, impact: await onimpact(b.book_id) };
+    });
+    await tick();
+    document.getElementById(`cancel-delete-${b.book_id}`)?.focus();
+  }
+  const confirmDelete = (b: BookSummary) =>
+    guard(async () => {
+      await ondelete(b.book_id);
+      deleting = null;
+      status = `Deleted “${b.title}”.`;
+      document.getElementById('new-book-title')?.focus();
+    });
+  async function cancelDelete(bookId: string) {
+    deleting = null;
+    await tick();
+    document.querySelector<HTMLElement>(`[data-book="${bookId}"] [data-act="delete"]`)?.focus();
+  }
+</script>
+
+<section aria-labelledby="books-h">
+  <h2 id="books-h">Books</h2>
+  <p class="muted">Books are listed in story order. Entries, the wiki, maps, the timeline and boards belong to the whole world and are shared by every book.</p>
+  <p class="visually-hidden" role="status" aria-live="polite">{status}</p>
+  {#if error}<p class="err" role="alert">{error}</p>{/if}
+
+  <ol class="books" aria-label="Books in story order">
+    {#each books as b, i (b.book_id)}
+      {@const isActive = b.book_id === activeId}
+      <li data-book={b.book_id} class:active={isActive}>
+        <h3 id={`book-h-${b.book_id}`}>
+          <span class="num">{i + 1}.</span> {b.title}
+          {#if isActive}<span class="badge">Active</span>{/if}
+        </h3>
+        {#if b.subtitle}<p class="sub">{b.subtitle}</p>{/if}
+        {#if b.author}<p class="by">by {b.author}</p>{/if}
+        <dl class="stats">
+          <div><dt>Chapters</dt><dd>{b.chapter_count.toLocaleString()}</dd></div>
+          <div><dt>Words</dt><dd>{b.word_count.toLocaleString()}</dd></div>
+          <div><dt>Last edited</dt><dd>{formatEdited(b.last_edited)}</dd></div>
+        </dl>
+
+        {#if editingId === b.book_id}
+          <!-- Escape cancels the rename; the Cancel button is the pointer and Tab alternative. -->
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+          <form class="edit" onsubmit={(e) => saveEdit(e, b.book_id)} onkeydown={(e) => e.key === 'Escape' && stopEdit(b.book_id)}>
+            <label>Title <input id={`edit-title-${b.book_id}`} bind:value={editTitle} required maxlength="300" /></label>
+            <label>Subtitle <input bind:value={editSubtitle} maxlength="300" /></label>
+            <label>Author <input bind:value={editAuthor} maxlength="300" /></label>
+            <div class="row">
+              <button type="submit" class="primary" disabled={busy || editTitle.trim() === ''}>Save</button>
+              <button type="button" onclick={() => stopEdit(b.book_id)}>Cancel</button>
+            </div>
+          </form>
+        {:else if deleting?.id === b.book_id}
+          <div class="confirm" role="group" aria-labelledby={`del-h-${b.book_id}`}>
+            <p id={`del-h-${b.book_id}`}><strong>Delete “{b.title}”?</strong></p>
+            <p>
+              This permanently deletes {plural(deleting.impact.chapter_count, 'chapter')}
+              ({plural(deleting.impact.word_count, 'word')}), their revision history and their mentions.
+              {#if deleting.impact.cleared_references > 0}
+                {plural(deleting.impact.cleared_references, 'relationship, membership, timeline or reveal link')}
+                to these chapters will lose their chapter setting (the entries and links themselves are kept).
+              {/if}
+              Entries and the rest of the world are not affected. Make a backup first if you might want it back.
+            </p>
+            <div class="row">
+              <button type="button" class="danger" disabled={busy} onclick={() => confirmDelete(b)}>Delete book</button>
+              <button type="button" id={`cancel-delete-${b.book_id}`} onclick={() => cancelDelete(b.book_id)}>Cancel</button>
+            </div>
+          </div>
+        {:else}
+          <div class="row actions">
+            <button type="button" class="primary" data-act="open" onclick={() => onopen(b.book_id)}>
+              {isActive ? 'Continue writing' : 'Open'}<span class="visually-hidden"> {b.title}</span></button>
+            <button type="button" data-act="rename" onclick={() => startEdit(b)}>Rename<span class="visually-hidden"> {b.title}</span></button>
+            <button type="button" data-act="up" disabled={busy || i === 0} onclick={() => move(b, i, -1)}>Move up<span class="visually-hidden"> {b.title}</span></button>
+            <button type="button" data-act="down" disabled={busy || i === books.length - 1} onclick={() => move(b, i, 1)}>Move down<span class="visually-hidden"> {b.title}</span></button>
+            <button type="button" class="danger" data-act="delete" disabled={busy || books.length <= 1}
+                    aria-describedby={books.length <= 1 ? 'last-book-note' : undefined} onclick={() => askDelete(b)}>Delete<span class="visually-hidden"> {b.title}</span></button>
+          </div>
+        {/if}
+      </li>
+    {/each}
+  </ol>
+  {#if books.length <= 1}<p id="last-book-note" class="muted">A world always keeps at least one book, so the only book can't be deleted.</p>{/if}
+
+  <form class="create" onsubmit={create} aria-labelledby="new-h">
+    <h3 id="new-h">Add a book</h3>
+    <p class="muted">It goes at the end of the story order; move it afterwards if it belongs earlier.</p>
+    <label>Title <input id="new-book-title" bind:this={titleInput} bind:value={newTitle} required maxlength="300" /></label>
+    <label>Subtitle (optional) <input bind:value={newSubtitle} maxlength="300" /></label>
+    <label>Author (optional) <input bind:value={newAuthor} maxlength="300" /></label>
+    <div class="row"><button type="submit" class="primary" disabled={busy || newTitle.trim() === ''}>Add book</button></div>
+  </form>
+</section>
+
+<style>
+  .books { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); }
+  li { border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem 1rem; background: var(--surface); }
+  li.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  h3 { margin: 0 0 0.25rem; font-size: 1.1rem; }
+  .num { color: var(--muted); }
+  .badge { font-size: 0.7rem; background: var(--accent-soft); border-radius: 999px; padding: 0.1rem 0.5rem; margin-left: 0.4rem; vertical-align: middle; }
+  .sub { margin: 0; font-style: italic; }
+  .by, .muted { margin: 0.2rem 0; color: var(--muted); font-size: 0.9rem; }
+  .stats { display: flex; gap: 1.25rem; margin: 0.6rem 0; flex-wrap: wrap; }
+  .stats dt { font-size: 0.75rem; color: var(--muted); }
+  .stats dd { margin: 0; font-weight: 600; }
+  .row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem; }
+  form label { display: grid; gap: 0.15rem; margin: 0.4rem 0; font-size: 0.9rem; }
+  .create { max-width: 28rem; margin-top: 1.5rem; }
+  .confirm { border: 1px solid #b3261e; border-radius: 6px; padding: 0.5rem 0.75rem; margin-top: 0.5rem; }
+  .confirm p { margin: 0.3rem 0; }
+  .err { background: #b3261e; color: #fff; padding: 0.5rem 0.75rem; border-radius: 4px; }
+  .danger { color: #b3261e; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>

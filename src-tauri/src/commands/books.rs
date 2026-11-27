@@ -1,10 +1,11 @@
 //! Book details and book style config (IDEA.md 4.13, 4.15). Book styles describe how the finished
 //! book looks and are kept apart from app themes (files in the themes folder).
 
-use super::chapters::{double_option, BookInfo};
-use crate::db::{now, DbError, DbResult};
+use super::chapters::{book_info_row, double_option, ensure_default_book, BookInfo};
+use super::settings::{get_setting, set_setting};
+use crate::db::{new_id, now, DbError, DbResult};
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub const SCENE_BREAK_STYLES: &[&str] = &["***", "fleuron", "asset"];
@@ -14,8 +15,267 @@ const MAX_CONFIG_BYTES: usize = 8 * 1024;
 pub struct BookUpdate {
     pub title: Option<String>,
     #[serde(default, deserialize_with = "double_option")]
+    pub subtitle: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
     pub author: Option<Option<String>>,
     pub trim_size: Option<String>,
+}
+
+/// One book as listed on the world home screen.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct BookSummary {
+    pub book_id: String,
+    pub world_id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub author: Option<String>,
+    /// 1-based position in the world's story order (contiguous).
+    pub series_order: i64,
+    pub trim_size: String,
+    pub chapter_count: i64,
+    pub word_count: i64,
+    /// Latest chapter edit (or the book's own update time when it has no chapters).
+    pub last_edited: String,
+}
+
+/// What deleting a book would remove or detach (shown in the confirmation).
+#[derive(Debug, Serialize, Clone, PartialEq, Default)]
+pub struct DeleteImpact {
+    pub chapter_count: i64,
+    pub word_count: i64,
+    /// Relationship, membership, family, partnership, reveal and timeline rows tied to this book's chapters.
+    /// They are kept, but their chapter reference is cleared (see [`delete_book`]).
+    pub cleared_references: i64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct DeleteBookReport {
+    pub impact: DeleteImpact,
+    pub books: Vec<BookSummary>,
+    /// The active book after the deletion (a neighbour when the deleted book was active).
+    pub active: BookInfo,
+}
+
+pub const ACTIVE_BOOK_KEY: &str = "active_book_id";
+const MAX_TEXT: usize = 300;
+
+/// The one story order for chapters across a world: books by series order (creation time and id break
+/// ties), then chapters by position. Queries alias `books` as `b` and `chapters` as `c`.
+pub const STORY_ORDER: &str = "b.series_order, b.created_at, b.id, c.position";
+
+const BOOK_COLS: &str = "b.world_id, b.id, b.title, b.subtitle, b.author, b.trim_size";
+
+fn clean_title(t: &str) -> DbResult<String> {
+    let t = t.trim().to_string();
+    if t.is_empty() || t.chars().count() > MAX_TEXT {
+        return Err(DbError::Invalid("Title must be 1 to 300 characters".into()));
+    }
+    Ok(t)
+}
+
+fn clean_optional(v: Option<String>, what: &str) -> DbResult<Option<String>> {
+    let v = v.map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
+    if v.as_ref().is_some_and(|a| a.chars().count() > MAX_TEXT) {
+        return Err(DbError::Invalid(format!("{what} is too long")));
+    }
+    Ok(v)
+}
+
+pub fn get_book_info(conn: &Connection, book_id: &str) -> DbResult<Option<BookInfo>> {
+    Ok(conn.query_row(&format!("SELECT {BOOK_COLS} FROM books b WHERE b.id=?1"), [book_id], book_info_row).optional()?)
+}
+
+fn require_book(conn: &Connection, book_id: &str) -> DbResult<BookInfo> {
+    get_book_info(conn, book_id)?.ok_or_else(|| DbError::NotFound(format!("book {book_id}")))
+}
+
+pub fn update_book(conn: &Connection, book_id: &str, u: BookUpdate) -> DbResult<BookInfo> {
+    let cur = require_book(conn, book_id)?;
+    let title = match u.title {
+        Some(t) => clean_title(&t)?,
+        None => cur.title,
+    };
+    let subtitle = match u.subtitle {
+        Some(s) => clean_optional(s, "Subtitle")?,
+        None => cur.subtitle,
+    };
+    let author = match u.author {
+        Some(a) => clean_optional(a, "Author")?,
+        None => cur.author,
+    };
+    let trim = match u.trim_size {
+        Some(t) => normalize_trim_size(&t)?,
+        None => cur.trim_size,
+    };
+    conn.execute(
+        "UPDATE books SET title=?1, subtitle=?2, author=?3, trim_size=?4, updated_at=?5 WHERE id=?6",
+        params![title, subtitle, author, trim, now(), book_id],
+    )?;
+    Ok(BookInfo { world_id: cur.world_id, book_id: book_id.into(), title, subtitle, author, trim_size: trim })
+}
+
+// ---------------------------------------------------------------
+// Multi-book worlds
+// ---------------------------------------------------------------
+
+/// The books of a world in story order, with chapter and word totals.
+pub fn list_books(conn: &Connection, world_id: &str) -> DbResult<Vec<BookSummary>> {
+    let mut st = conn.prepare(
+        "SELECT b.id, b.world_id, b.title, b.subtitle, b.author, b.series_order, b.trim_size,
+                (SELECT count(*) FROM chapters c WHERE c.book_id = b.id),
+                (SELECT coalesce(sum(c.word_count), 0) FROM chapters c WHERE c.book_id = b.id),
+                max(coalesce((SELECT max(c.updated_at) FROM chapters c WHERE c.book_id = b.id), ''), b.updated_at)
+         FROM books b WHERE b.world_id = ?1 ORDER BY b.series_order, b.created_at, b.id",
+    )?;
+    let rows = st.query_map([world_id], |r| {
+        Ok(BookSummary {
+            book_id: r.get(0)?,
+            world_id: r.get(1)?,
+            title: r.get(2)?,
+            subtitle: r.get(3)?,
+            author: r.get(4)?,
+            series_order: r.get(5)?,
+            trim_size: r.get(6)?,
+            chapter_count: r.get(7)?,
+            word_count: r.get(8)?,
+            last_edited: r.get(9)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Adds a book at the end of the world's story order. Trim size and language start as the previous
+/// book's (a series usually shares them); the new book has no chapters.
+pub fn create_book(conn: &Connection, world_id: &str, title: &str, subtitle: Option<String>, author: Option<String>) -> DbResult<BookInfo> {
+    let title = clean_title(title)?;
+    let subtitle = clean_optional(subtitle, "Subtitle")?;
+    let author = clean_optional(author, "Author")?;
+    let tx = conn.unchecked_transaction()?;
+    let exists: i64 = tx.query_row("SELECT count(*) FROM worlds WHERE id=?1", [world_id], |r| r.get(0))?;
+    if exists == 0 {
+        return Err(DbError::NotFound(format!("world {world_id}")));
+    }
+    let (next, trim, lang): (i64, String, String) = tx.query_row(
+        "SELECT coalesce(max(series_order), 0) + 1,
+                coalesce((SELECT trim_size FROM books WHERE world_id=?1 ORDER BY series_order DESC, created_at DESC, id DESC LIMIT 1), '5x8'),
+                coalesce((SELECT language FROM books WHERE world_id=?1 ORDER BY series_order DESC, created_at DESC, id DESC LIMIT 1), 'en')
+         FROM books WHERE world_id=?1",
+        [world_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let (id, ts) = (new_id(), now());
+    tx.execute(
+        "INSERT INTO books (id, world_id, title, subtitle, author, series_order, language, trim_size, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+        params![id, world_id, title, subtitle, author, next, lang, trim, ts],
+    )?;
+    tx.execute("INSERT INTO book_styles (book_id, config, updated_at) VALUES (?1, '{}', ?2)", params![id, ts])?;
+    tx.commit()?;
+    Ok(BookInfo { world_id: world_id.into(), book_id: id, title, subtitle, author, trim_size: trim })
+}
+
+/// Rewrites series orders to 1..n in the given order. The list must hold every book of the world once;
+/// nothing changes otherwise. Story order (and so every "as of chapter" range) follows the new order.
+pub fn reorder_books(conn: &Connection, world_id: &str, ordered_ids: &[String]) -> DbResult<Vec<BookSummary>> {
+    let existing = list_books(conn, world_id)?;
+    let mut a: Vec<&str> = existing.iter().map(|b| b.book_id.as_str()).collect();
+    let mut b: Vec<&str> = ordered_ids.iter().map(String::as_str).collect();
+    a.sort_unstable();
+    b.sort_unstable();
+    if a != b {
+        return Err(DbError::Invalid("reorder list must contain every book exactly once".into()));
+    }
+    let tx = conn.unchecked_transaction()?;
+    for (i, id) in ordered_ids.iter().enumerate() {
+        tx.execute("UPDATE books SET series_order=?1 WHERE id=?2", params![(i + 1) as i64, id])?;
+    }
+    tx.commit()?;
+    list_books(conn, world_id)
+}
+
+/// Counts what deleting the book would remove, without changing anything.
+pub fn delete_impact(conn: &Connection, book_id: &str) -> DbResult<DeleteImpact> {
+    require_book(conn, book_id)?;
+    let (chapter_count, word_count): (i64, i64) = conn.query_row(
+        "SELECT count(*), coalesce(sum(word_count), 0) FROM chapters WHERE book_id=?1",
+        [book_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut refs = 0;
+    for (table, cols) in [
+        ("relationships", &["start_chapter_id", "end_chapter_id", "reveal_chapter_id"][..]),
+        ("memberships", &["start_chapter_id", "end_chapter_id"][..]),
+        ("family_links", &["start_chapter_id", "end_chapter_id"][..]),
+        ("partnerships", &["start_chapter_id", "end_chapter_id"][..]),
+        ("entries", &["reveal_chapter_id"][..]),
+        ("timeline_events", &["chapter_id"][..]),
+    ] {
+        let cond = cols
+            .iter()
+            .map(|c| format!("{c} IN (SELECT id FROM chapters WHERE book_id=?1)"))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {table} WHERE {cond}"), [book_id], |r| r.get(0))?;
+        refs += n;
+    }
+    Ok(DeleteImpact { chapter_count, word_count, cleared_references: refs })
+}
+
+/// Deletes a book and everything inside it. Needs `confirm`, and refuses to remove a world's last book.
+///
+/// Cascades (foreign keys, with the FTS triggers firing for each chapter): chapters, their revisions
+/// and mentions, imports and the book style. References to the book's chapters elsewhere are set to NULL
+/// and the rows are kept: relationship, membership, family-link and partnership bounds (NULL start means
+/// "from the start", NULL end means "ongoing"), entry reveal chapters, and timeline events' chapter links.
+/// Remaining books are renumbered 1..n. When the deleted book was the active one, its neighbour becomes active.
+pub fn delete_book(conn: &Connection, book_id: &str, confirm: bool) -> DbResult<DeleteBookReport> {
+    if !confirm {
+        return Err(DbError::Invalid("Deleting a book needs confirmation".into()));
+    }
+    let book = require_book(conn, book_id)?;
+    let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+    if fk != 1 {
+        return Err(DbError::Invalid("foreign keys are off; refusing to delete".into()));
+    }
+    let before = list_books(conn, &book.world_id)?;
+    if before.len() <= 1 {
+        return Err(DbError::Invalid("A world needs at least one book, so the last one can't be deleted".into()));
+    }
+    let impact = delete_impact(conn, book_id)?;
+    let idx = before.iter().position(|b| b.book_id == book_id).unwrap_or(0);
+    let neighbour = before.get(idx + 1).or_else(|| idx.checked_sub(1).and_then(|i| before.get(i))).map(|b| b.book_id.clone());
+    let was_active = get_setting(conn, ACTIVE_BOOK_KEY)?.as_deref() == Some(book_id);
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM books WHERE id=?1", [book_id])?;
+    let rest: Vec<String> = list_books(&tx, &book.world_id)?.into_iter().map(|b| b.book_id).collect();
+    for (i, id) in rest.iter().enumerate() {
+        tx.execute("UPDATE books SET series_order=?1 WHERE id=?2", params![(i + 1) as i64, id])?;
+    }
+    if was_active {
+        if let Some(n) = neighbour {
+            set_setting(&tx, ACTIVE_BOOK_KEY, &n)?;
+        }
+    }
+    tx.commit()?;
+    Ok(DeleteBookReport { impact, books: list_books(conn, &book.world_id)?, active: active_book(conn)? })
+}
+
+/// The active book: the persisted choice when that book still exists, otherwise the first book in story
+/// order (so a database that never chose one behaves as before). Creates the default book if none exists.
+pub fn active_book(conn: &Connection) -> DbResult<BookInfo> {
+    if let Some(id) = get_setting(conn, ACTIVE_BOOK_KEY)? {
+        if let Some(b) = get_book_info(conn, &id)? {
+            return Ok(b);
+        }
+    }
+    ensure_default_book(conn)
+}
+
+/// Makes a book the active one and remembers it across launches.
+pub fn set_active_book(conn: &Connection, book_id: &str) -> DbResult<BookInfo> {
+    let b = require_book(conn, book_id)?;
+    set_setting(conn, ACTIVE_BOOK_KEY, book_id)?;
+    Ok(b)
 }
 
 /// Accepts 'WxH' in inches, e.g. '5x8' or '5.5x8.5' (each side 2 to 20 inches); returns it normalised.
@@ -30,41 +290,6 @@ pub fn normalize_trim_size(s: &str) -> DbResult<String> {
     side(&w)?;
     side(&h)?;
     Ok(format!("{w}x{h}"))
-}
-
-pub fn update_book(conn: &Connection, book_id: &str, u: BookUpdate) -> DbResult<BookInfo> {
-    let (world_id, title, author, trim): (String, String, Option<String>, String) = conn
-        .query_row("SELECT world_id, title, author, trim_size FROM books WHERE id=?1", [book_id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })
-        .optional()?
-        .ok_or_else(|| DbError::NotFound(format!("book {book_id}")))?;
-    let title = match u.title {
-        Some(t) => {
-            let t = t.trim().to_string();
-            if t.is_empty() || t.chars().count() > 300 {
-                return Err(DbError::Invalid("Title must be 1 to 300 characters".into()));
-            }
-            t
-        }
-        None => title,
-    };
-    let author = match u.author {
-        Some(a) => a.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()),
-        None => author,
-    };
-    if author.as_ref().is_some_and(|a| a.chars().count() > 300) {
-        return Err(DbError::Invalid("Author is too long".into()));
-    }
-    let trim = match u.trim_size {
-        Some(t) => normalize_trim_size(&t)?,
-        None => trim,
-    };
-    conn.execute(
-        "UPDATE books SET title=?1, author=?2, trim_size=?3, updated_at=?4 WHERE id=?5",
-        params![title, author, trim, now(), book_id],
-    )?;
-    Ok(BookInfo { world_id, book_id: book_id.into(), title, author, trim_size: trim })
 }
 
 fn read_style(conn: &Connection, book_id: &str) -> DbResult<Map<String, Value>> {
@@ -196,5 +421,309 @@ mod tests {
         assert_eq!(get_book_style(&c, &b.book_id).unwrap(), json!({}));
         update_book_style(&c, &b.book_id, &json!({"words_per_page": 280})).unwrap();
         assert_eq!(get_book_style(&c, &b.book_id).unwrap()["words_per_page"], 280);
+    }
+
+    // ---- multi-book worlds ----
+
+    use crate::commands::chapters::{create_chapter, get_chapter, list_chapters, save_chapter_content};
+    use crate::commands::entries::{create_entry, entry_appearances};
+    use crate::commands::family::{create_family_link, create_partnership, FamilyLinkInput, PartnershipInput};
+    use crate::commands::links::first_appearance;
+    use crate::commands::relationships::*;
+    use crate::commands::timeline::{create_timeline_event, list_timeline, TimelineEventInput};
+
+    fn text(t: &str) -> String {
+        json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":t}]}]}).to_string()
+    }
+    fn write(c: &Connection, book: &str, title: &str, body: &str) -> String {
+        let ch = create_chapter(c, book, "chapter", None, title, None).unwrap();
+        save_chapter_content(c, &ch.id, &text(body), 300).unwrap();
+        ch.id
+    }
+    fn titles(c: &Connection, world: &str) -> Vec<String> {
+        list_books(c, world).unwrap().into_iter().map(|b| b.title).collect()
+    }
+    fn orders(c: &Connection, world: &str) -> Vec<i64> {
+        list_books(c, world).unwrap().into_iter().map(|b| b.series_order).collect()
+    }
+    fn count(c: &Connection, sql: &str) -> i64 {
+        c.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    struct World {
+        c: Connection,
+        w: String,
+        b1: String,
+        b2: String,
+        b3: String,
+    }
+    fn world3() -> World {
+        let c = open_in_memory().unwrap();
+        let b1 = ensure_default_book(&c).unwrap();
+        update_book(&c, &b1.book_id, BookUpdate { title: Some("One".into()), ..Default::default() }).unwrap();
+        let b2 = create_book(&c, &b1.world_id, "Two", None, None).unwrap();
+        let b3 = create_book(&c, &b1.world_id, "Three", None, None).unwrap();
+        World { c, w: b1.world_id, b1: b1.book_id, b2: b2.book_id, b3: b3.book_id }
+    }
+
+    #[test]
+    fn create_book_appends_validates_and_inherits() {
+        let c = open_in_memory().unwrap();
+        let b1 = ensure_default_book(&c).unwrap();
+        update_book(&c, &b1.book_id, BookUpdate { trim_size: Some("6x9".into()), ..Default::default() }).unwrap();
+        let b2 = create_book(&c, &b1.world_id, "  Sequel ", Some(" Part two ".into()), Some("  ".into())).unwrap();
+        assert_eq!((b2.title.as_str(), b2.subtitle.as_deref(), b2.author.clone()), ("Sequel", Some("Part two"), None));
+        assert_eq!(b2.trim_size, "6x9", "trim size carries over from the previous book");
+        assert_eq!(orders(&c, &b1.world_id), [1, 2]);
+        assert_eq!(count(&c, "SELECT count(*) FROM book_styles"), 2);
+        assert_eq!(get_book_style(&c, &b2.book_id).unwrap(), json!({}));
+        assert!(create_book(&c, &b1.world_id, "   ", None, None).is_err());
+        assert!(create_book(&c, &b1.world_id, &"x".repeat(301), None, None).is_err());
+        assert!(create_book(&c, &b1.world_id, "T", Some("x".repeat(301)), None).is_err());
+        assert!(create_book(&c, &b1.world_id, "T", None, Some("x".repeat(301))).is_err());
+        assert!(matches!(create_book(&c, "nope", "T", None, None), Err(DbError::NotFound(_))));
+        assert_eq!(list_books(&c, &b1.world_id).unwrap().len(), 2, "rejected creates leave nothing behind");
+        // a gap in the numbering (older data) still appends after the highest
+        c.execute("UPDATE books SET series_order=7 WHERE id=?1", [&b2.book_id]).unwrap();
+        create_book(&c, &b1.world_id, "Third", None, None).unwrap();
+        assert_eq!(orders(&c, &b1.world_id), [1, 7, 8]);
+    }
+
+    #[test]
+    fn update_book_handles_subtitle() {
+        let c = open_in_memory().unwrap();
+        let b = ensure_default_book(&c).unwrap();
+        let u = update_book(&c, &b.book_id, BookUpdate { subtitle: Some(Some(" A tale ".into())), ..Default::default() }).unwrap();
+        assert_eq!(u.subtitle.as_deref(), Some("A tale"));
+        let u = update_book(&c, &b.book_id, BookUpdate { title: Some("T".into()), ..Default::default() }).unwrap();
+        assert_eq!(u.subtitle.as_deref(), Some("A tale"), "omitted keys are unchanged");
+        let u = update_book(&c, &b.book_id, BookUpdate { subtitle: Some(None), ..Default::default() }).unwrap();
+        assert_eq!(u.subtitle, None);
+        assert!(update_book(&c, &b.book_id, BookUpdate { subtitle: Some(Some("x".repeat(301))), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn list_books_reports_counts_and_last_edit() {
+        let f = world3();
+        write(&f.c, &f.b1, "A", "one two three");
+        write(&f.c, &f.b1, "B", "four five");
+        let l = list_books(&f.c, &f.w).unwrap();
+        assert_eq!(l.iter().map(|b| (b.title.as_str(), b.chapter_count, b.word_count)).collect::<Vec<_>>(), [("One", 2, 5), ("Two", 0, 0), ("Three", 0, 0)]);
+        assert_eq!(l[1].last_edited, get_book_row_updated(&f.c, &f.b2), "an empty book reports its own update time");
+        assert!(l[0].last_edited >= l[0].world_id.chars().take(0).collect::<String>());
+        f.c.execute("UPDATE chapters SET updated_at='2999-01-01T00:00:00.000Z' WHERE title='B'", []).unwrap();
+        assert_eq!(list_books(&f.c, &f.w).unwrap()[0].last_edited, "2999-01-01T00:00:00.000Z");
+        assert!(list_books(&f.c, "nope").unwrap().is_empty());
+    }
+    fn get_book_row_updated(c: &Connection, id: &str) -> String {
+        c.query_row("SELECT updated_at FROM books WHERE id=?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn reorder_books_is_all_or_nothing_and_contiguous() {
+        let f = world3();
+        let ids = |v: &[&String]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let out = reorder_books(&f.c, &f.w, &ids(&[&f.b3, &f.b1, &f.b2])).unwrap();
+        assert_eq!(out.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["Three", "One", "Two"]);
+        assert_eq!(orders(&f.c, &f.w), [1, 2, 3]);
+        for bad in [ids(&[&f.b1, &f.b2]), ids(&[&f.b1, &f.b1, &f.b2]), ids(&[&f.b1, &f.b2, &f.b3, &f.b3]), vec![], ids(&[&f.b1, &f.b2, &"nope".to_string()])] {
+            assert!(reorder_books(&f.c, &f.w, &bad).is_err());
+        }
+        assert_eq!(titles(&f.c, &f.w), ["Three", "One", "Two"], "failed reorders change nothing");
+        // duplicate or gappy numbering from older data is normalised by the next reorder
+        f.c.execute("UPDATE books SET series_order=5", []).unwrap();
+        reorder_books(&f.c, &f.w, &ids(&[&f.b1, &f.b2, &f.b3])).unwrap();
+        assert_eq!((titles(&f.c, &f.w), orders(&f.c, &f.w)), (vec!["One".to_string(), "Two".into(), "Three".into()], vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn active_book_persists_and_falls_back() {
+        let f = world3();
+        assert_eq!(active_book(&f.c).unwrap().book_id, f.b1, "no choice yet: the first book, as in V1");
+        assert_eq!(set_active_book(&f.c, &f.b2).unwrap().title, "Two");
+        assert_eq!(active_book(&f.c).unwrap().book_id, f.b2);
+        assert_eq!(get_setting(&f.c, ACTIVE_BOOK_KEY).unwrap().as_deref(), Some(f.b2.as_str()));
+        assert!(matches!(set_active_book(&f.c, "nope"), Err(DbError::NotFound(_))));
+        assert_eq!(active_book(&f.c).unwrap().book_id, f.b2, "a rejected switch keeps the old choice");
+        set_setting(&f.c, ACTIVE_BOOK_KEY, "stale-id").unwrap();
+        assert_eq!(active_book(&f.c).unwrap().book_id, f.b1, "a dangling choice falls back to the first book");
+        // reordering changes the fallback, not an explicit choice
+        set_active_book(&f.c, &f.b3).unwrap();
+        reorder_books(&f.c, &f.w, &[f.b3.clone(), f.b2.clone(), f.b1.clone()]).unwrap();
+        assert_eq!(active_book(&f.c).unwrap().book_id, f.b3);
+    }
+
+    #[test]
+    fn single_book_database_behaves_as_before() {
+        let c = open_in_memory().unwrap();
+        let b = ensure_default_book(&c).unwrap();
+        assert_eq!(active_book(&c).unwrap().book_id, b.book_id);
+        assert_eq!(get_setting(&c, ACTIVE_BOOK_KEY).unwrap(), None, "reading the active book writes nothing");
+        assert!(delete_book(&c, &b.book_id, true).is_err());
+    }
+
+    #[test]
+    fn deleting_needs_confirmation_and_keeps_the_last_book() {
+        let f = world3();
+        write(&f.c, &f.b2, "X", "text");
+        assert!(delete_book(&f.c, &f.b2, false).is_err());
+        assert_eq!(count(&f.c, "SELECT count(*) FROM books"), 3);
+        assert!(matches!(delete_book(&f.c, "nope", true), Err(DbError::NotFound(_))));
+        delete_book(&f.c, &f.b3, true).unwrap();
+        delete_book(&f.c, &f.b2, true).unwrap();
+        let e = delete_book(&f.c, &f.b1, true).unwrap_err().to_string();
+        assert!(e.contains("at least one book"), "{e}");
+        assert_eq!(titles(&f.c, &f.w), ["One"]);
+    }
+
+    #[test]
+    fn deleting_a_book_cleans_up_everything_derived() {
+        let f = world3();
+        let c = &f.c;
+        let mira = create_entry(c, &f.w, "character", "Mira").unwrap().summary.id;
+        let tam = create_entry(c, &f.w, "character", "Tam").unwrap().summary.id;
+        let guild = create_entry(c, &f.w, "faction", "The Guild").unwrap().summary.id;
+        let a = write(c, &f.b1, "A", "Mira waits.");
+        let b2c1 = write(c, &f.b2, "Gone one", "Mira and Tam sail.");
+        let b2c2 = write(c, &f.b2, "Gone two", "Tam sails alone.");
+        let z = write(c, &f.b3, "Z", "Mira returns.");
+        c.execute("INSERT INTO chapter_revisions (id, chapter_id, content, word_count, reason, created_at) VALUES ('r1', ?1, '{}', 0, 'manual', 't')", [&b2c1]).unwrap();
+        c.execute("INSERT INTO imports (id, book_id, source_name, format, chapter_count, tracked_changes_found, imported_at) VALUES ('i1', ?1, 'm.docx', 'docx', 1, 0, 't')", [&f.b2]).unwrap();
+        // every kind of reference to the doomed book's chapters
+        let rel_in = create_relationship(c, RelationshipInput { from_entry_id: mira.clone(), to_entry_id: tam.clone(), kind: "ally".into(), label: None, directional: false, description: None, start_chapter_id: Some(b2c1.clone()), end_chapter_id: Some(z.clone()) }).unwrap();
+        let rel_keep = create_relationship(c, RelationshipInput { from_entry_id: tam.clone(), to_entry_id: guild.clone(), kind: "ally".into(), label: None, directional: false, description: None, start_chapter_id: Some(a.clone()), end_chapter_id: Some(z.clone()) }).unwrap();
+        let mem = create_membership(c, MembershipInput { character_id: mira.clone(), group_id: guild.clone(), role: None, rank: None, start_chapter_id: Some(a.clone()), end_chapter_id: Some(b2c2.clone()), notes: None }).unwrap();
+        let fam = create_family_link(c, FamilyLinkInput { parent_id: mira.clone(), child_id: tam.clone(), kind: None, child_order: None, start_chapter_id: Some(b2c1.clone()), end_chapter_id: None, notes: None }).unwrap();
+        let par = create_partnership(c, PartnershipInput { entry_a_id: mira.clone(), entry_b_id: tam.clone(), kind: None, start_chapter_id: None, end_chapter_id: Some(b2c2.clone()), end_reason: None, notes: None }).unwrap();
+        c.execute("UPDATE entries SET reveal_chapter_id=?1 WHERE id=?2", params![b2c1, mira]).unwrap();
+        let ev = create_timeline_event(c, &f.w, TimelineEventInput { title: "Voyage".into(), start: crate::calendar::Date { year: 1, ..Default::default() }, chapter_id: Some(b2c1.clone()), ..Default::default() }).unwrap();
+        let ev_keep = create_timeline_event(c, &f.w, TimelineEventInput { title: "Return".into(), start: crate::calendar::Date { year: 2, ..Default::default() }, chapter_id: Some(z.clone()), ..Default::default() }).unwrap();
+        assert_eq!(entry_appearances(c, &tam).unwrap().len(), 2);
+        assert_eq!(first_appearance(c, &tam).unwrap().unwrap().chapter_id, b2c1);
+        assert_eq!(count(c, "SELECT count(*) FROM chapters_fts WHERE chapter_id IN ('x')"), 0);
+        let fts = |id: &str| -> i64 { c.query_row("SELECT count(*) FROM chapters_fts WHERE chapter_id=?1", [id], |r| r.get(0)).unwrap() };
+        assert_eq!((fts(&b2c1), fts(&b2c2), fts(&a)), (1, 1, 1));
+        let words = list_books(c, &f.w).unwrap()[1].word_count;
+
+        let impact = delete_impact(c, &f.b2).unwrap();
+        assert_eq!(impact, DeleteImpact { chapter_count: 2, word_count: words, cleared_references: 6 });
+        set_active_book(c, &f.b2).unwrap();
+        let rep = delete_book(c, &f.b2, true).unwrap();
+        assert_eq!(rep.impact, impact);
+        assert_eq!(rep.active.book_id, f.b3, "the next book becomes active");
+        assert_eq!(rep.books.iter().map(|b| (b.title.as_str(), b.series_order)).collect::<Vec<_>>(), [("One", 1), ("Three", 2)]);
+        assert_eq!(active_book(c).unwrap().book_id, f.b3);
+
+        // cascades
+        for (sql, what) in [
+            ("SELECT count(*) FROM chapters WHERE book_id IN (SELECT id FROM chapters WHERE title LIKE 'Gone%')", "gone chapters"),
+            ("SELECT count(*) FROM chapters WHERE title LIKE 'Gone%'", "chapters"),
+            ("SELECT count(*) FROM chapter_revisions WHERE chapter_id NOT IN (SELECT id FROM chapters)", "revisions"),
+            ("SELECT count(*) FROM mentions WHERE chapter_id NOT IN (SELECT id FROM chapters)", "mentions"),
+            ("SELECT count(*) FROM imports WHERE book_id NOT IN (SELECT id FROM books)", "imports"),
+            ("SELECT count(*) FROM book_styles WHERE book_id NOT IN (SELECT id FROM books)", "book styles"),
+            ("SELECT count(*) FROM chapters_fts WHERE chapter_id NOT IN (SELECT id FROM chapters)", "search index"),
+        ] {
+            assert_eq!(count(c, sql), 0, "{what}");
+        }
+        assert_eq!(count(c, "SELECT count(*) FROM chapter_revisions WHERE id='r1'"), 0);
+        assert_eq!((fts(&b2c1), fts(&b2c2), fts(&a), fts(&z)), (0, 0, 1, 1));
+        assert!(get_chapter(c, &b2c1).is_err());
+        // references are cleared, not dangling, and the rows survive
+        assert_eq!(count(c, "SELECT count(*) FROM relationships WHERE start_chapter_id IS NOT NULL AND start_chapter_id NOT IN (SELECT id FROM chapters)"), 0);
+        let got = get_relationship(c, &rel_in.id).unwrap();
+        assert_eq!((got.start_chapter_id, got.end_chapter_id), (None, Some(z.clone())));
+        let kept = get_relationship(c, &rel_keep.id).unwrap();
+        assert_eq!((kept.start_chapter_id, kept.end_chapter_id), (Some(a.clone()), Some(z.clone())));
+        let m = get_membership(c, &mem.id).unwrap();
+        assert_eq!((m.start_chapter_id, m.end_chapter_id), (Some(a.clone()), None));
+        let q = |sql: &str, id: &str| -> (Option<String>, Option<String>) { c.query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap() };
+        assert_eq!(q("SELECT start_chapter_id, end_chapter_id FROM family_links WHERE id=?1", &fam.id), (None, None));
+        assert_eq!(q("SELECT start_chapter_id, end_chapter_id FROM partnerships WHERE id=?1", &par.id), (None, None));
+        let reveal: Option<String> = c.query_row("SELECT reveal_chapter_id FROM entries WHERE id=?1", [&mira], |r| r.get(0)).unwrap();
+        assert_eq!(reveal, None);
+        let events = list_timeline(c, &f.w, None, None).unwrap();
+        assert_eq!(events.iter().find(|e| e.id == ev.id).unwrap().chapter_id, None);
+        assert_eq!(events.iter().find(|e| e.id == ev_keep.id).unwrap().chapter_id.as_deref(), Some(z.as_str()));
+        // derived views no longer see the book
+        let order: Vec<String> = list_world_chapters(c, &f.w).unwrap().into_iter().map(|w| w.id).collect();
+        assert_eq!(order, [a.clone(), z.clone()]);
+        assert_eq!(entry_appearances(c, &tam).unwrap().len(), 0);
+        assert_eq!(first_appearance(c, &mira).unwrap().unwrap().chapter_id, a);
+        assert!(crate::audit::run_audit(c, &f.w, false).is_ok());
+        let mut fk = c.prepare("PRAGMA foreign_key_check").unwrap();
+        assert_eq!(fk.query_map([], |_| Ok(())).unwrap().count(), 0, "no dangling references anywhere");
+    }
+
+    #[test]
+    fn deleting_an_inactive_book_keeps_the_active_choice() {
+        let f = world3();
+        set_active_book(&f.c, &f.b1).unwrap();
+        let rep = delete_book(&f.c, &f.b3, true).unwrap();
+        assert_eq!(rep.active.book_id, f.b1);
+        set_active_book(&f.c, &f.b2).unwrap();
+        // deleting the last-positioned active book moves to the previous neighbour
+        let rep = delete_book(&f.c, &f.b2, true).unwrap();
+        assert_eq!(rep.active.book_id, f.b1);
+        assert_eq!(orders(&f.c, &f.w), [1]);
+    }
+
+    #[test]
+    fn story_order_spans_books_and_follows_reordering() {
+        let f = world3();
+        let c = &f.c;
+        let mira = create_entry(c, &f.w, "character", "Mira").unwrap().summary.id;
+        let tam = create_entry(c, &f.w, "character", "Tam").unwrap().summary.id;
+        let guild = create_entry(c, &f.w, "faction", "The Guild").unwrap().summary.id;
+        let a1 = write(c, &f.b1, "A1", "Mira starts.");
+        let a2 = write(c, &f.b1, "A2", "Tam appears.");
+        let b1 = write(c, &f.b2, "B1", "Mira and Tam.");
+        let c1 = write(c, &f.b3, "C1", "Mira ends.");
+        let story = |c: &Connection| list_world_chapters(c, &f.w).unwrap().into_iter().map(|w| w.title).collect::<Vec<_>>();
+        assert_eq!(story(c), ["A1", "A2", "B1", "C1"]);
+        // appears-in spans books, in story order, with the book on each row
+        let ap = entry_appearances(c, &mira).unwrap();
+        assert_eq!(ap.iter().map(|a| (a.book_title.as_str(), a.title.as_str())).collect::<Vec<_>>(), [("One", "A1"), ("Two", "B1"), ("Three", "C1")]);
+        assert_eq!(first_appearance(c, &tam).unwrap().unwrap().chapter_id, a2);
+        // as-of: a membership from A2 (book 1) to B1 (book 2)
+        let m = create_membership(c, MembershipInput { character_id: mira.clone(), group_id: guild.clone(), role: None, rank: None, start_chapter_id: Some(a2.clone()), end_chapter_id: Some(b1.clone()), notes: None }).unwrap();
+        let members = |as_of: &str| list_group_members(c, &guild, Some(as_of)).unwrap().len();
+        assert_eq!((members(&a1), members(&a2), members(&b1), members(&c1)), (0, 1, 1, 0));
+        // a range from book 3 back to book 1 is invalid; forward across books is fine
+        let bad = create_relationship(c, RelationshipInput { from_entry_id: mira.clone(), to_entry_id: tam.clone(), kind: "ally".into(), label: None, directional: false, description: None, start_chapter_id: Some(c1.clone()), end_chapter_id: Some(a1.clone()) });
+        assert!(bad.is_err());
+        let rel = |s: &str, e: &str| create_relationship(c, RelationshipInput { from_entry_id: mira.clone(), to_entry_id: tam.clone(), kind: "ally".into(), label: None, directional: false, description: None, start_chapter_id: Some(s.into()), end_chapter_id: Some(e.into()) });
+        let r = rel(&a1, &c1).unwrap();
+        let rel_edges = |c: &Connection, as_of: &str| get_graph(c, &f.w, Some(as_of)).unwrap().edges.iter().filter(|e| e.source == "relationship").count();
+        assert_eq!((rel_edges(c, &a1), rel_edges(c, &b1), rel_edges(c, &c1)), (1, 1, 1));
+
+        // put book 3 first: the same range is now backwards, order and as-of follow
+        reorder_books(c, &f.w, &[f.b3.clone(), f.b1.clone(), f.b2.clone()]).unwrap();
+        assert_eq!(story(c), ["C1", "A1", "A2", "B1"]);
+        assert_eq!(first_appearance(c, &mira).unwrap().unwrap().chapter_id, c1);
+        assert!(rel(&a1, &c1).is_err(), "A1 -> C1 is now backwards");
+        assert!(rel(&c1, &a1).is_ok());
+        assert_eq!((members(&c1), members(&a1), members(&a2), members(&b1)), (0, 0, 1, 1));
+        let _ = (m, r);
+        assert!(crate::audit::run_audit(c, &f.w, false).is_ok());
+        // ties in series_order (older data) still give one consistent order everywhere
+        c.execute("UPDATE books SET series_order=1", []).unwrap();
+        let by_story = story(c);
+        let by_appearance: Vec<String> = entry_appearances(c, &mira).unwrap().into_iter().map(|a| a.title).collect();
+        let expect: Vec<&str> = by_story.iter().map(String::as_str).filter(|t| by_appearance.iter().any(|a| a == t)).collect();
+        assert_eq!(by_appearance, expect);
+    }
+
+    #[test]
+    fn chapters_know_their_book_and_stay_in_it() {
+        let f = world3();
+        let a = create_chapter(&f.c, &f.b1, "chapter", None, "A", None).unwrap();
+        let b = create_chapter(&f.c, &f.b2, "chapter", None, "B", None).unwrap();
+        assert_eq!(get_chapter(&f.c, &b.id).unwrap().book_id, f.b2);
+        assert_eq!(list_chapters(&f.c, &f.b1).unwrap().len(), 1);
+        assert_eq!((a.position, b.position), (1, 1), "positions are per book");
+        // inserting "after" a chapter of another book is refused
+        assert!(create_chapter(&f.c, &f.b2, "chapter", None, "X", Some(&a.id)).is_err());
+        assert!(crate::commands::chapters::reorder_chapters(&f.c, &f.b2, &[a.id.clone()]).is_err());
     }
 }

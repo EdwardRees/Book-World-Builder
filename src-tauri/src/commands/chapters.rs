@@ -15,6 +15,7 @@ pub struct BookInfo {
     pub world_id: String,
     pub book_id: String,
     pub title: String,
+    pub subtitle: Option<String>,
     pub author: Option<String>,
     /// Page-size label like '5x8' (inches); drives page estimates.
     pub trim_size: String,
@@ -35,6 +36,8 @@ pub struct ChapterSummary {
 pub struct Chapter {
     #[serde(flatten)]
     pub summary: ChapterSummary,
+    /// The book this chapter belongs to (the UI switches to it when a chapter from another book is opened).
+    pub book_id: String,
     pub content: String,
     pub summary_text: Option<String>,
     pub pov_entry_id: Option<String>,
@@ -148,15 +151,14 @@ pub fn count_words(plain: &str) -> i64 {
 // Queries
 // ---------------------------------------------------------------
 
-/// V1 auto-creates one world with one book.
+/// The first book in story order, creating the world and an "Untitled Book" when the database is empty.
+/// (Which book is *active* is a separate setting: see `books::active_book`.)
 pub fn ensure_default_book(conn: &Connection) -> DbResult<BookInfo> {
     let existing = conn
         .query_row(
-            "SELECT b.world_id, b.id, b.title, b.author, b.trim_size FROM books b ORDER BY b.series_order, b.created_at LIMIT 1",
+            "SELECT b.world_id, b.id, b.title, b.subtitle, b.author, b.trim_size FROM books b ORDER BY b.series_order, b.created_at, b.id LIMIT 1",
             [],
-            |r| {
-                Ok(BookInfo { world_id: r.get(0)?, book_id: r.get(1)?, title: r.get(2)?, author: r.get(3)?, trim_size: r.get(4)? })
-            },
+            book_info_row,
         )
         .optional()?;
     if let Some(b) = existing {
@@ -177,7 +179,12 @@ pub fn ensure_default_book(conn: &Connection) -> DbResult<BookInfo> {
         params![bid, ts],
     )?;
     tx.commit()?;
-    Ok(BookInfo { world_id: wid, book_id: bid, title: "Untitled Book".into(), author: None, trim_size: "5x8".into() })
+    Ok(BookInfo { world_id: wid, book_id: bid, title: "Untitled Book".into(), subtitle: None, author: None, trim_size: "5x8".into() })
+}
+
+/// Row mapper for `SELECT world_id, id, title, subtitle, author, trim_size FROM books`.
+pub(crate) fn book_info_row(r: &rusqlite::Row) -> rusqlite::Result<BookInfo> {
+    Ok(BookInfo { world_id: r.get(0)?, book_id: r.get(1)?, title: r.get(2)?, subtitle: r.get(3)?, author: r.get(4)?, trim_size: r.get(5)? })
 }
 
 fn row_summary(r: &rusqlite::Row) -> rusqlite::Result<ChapterSummary> {
@@ -204,7 +211,7 @@ pub fn list_chapters(conn: &Connection, book_id: &str) -> DbResult<Vec<ChapterSu
 
 pub fn get_chapter(conn: &Connection, id: &str) -> DbResult<Chapter> {
     conn.query_row(
-        &format!("SELECT {SUMMARY_COLS}, content, summary, updated_at, pov_entry_id, location_entry_id, timeline_note, notes FROM chapters WHERE id = ?1"),
+        &format!("SELECT {SUMMARY_COLS}, content, summary, updated_at, pov_entry_id, location_entry_id, timeline_note, notes, book_id FROM chapters WHERE id = ?1"),
         [id],
         |r| {
             Ok(Chapter {
@@ -216,6 +223,7 @@ pub fn get_chapter(conn: &Connection, id: &str) -> DbResult<Chapter> {
                 location_entry_id: r.get(11)?,
                 timeline_note: r.get(12)?,
                 notes: r.get(13)?,
+                book_id: r.get(14)?,
             })
         },
     )

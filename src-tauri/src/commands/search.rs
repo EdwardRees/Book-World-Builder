@@ -92,25 +92,25 @@ fn entry_hits(conn: &Connection, world_id: &str, q: &str, limit: usize) -> DbRes
 }
 
 /// Chapter id, ordering key (story order) and display fields.
-type ChapterRow = ((i64, String, i64), ChapterHit);
+type ChapterRow = ((i64, String, String, i64), ChapterHit);
 
 fn chapter_row(conn: &Connection, id: &str, snippet: Option<String>) -> DbResult<Option<ChapterRow>> {
     Ok(conn
         .query_row(
-            "SELECT b.series_order, b.created_at, c.position, c.id, b.id, b.title, c.kind, c.number_label, c.title
+            "SELECT b.series_order, b.created_at, b.id, c.position, c.id, b.title, c.kind, c.number_label, c.title
              FROM chapters c JOIN books b ON b.id = c.book_id WHERE c.id=?1",
             [id],
             |r| {
                 Ok((
-                    (r.get(0)?, r.get(1)?, r.get(2)?),
+                    (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?),
                     ChapterHit {
-                        chapter_id: r.get(3)?,
-                        book_id: r.get(4)?,
+                        chapter_id: r.get(4)?,
+                        book_id: r.get(2)?,
                         book_title: r.get(5)?,
                         kind: r.get(6)?,
                         number_label: r.get(7)?,
                         title: r.get(8)?,
-                        position: r.get(2)?,
+                        position: r.get(3)?,
                         snippet: snippet.clone(),
                         via_entries: vec![],
                     },

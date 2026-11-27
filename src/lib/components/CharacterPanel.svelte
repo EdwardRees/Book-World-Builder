@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { data } from '$lib/data';
   import { resolveTemplate, fieldText, orphanFields, humanizeKey } from '$lib/templates';
-  import { chapterRefLabel, typeLabel } from '$lib/world';
+  import { chapterRefLabel, groupByBook, typeLabel } from '$lib/world';
   import type { Appearance, Entry, EntrySummary, TemplateRecord } from '$lib/types';
 
   let {
@@ -19,6 +19,7 @@
 
   let entry = $state<Entry | null>(null);
   let appearances = $state<Appearance[]>([]);
+  const multiBook = $derived(new Set(appearances.map((a) => a.book_id)).size > 1);
   let error = $state<string | null>(null);
   let heading: HTMLHeadingElement | undefined = $state();
   let custom = $state<TemplateRecord[]>([]);
@@ -81,15 +82,18 @@
     {#if appearances.length === 0}
       <p class="muted">Not mentioned in any chapter yet.</p>
     {:else}
-      <ul class="plain">
-        {#each appearances as a (a.chapter_id)}
-          <li>
-            <button type="button" class="link" onclick={() => onopenchapter(a.chapter_id)}
-                    aria-current={a.chapter_id === currentChapterId ? 'true' : undefined}>{chapterRefLabel(a)}</button>
-            <span class="muted">×{a.mention_count}</span>
-          </li>
-        {/each}
-      </ul>
+      {#each groupByBook(appearances) as g (g.book_id)}
+        {#if multiBook}<h4 class="book-h">{g.book_title}</h4>{/if}
+        <ul class="plain">
+          {#each g.items as a (a.chapter_id)}
+            <li>
+              <button type="button" class="link" onclick={() => onopenchapter(a.chapter_id)}
+                      aria-current={a.chapter_id === currentChapterId ? 'true' : undefined}>{chapterRefLabel(a)}</button>
+              <span class="muted">×{a.mention_count}</span>
+            </li>
+          {/each}
+        </ul>
+      {/each}
     {/if}
 
     <p class="open"><a href={`/wiki/${encodeURIComponent(entry.slug)}`}>View wiki page</a> · <a href={`/world?entry=${encodeURIComponent(entry.id)}`}>Open in World</a></p>
@@ -103,6 +107,7 @@
   h3 { margin: 1rem 0 0.3rem; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
   .type, .muted { color: var(--muted); } .type { margin: 0.2rem 0 0.5rem; }
   .summary { margin: 0.3rem 0; }
+  .book-h { margin: 0.4rem 0 0.1rem; font-size: 0.8rem; color: var(--muted); }
   ul.plain { list-style: none; margin: 0; padding: 0; } ul.plain li { padding: 0.15rem 0; }
   dl { margin: 0; } dt { font-size: 0.75rem; color: var(--muted); margin-top: 0.4rem; } dd { margin: 0; white-space: pre-wrap; }
   button { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.2rem 0.6rem; cursor: pointer; }

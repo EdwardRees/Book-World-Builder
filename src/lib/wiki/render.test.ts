@@ -118,3 +118,24 @@ describe('EntryPage (pure wiki components)', () => {
     expect([...document.querySelectorAll('a')].some((a) => a.textContent === 'Edit')).toBe(false);
   });
 });
+
+describe('AppearsIn across books', () => {
+  const ap = (id: string, book: string, title: string) => ({ chapter_id: id, book_id: book, book_title: `Book ${book}`, kind: 'chapter' as const, number_label: id, title, position: 1, mention_count: 1 });
+  it('groups chapters under their book when there are several, in the order given', () => {
+    const list = [ap('1', 'a', 'Start'), ap('2', 'a', 'Next'), ap('3', 'b', 'Return')];
+    render(page({ appearances: list, firstAppearance: list[0] }));
+    const heads = [...document.querySelectorAll('.book-h')].map((h) => h.textContent);
+    expect(heads).toEqual(['Book a', 'Book b']);
+    const lists = [...document.querySelectorAll('#appears-h')[0].parentElement!.querySelectorAll('ul')];
+    expect(lists.map((u) => [...u.querySelectorAll('li')].map((li) => li.textContent!.replace(/\s+/g, ' ').trim()))).toEqual([
+      ['Chapter 1. Start 1 mention', 'Chapter 2. Next 1 mention'],
+      ['Chapter 3. Return 1 mention']
+    ]);
+    expect(document.body.textContent).toContain('in Book a');
+  });
+  it('shows no book headings for a single book', () => {
+    render(page());
+    expect(document.querySelector('.book-h')).toBeNull();
+    expect(document.body.textContent).not.toContain('in B');
+  });
+});

@@ -14,7 +14,7 @@
   import TagEditor from '$lib/components/TagEditor.svelte';
   import { resolveTemplate, templatesForType, allTemplates, templateFor } from '$lib/templates';
   import type { WikiTarget } from '$lib/wiki/suggest';
-  import { ENTRY_TYPES, chapterRefLabel, collisionMessage } from '$lib/world';
+  import { ENTRY_TYPES, chapterRefLabel, collisionMessage, groupByBook } from '$lib/world';
   import type {
     AliasKind, AliasUpdate, Appearance, Asset, Entry, EntryBoardRef, EntryMaps, EntrySummary, EntryType, EntryUpdate, PlaceRef, TemplateRecord
   } from '$lib/types';
@@ -36,6 +36,7 @@
 
   let entry = $state<Entry | null>(null);
   let appearances = $state<Appearance[]>([]);
+  const appearanceGroups = $derived(groupByBook(appearances));
   let error = $state<string | null>(null);
   let tab = $state<'notes' | 'body'>('notes');
   let confirmDelete = $state(false);
@@ -423,14 +424,17 @@
       {#if appearances.length === 0}
         <p class="hint">Not mentioned yet. Mentions update when you save a chapter.</p>
       {:else}
-        <ul class="appears">
-          {#each appearances as a (a.chapter_id)}
-            <li>
-              <button type="button" class="link" onclick={() => openChapter(a.chapter_id)}>{chapterRefLabel(a)}</button>
-              <span class="count">{a.mention_count} {a.mention_count === 1 ? 'mention' : 'mentions'}</span>
-            </li>
-          {/each}
-        </ul>
+        {#each appearanceGroups as g (g.book_id)}
+          {#if appearanceGroups.length > 1}<h4 class="book-h">{g.book_title}</h4>{/if}
+          <ul class="appears">
+            {#each g.items as a (a.chapter_id)}
+              <li>
+                <button type="button" class="link" onclick={() => openChapter(a.chapter_id)}>{chapterRefLabel(a)}</button>
+                <span class="count">{a.mention_count} {a.mention_count === 1 ? 'mention' : 'mentions'}</span>
+              </li>
+            {/each}
+          </ul>
+        {/each}
       {/if}
     </section>
 
@@ -540,6 +544,7 @@
   .appears li { display: flex; gap: 0.75rem; align-items: baseline; padding: 0.15rem 0; }
   .link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; text-align: left; }
   .count { color: var(--muted); font-size: 0.8rem; }
+  .book-h { margin: 0.5rem 0 0.15rem; font-size: 0.85rem; color: var(--muted); font-weight: 600; }
   .appears a, .hint a { color: var(--accent); }
   .tabs { display: flex; gap: 0.25rem; margin-bottom: 0.4rem; }
   .tabs button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }

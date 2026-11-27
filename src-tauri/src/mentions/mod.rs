@@ -4,6 +4,7 @@
 //! The matching itself ([`Scanner`]) is pure and has no database access; the
 //! functions further down load aliases once and persist results.
 
+use crate::commands::books::STORY_ORDER;
 use crate::db::{DbError, DbResult};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -309,10 +310,9 @@ pub fn rescan_chapters(conn: &Connection, world_id: &str, chapter_ids: &[String]
 }
 
 fn world_chapter_ids(conn: &Connection, world_id: &str) -> DbResult<Vec<String>> {
-    let mut st = conn.prepare(
-        "SELECT c.id FROM chapters c JOIN books b ON b.id = c.book_id WHERE b.world_id = ?1
-         ORDER BY b.series_order, c.position",
-    )?;
+    let mut st = conn.prepare(&format!(
+        "SELECT c.id FROM chapters c JOIN books b ON b.id = c.book_id WHERE b.world_id = ?1 ORDER BY {STORY_ORDER}"
+    ))?;
     let rows = st.query_map([world_id], |r| r.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -390,10 +390,10 @@ fn scan_ambiguous(conn: &Connection, scanner: &Scanner, plain: &str) -> DbResult
 /// and per-chapter counts. Computed on demand; it is never persisted.
 pub fn ambiguous_review_list(conn: &Connection, world_id: &str) -> DbResult<Vec<AmbiguousReviewItem>> {
     let scanner = scanner_for_world(conn, world_id)?;
-    let mut st = conn.prepare(
+    let mut st = conn.prepare(&format!(
         "SELECT c.id, c.kind, c.number_label, c.title, c.plain_text FROM chapters c
-         JOIN books b ON b.id = c.book_id WHERE b.world_id = ?1 ORDER BY b.series_order, c.position",
-    )?;
+         JOIN books b ON b.id = c.book_id WHERE b.world_id = ?1 ORDER BY {STORY_ORDER}"
+    ))?;
     let chapters: Vec<(String, String, Option<String>, String, String)> = st
         .query_map([world_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<Result<_, _>>()?;
