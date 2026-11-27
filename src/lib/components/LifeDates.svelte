@@ -37,8 +37,8 @@
   async function load() {
     try {
       [calendars, life] = await Promise.all([data.listCalendars(worldId), data.getLifeDates(entryId)]);
-      const cal = calendars.find((c) => c.id === (life.born?.calendar_id ?? life.died?.calendar_id)) ?? calendars.find((c) => c.is_default) ?? calendars[0];
-      events = cal ? await data.listTimeline(worldId, { calendarId: cal.id }) : [];
+      // Events of every calendar: an age can be worked out across calendars (marked approximate when they differ).
+      events = (await Promise.all(calendars.map((c) => data.listTimeline(worldId, { calendarId: c.id })))).flat();
       ready = true;
       await refreshAges();
     } catch (e) {
@@ -71,8 +71,10 @@
     }
   }
 
+  const approx = (a: AgeInfo) => (a.approx ? ' (approx.)' : '');
   const ageSentence = (a: AgeInfo | null) =>
-    !a ? '' : a.status === 'before_birth' ? 'Not yet born at that time.' : a.status === 'after_death' ? `Died aged ${a.text}.` : `Aged ${a.text}.`;
+    !a ? '' : a.status === 'unknown' ? 'age unknown.' : a.status === 'before_birth' ? 'Not yet born at that time.' : a.status === 'after_death' ? `Died aged ${a.text}${approx(a)}.` : `Aged ${a.text}${approx(a)}.`;
+  const calendarName = (id: string) => calendars.find((c) => c.id === id)?.name ?? '';
 </script>
 
 {#if ready && calendar}
@@ -84,16 +86,20 @@
     {#if error}<p class="problem" role="alert">{error}</p>{/if}
     {#if life.born}
       <p class="age" role="status">
-        {#if deathAge}Age at death: {deathAge.text}.{:else if life.born && !life.died}Born {life.born.label}.{/if}
+        {#if deathAge}Age at death: {deathAge.status === 'unknown' ? 'unknown' : deathAge.text}{approx(deathAge)}.{:else if life.born && !life.died}Born {life.born.label}.{/if}
       </p>
+      {#if deathAge?.note}<p class="hint">{deathAge.note}</p>{/if}
       {#if events.length}
         <label class="asof" for="{uid}-asof">Age as of an event
           <select id="{uid}-asof" bind:value={asOfId}>
             <option value="">Choose an event</option>
-            {#each events as ev (ev.id)}<option value={ev.id}>{ev.title} ({ev.label})</option>{/each}
+            {#each events as ev (ev.id)}<option value={ev.id}>{ev.title} ({ev.label}{calendars.length > 1 ? `, ${calendarName(ev.calendar_id)}` : ''})</option>{/each}
           </select>
         </label>
-        {#if asOfEvent}<p class="age" role="status">At “{asOfEvent.title}”: {ageSentence(asOfAge) || 'age unknown.'}</p>{/if}
+        {#if asOfEvent}
+          <p class="age" role="status">At “{asOfEvent.title}”: {ageSentence(asOfAge) || 'age unknown.'}</p>
+          {#if asOfAge?.note}<p class="hint">{asOfAge.note}</p>{/if}
+        {/if}
       {/if}
     {/if}
   </fieldset>
@@ -104,6 +110,7 @@
   legend { font-size: 0.85rem; padding: 0 0.4rem; }
   .help { margin: 0; font-size: 0.8rem; color: var(--muted); }
   .age { margin: 0; font-size: 0.9rem; }
+  .hint { margin: 0; font-size: 0.8rem; color: var(--muted); }
   .asof { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
   select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
   .problem { margin: 0; font-size: 0.85rem; color: var(--danger, #b3261e); }

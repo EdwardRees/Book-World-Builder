@@ -6,7 +6,7 @@
 //! prefix keeps them out of the infobox), each `{calendar_id, era?, year, month?, day?}`. The free-text `born` and
 //! `died` fields are left alone.
 
-use super::entries::{get_entry, update_entry_impl, EntryUpdate};
+use super::entries::{get_entry, reindex_entry, update_entry_impl, EntryUpdate};
 use crate::calendar::{self, Calendar, Date};
 use crate::db::{new_id, now, DbError, DbResult};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -47,7 +47,7 @@ pub struct CalendarRecord {
 }
 
 /// Replaces a calendar wholesale. Era ids that are blank get a new stable id; existing ids keep their dates.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct CalendarInput {
     pub name: String,
     pub months: Vec<calendar::Month>,
@@ -58,7 +58,16 @@ pub struct CalendarInput {
     /// true makes it the world's default; false or omitted leaves the default as it is.
     #[serde(default)]
     pub is_default: Option<bool>,
+    /// Months are referenced by position. When this edit moves or removes months that stored dates use, the update is
+    /// refused (message starts with [`MONTHS_MOVED`]) unless this is true: then those dates are rewritten to follow
+    /// their months (matched by name). Ignored on create.
+    #[serde(default)]
+    pub remap_dates: Option<bool>,
 }
+
+/// Start of the error for an edit that would change which month stored dates mean; the UI offers "move dates with
+/// their months" when it sees it.
+pub const MONTHS_MOVED: &str = "Months moved:";
 
 const CAL_COLS: &str = "id, world_id, name, months, weekdays, eras, is_default, created_at, updated_at";
 
@@ -187,7 +196,7 @@ fn check_calendar_usages(conn: &Connection, cal_id: &str, world_id: &str, cal: &
             return Err(invalid(format!("The event \"{}\" would no longer fit this calendar: {why}", e.title)));
         }
     }
-    for (name, key, value) in life_dates_in_world(conn, world_id)? {
+    for (_, name, key, value) in life_dates_in_world(conn, world_id)? {
         if let Some((c, d)) = value {
             if c == cal_id {
                 if let Err(why) = calendar::validate_date(cal, &d) {
@@ -199,12 +208,98 @@ fn check_calendar_usages(conn: &Connection, cal_id: &str, world_id: &str, cal: &
     Ok(())
 }
 
+/// A stored date of this calendar that names a month: `(what it is, old month position)`.
+fn month_uses(conn: &Connection, cal_id: &str, world_id: &str) -> DbResult<Vec<(String, u32)>> {
+    let mut out = vec![];
+    let mut evs = list_events_raw(conn, world_id, cal_id)?;
+    evs.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()).then(a.id.cmp(&b.id)));
+    for e in evs {
+        for m in [e.start.month, e.end.as_ref().and_then(|d| d.month)].into_iter().flatten() {
+            out.push((format!("the event “{}”", e.title), m));
+        }
+    }
+    for (_, name, key, value) in life_dates_in_world(conn, world_id)? {
+        if let Some((c, d)) = value {
+            if let (true, Some(m)) = (c == cal_id, d.month) {
+                out.push((format!("{name}'s {} date", key.trim_start_matches('_')), m));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The "do not silently change what dates mean" guard: refuses an edit that removes a month that dates use, or moves
+/// one (reordering, inserting before it, removing one before it), unless the caller asked to remap the dates.
+fn check_month_guard(old: &Calendar, new: &Calendar, uses: &[(String, u32)], remap: &calendar::MonthRemap, allow_move: bool) -> DbResult<()> {
+    let month_name = |m: u32| old.months.get((m as usize).saturating_sub(1)).map_or_else(|| format!("month {m}"), |x| x.name.clone());
+    // A month that is gone but whose position still exists would not be caught by the "does it still fit" check.
+    if let Some((what, m)) = uses.iter().find(|(_, m)| remap.new_position(*m).is_none() && (*m as usize) <= new.months.len()) {
+        return Err(invalid(format!(
+            "The month {} would be removed (or renamed while it moves), but {what} uses it. Rename a month in place without moving it, or change those dates first.",
+            month_name(*m)
+        )));
+    }
+    let moved: Vec<&(String, u32)> = uses.iter().filter(|(_, m)| remap.new_position(*m).is_some_and(|n| n != *m)).collect();
+    if let (Some((what, m)), false) = (moved.first(), allow_move) {
+        let n = moved.len();
+        return Err(invalid(format!(
+            "{MONTHS_MOVED} this change moves {} (position {} of {} now), which {n} stored date{} use{}, for example {what}. Dates refer to months by position, so they would silently change meaning. Choose \"move dates with their months\" to keep every date on its month, or undo the reordering.",
+            month_name(*m),
+            remap.new_position(*m).unwrap_or(0),
+            new.months.len(),
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "s it" } else { "" },
+        )));
+    }
+    Ok(())
+}
+
+/// Rewrites the stored month numbers of this calendar's dates to follow their months. Run after the calendar row holds
+/// the new definition, inside the same transaction.
+fn remap_stored_months(conn: &Connection, cal_id: &str, world_id: &str, remap: &calendar::MonthRemap) -> DbResult<()> {
+    let to_new = |m: Option<u32>| m.map(|m| remap.new_position(m).unwrap_or(m));
+    for e in list_events_raw(conn, world_id, cal_id)? {
+        let (s, en) = (to_new(e.start.month), e.end.as_ref().and_then(|d| to_new(d.month)));
+        if s != e.start.month || en != e.end.as_ref().and_then(|d| d.month) {
+            conn.execute("UPDATE timeline_events SET start_month=?2, end_month=?3 WHERE id=?1", params![e.id, s, en])?;
+        }
+    }
+    let mut entries: Vec<String> = vec![];
+    for (entry_id, _, _, value) in life_dates_in_world(conn, world_id)? {
+        if value.is_some_and(|(c, d)| c == cal_id && d.month.is_some()) && !entries.contains(&entry_id) {
+            entries.push(entry_id);
+        }
+    }
+    for entry_id in entries {
+        let mut fields = get_entry(conn, &entry_id)?.fields.as_object().cloned().unwrap_or_default();
+        for key in [BORN_KEY, DIED_KEY] {
+            let Some((c, mut d)) = fields.get(key).filter(|v| !v.is_null()).and_then(|v| parse_life_date(v).ok()) else { continue };
+            if c == cal_id && d.month.is_some() {
+                d.month = to_new(d.month);
+                fields.insert(key.into(), life_json(cal_id, &d));
+            }
+        }
+        // Written directly (update_entry_impl opens its own transaction, which cannot nest in the caller's); the new
+        // values were checked by check_calendar_usages, and the search text is rebuilt from the new fields.
+        conn.execute("UPDATE entries SET fields=?2, updated_at=?3 WHERE id=?1", params![entry_id, Value::Object(fields).to_string(), now()])?;
+        reindex_entry(conn, &entry_id)?;
+    }
+    Ok(())
+}
+
 pub fn update_calendar(conn: &Connection, id: &str, input: CalendarInput) -> DbResult<CalendarRecord> {
     let cur = get_calendar(conn, id)?;
     let (name, cal) = prepare_calendar(&input)?;
     ensure_calendar_name_free(conn, &cur.world_id, &name, Some(id))?;
     let tx = conn.unchecked_transaction()?;
-    check_calendar_usages(&tx, id, &cur.world_id, &cal)?;
+    let remap = calendar::month_remap(&cur.calendar.months, &cal.months);
+    let uses = month_uses(&tx, id, &cur.world_id)?;
+    let allow_move = input.remap_dates == Some(true);
+    check_month_guard(&cur.calendar, &cal, &uses, &remap, allow_move)?;
+    let moves = uses.iter().any(|(_, m)| remap.new_position(*m).is_some_and(|n| n != *m));
+    if !moves {
+        check_calendar_usages(&tx, id, &cur.world_id, &cal)?;
+    }
     let make_default = input.is_default == Some(true) && !cur.is_default;
     if make_default {
         tx.execute("UPDATE calendars SET is_default=0 WHERE world_id=?1", [&cur.world_id])?;
@@ -213,6 +308,11 @@ pub fn update_calendar(conn: &Connection, id: &str, input: CalendarInput) -> DbR
         "UPDATE calendars SET name=?2, months=?3, weekdays=?4, eras=?5, is_default=CASE WHEN ?6 THEN 1 ELSE is_default END, updated_at=?7 WHERE id=?1",
         params![id, name, serde_json::to_string(&cal.months)?, serde_json::to_string(&cal.weekdays)?, serde_json::to_string(&cal.eras)?, make_default, now()],
     )?;
+    if moves {
+        // The dates follow their months; the result must still fit the new definition, or everything is rolled back.
+        remap_stored_months(&tx, id, &cur.world_id, &remap)?;
+        check_calendar_usages(&tx, id, &cur.world_id, &cal)?;
+    }
     tx.commit()?;
     get_calendar(conn, id)
 }
@@ -227,7 +327,7 @@ pub fn delete_calendar(conn: &Connection, id: &str) -> DbResult<()> {
     if events > 0 {
         return Err(invalid(format!("{events} timeline event{} use this calendar. Move or delete them first.", if events == 1 { "" } else { "s" })));
     }
-    let lives = life_dates_in_world(conn, &cur.world_id)?.into_iter().filter(|(_, _, v)| v.as_ref().is_some_and(|(c, _)| c == id)).count();
+    let lives = life_dates_in_world(conn, &cur.world_id)?.into_iter().filter(|(_, _, _, v)| v.as_ref().is_some_and(|(c, _)| c == id)).count();
     if lives > 0 {
         return Err(invalid(format!("{lives} birth or death date{} use this calendar. Clear them first.", if lives == 1 { "" } else { "s" })));
     }
@@ -260,6 +360,14 @@ pub struct TimelineEvent {
     pub label: String,
     /// "3019 Third Age": the heading this event is grouped under.
     pub group: String,
+    /// First day the event can cover, as `calendar::day_index` of that calendar (absolute year times days per year
+    /// plus days elapsed). The timeline axis is drawn from this, so the page needs no calendar arithmetic.
+    pub from_day: i64,
+    /// One past the last day it can cover (a single exact day is one day wide).
+    pub to_day: i64,
+    /// True when the start (or the end, if there is one) has no day, so the span is a range of possible days rather
+    /// than a known stretch.
+    pub uncertain: bool,
     /// The linked entry of type `event`, if any.
     pub entry: Option<EntryRef>,
     pub chapter_id: Option<String>,
@@ -312,6 +420,9 @@ fn event_row(r: &rusqlite::Row) -> rusqlite::Result<TimelineEvent> {
         end,
         label: String::new(),
         group: String::new(),
+        from_day: 0,
+        to_day: 0,
+        uncertain: false,
         entry,
         chapter_id: r.get(16)?,
         participants: vec![],
@@ -331,6 +442,8 @@ fn list_events_raw(conn: &Connection, world_id: &str, cal_id: &str) -> DbResult<
 fn decorate(cal: &Calendar, e: &mut TimelineEvent) {
     e.label = calendar::format_range(cal, &e.start, e.end.as_ref());
     e.group = calendar::format_year(cal, &e.start);
+    (e.from_day, e.to_day) = calendar::span_days(cal, &e.start, e.end.as_ref());
+    e.uncertain = e.start.day.is_none() || e.end.as_ref().is_some_and(|d| d.day.is_none());
 }
 
 fn participants_by_event(conn: &Connection, world_id: &str, cal_id: &str) -> DbResult<HashMap<String, Vec<EntryRef>>> {
@@ -569,16 +682,16 @@ pub fn validate_life_fields(conn: &Connection, world_id: &str, fields: &Value) -
     Ok(())
 }
 
-/// (entry name, key, parsed value) for every stored `_born`/`_died` in the world. Unparseable values come back as None.
-fn life_dates_in_world(conn: &Connection, world_id: &str) -> DbResult<Vec<(String, String, Option<(String, Date)>)>> {
-    let mut st = conn.prepare("SELECT name, fields FROM entries WHERE world_id=?1 AND (fields LIKE '%\"_born\"%' OR fields LIKE '%\"_died\"%') ORDER BY name COLLATE NOCASE, id")?;
-    let rows = st.query_map([world_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+/// (entry id, entry name, key, parsed value) for every stored `_born`/`_died` in the world. Unparseable values come back as None.
+fn life_dates_in_world(conn: &Connection, world_id: &str) -> DbResult<Vec<(String, String, String, Option<(String, Date)>)>> {
+    let mut st = conn.prepare("SELECT id, name, fields FROM entries WHERE world_id=?1 AND (fields LIKE '%\"_born\"%' OR fields LIKE '%\"_died\"%') ORDER BY name COLLATE NOCASE, id")?;
+    let rows = st.query_map([world_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?.collect::<Result<Vec<_>, _>>()?;
     let mut out = vec![];
-    for (name, fields) in rows {
+    for (id, name, fields) in rows {
         let v: Value = serde_json::from_str(&fields).unwrap_or_default();
         for key in [BORN_KEY, DIED_KEY] {
             if let Some(x) = v.get(key).filter(|x| !x.is_null()) {
-                out.push((name.clone(), key.to_string(), parse_life_date(x).ok()));
+                out.push((id.clone(), name.clone(), key.to_string(), parse_life_date(x).ok()));
             }
         }
     }
@@ -637,24 +750,61 @@ pub struct AgeInfo {
     pub min: i64,
     pub max: i64,
     pub status: calendar::AgeStatus,
-    /// "34", "33 or 34", "30 to 34" or "Not yet born".
+    /// "34", "33 or 34", "30 to 34", "Not yet born" or "Unknown".
     pub text: String,
+    /// The calendars divide the year differently, so month and day were compared by their share of the year.
+    pub approx: bool,
+    /// Why the age is approximate or unknown, ready to show.
+    pub note: Option<String>,
 }
 
-/// A character's age as of a date, when both are known. `None` when there is no birth date or the as-of date is in
-/// another calendar (the two cannot be compared). The age never exceeds the age at death and is a range when a date
-/// is imprecise.
+fn unknown_age(note: String) -> AgeInfo {
+    AgeInfo { min: 0, max: 0, status: calendar::AgeStatus::Unknown, text: "Unknown".into(), approx: false, note: Some(note) }
+}
+
+/// A character's age as of a date, when both are known. `None` only when there is no birth date. The as-of date is in
+/// `as_of_calendar_id` (default: the birth calendar); when that differs from the calendar the birth or death date was
+/// entered in, the dates are compared through the shared year line (see [`calendar::age_between`]) and the result is
+/// flagged `approx` when the calendars cut the year differently. A date that no longer fits its calendar gives status
+/// `unknown` with a note, never a number. The age never exceeds the age at death and is a range when a date is imprecise.
 pub fn entry_age(conn: &Connection, entry_id: &str, as_of: &Date, as_of_calendar_id: Option<&str>) -> DbResult<Option<AgeInfo>> {
     let life = get_life_dates(conn, entry_id)?;
     let Some(born) = life.born else { return Ok(None) };
-    if as_of_calendar_id.is_some_and(|c| c != born.calendar_id) {
-        return Ok(None);
+    let Ok(born_cal) = get_calendar(conn, &born.calendar_id) else {
+        return Ok(Some(unknown_age("The calendar the birth date was entered in no longer exists.".into())));
+    };
+    let as_of_cal = match as_of_calendar_id {
+        Some(id) if id != born.calendar_id => get_calendar(conn, id)?,
+        _ => born_cal.clone(),
+    };
+    if as_of_cal.world_id != born_cal.world_id {
+        return Err(invalid("That calendar belongs to another world."));
     }
-    let rec = get_calendar(conn, &born.calendar_id)?;
-    calendar::validate_date(&rec.calendar, as_of).map_err(|e| invalid(format!("As-of date: {e}")))?;
-    let died = life.died.filter(|d| d.calendar_id == born.calendar_id);
-    let a = calendar::age_at(&rec.calendar, &born.date, died.as_ref().map(|d| &d.date), as_of);
-    Ok(Some(AgeInfo { min: a.min, max: a.max, status: a.status, text: calendar::age_text(&a) }))
+    calendar::validate_date(&as_of_cal.calendar, as_of).map_err(|e| invalid(format!("As-of date: {e}")))?;
+    let died_cal = match &life.died {
+        Some(d) if d.calendar_id == born.calendar_id => Some(born_cal.clone()),
+        Some(d) => match get_calendar(conn, &d.calendar_id) {
+            Ok(c) => Some(c),
+            Err(_) => return Ok(Some(unknown_age("The calendar the death date was entered in no longer exists.".into()))),
+        },
+        None => None,
+    };
+    let died = life.died.as_ref().zip(died_cal.as_ref()).map(|(d, c)| (&c.calendar, &d.date));
+    match calendar::age_between((&born_cal.calendar, &born.date), died, (&as_of_cal.calendar, as_of)) {
+        Ok(r) => {
+            let note = r.approx.then(|| {
+                // name the calendars whose month lengths differ from the birth calendar's
+                let other = [Some(&as_of_cal), died_cal.as_ref()].into_iter().flatten().find(|c| !calendar::same_year_layout(&c.calendar, &born_cal.calendar));
+                format!(
+                    "Approximate: “{}” and “{}” divide the year into different months, so the dates are compared by their share of the year.",
+                    born_cal.name,
+                    other.map_or(&born_cal.name, |c| &c.name)
+                )
+            });
+            Ok(Some(AgeInfo { min: r.age.min, max: r.age.max, status: r.age.status, text: calendar::age_text(&r.age), approx: r.approx, note }))
+        }
+        Err(why) => Ok(Some(unknown_age(why))),
+    }
 }
 
 // ---------------------------------------------------------------

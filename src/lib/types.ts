@@ -690,7 +690,11 @@ export interface CalendarRecord {
 /** An era with a blank id is new (the backend assigns one). */
 export interface CalendarInput {
   name: string; months: CalendarMonth[]; weekdays: string[]; eras: CalendarEra[]; is_default?: boolean;
+  /** Rewrite stored dates to follow their months when months are moved, inserted or removed (matched by name). */
+  remap_dates?: boolean;
 }
+/** Start of the backend's refusal when an edit would change which month stored dates mean. */
+export const MONTHS_MOVED_PREFIX = 'Months moved:';
 export interface TimelineEntryRef { id: string; name: string; type: EntryType }
 export interface TimelineEvent {
   id: string; world_id: string; calendar_id: string; title: string; summary: string | null;
@@ -699,6 +703,12 @@ export interface TimelineEvent {
   label: string;
   /** Year heading the event is grouped under, e.g. "3019 Third Age". */
   group: string;
+  /** First day the event can cover, numbered within its calendar (absolute year x days per year + days elapsed). */
+  from_day: number;
+  /** One past the last day it can cover. */
+  to_day: number;
+  /** The start (or end) has no day, so the span is a range of possible days. */
+  uncertain: boolean;
   entry: TimelineEntryRef | null;
   chapter_id: string | null;
   participants: TimelineEntryRef[];
@@ -710,7 +720,13 @@ export interface TimelineEventInput {
 }
 export interface LifeDate { calendar_id: string; date: StoryDate; label: string }
 export interface LifeDates { born: LifeDate | null; died: LifeDate | null }
-export interface AgeInfo { min: number; max: number; status: 'alive' | 'after_death' | 'before_birth'; text: string }
+export interface AgeInfo {
+  min: number; max: number; status: 'alive' | 'after_death' | 'before_birth' | 'unknown'; text: string;
+  /** Calendars that cut the year differently were compared by share of the year: show it as approximate. */
+  approx: boolean;
+  /** Why the age is approximate or unknown. */
+  note: string | null;
+}
 
 // ---- Story lens: who knows what ----
 /** Limits enforced in Rust; mirrored here for maxlength attributes. */

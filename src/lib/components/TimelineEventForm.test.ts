@@ -66,7 +66,7 @@ describe('TimelineEventForm', () => {
   it('edits an existing event: prefilled, participants removable by button', () => {
     const ev: TimelineEvent = {
       id: 'e1', world_id: 'w', calendar_id: 'cal', title: 'Coronation', summary: 'Crowned', start: { era: 'ta', year: 5, month: 1, day: 2 }, end: null,
-      label: '2 Frost 5 Third Age', group: '5 Third Age', entry: null, chapter_id: null, updated_at: '',
+      label: '2 Frost 5 Third Age', group: '5 Third Age', from_day: 0, to_day: 1, uncertain: false, entry: null, chapter_id: null, updated_at: '',
       participants: [{ id: 'aria', name: 'Aria', type: 'character' }, { id: 'bo', name: 'Bo', type: 'character' }]
     };
     const saved = render(ev);

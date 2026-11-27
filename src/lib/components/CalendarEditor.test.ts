@@ -54,6 +54,21 @@ describe('CalendarEditor', () => {
     });
   });
 
+  it('offers to move dates with their months only when the backend refuses a month move', () => {
+    render(record, 'The event "Siege" would no longer fit this calendar.');
+    expect(byText('Move dates with their months and save')).toBeUndefined();
+    document.body.innerHTML = '';
+    const { saved } = render(record, 'Months moved: this change moves Frost (position 2 of 2 now), which 1 stored date uses.');
+    expect(document.querySelector('[role=alert]')!.textContent).toContain('Months moved:');
+    btn('Move month 1 down').click(); flushSync();
+    byText('Move dates with their months and save').click(); flushSync();
+    expect(saved).toHaveLength(1);
+    expect(saved[0].remap_dates).toBe(true);
+    expect(saved[0].months.map((m) => m.name)).toEqual(['Mirrel', 'Frost']);
+    submit();
+    expect(saved[1].remap_dates).toBeUndefined();
+  });
+
   it('adds and removes months and eras; a new era has a blank id', () => {
     const { saved } = render(null);
     type(q('input'), 'Elvish');

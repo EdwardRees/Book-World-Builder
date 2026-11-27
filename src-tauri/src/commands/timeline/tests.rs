@@ -33,6 +33,7 @@ fn custom(name: &str) -> CalendarInput {
             Era { id: String::new(), name: "Fourth Age".into(), direction: Direction::Up, offset: 3020 },
         ],
         is_default: None,
+        remap_dates: None,
     }
 }
 
@@ -338,9 +339,10 @@ fn ages_as_of_a_date_or_event() {
     // An event's start can be the as-of date (the UI passes it with its calendar).
     let e = create_timeline_event(&conn, w, ev("Coronation", d(Some("ta"), 3030, Some(2), Some(5)))).unwrap();
     assert_eq!(entry_age(&conn, &aria, &e.start, Some(&e.calendar_id)).unwrap().unwrap().text, "30");
-    // A date in another calendar cannot be compared.
+    // A date in another calendar with the same month lengths converts exactly (no "approx").
     let other = create_calendar(&conn, w, custom("Other")).unwrap();
-    assert_eq!(entry_age(&conn, &aria, &e.start, Some(&other.id)).unwrap(), None);
+    let a = entry_age(&conn, &aria, &e.start, Some(&other.id)).unwrap().unwrap();
+    assert_eq!((a.text.as_str(), a.approx, a.note.as_deref()), ("30", false, None));
     // Invalid as-of dates are rejected; characters without a birth date have no age.
     assert!(entry_age(&conn, &aria, &d(None, 1, Some(9), None), None).is_err());
     assert_eq!(entry_age(&conn, &none, &Date::year(1), None).unwrap(), None);
@@ -416,4 +418,131 @@ fn a_stale_fields_save_cannot_drop_reserved_life_dates() {
     let e = get_entry(&conn, &aria).unwrap();
     assert!(e.fields.get("_born").is_none() && e.fields.get("_died").is_none());
     assert_eq!(e.fields["role"], "Regent");
+}
+
+fn in_cal(cal: &str, title: &str, start: Date) -> TimelineEventInput {
+    TimelineEventInput { calendar_id: Some(cal.into()), ..ev(title, start) }
+}
+
+#[test]
+fn events_carry_their_axis_span() {
+    let (conn, b) = setup();
+    let w = &b.world_id;
+    let c = create_calendar(&conn, w, custom("Middle")).unwrap(); // 30 + 20 = 50 days a year
+    let mk = |t: &str, s: Date, end: Option<Date>| create_timeline_event(&conn, w, TimelineEventInput { end, ..in_cal(&c.id, t, s) }).unwrap();
+    let exact = mk("Exact", d(Some("ta"), 5, Some(2), Some(3)), None);
+    assert_eq!((exact.from_day, exact.to_day, exact.uncertain), (5 * 50 + 30 + 2, 5 * 50 + 30 + 3, false));
+    let year = mk("Year", d(Some("ta"), 5, None, None), None);
+    assert_eq!((year.from_day, year.to_day, year.uncertain), (250, 300, true));
+    let range = mk("Range", d(Some("ta"), 5, Some(1), Some(1)), Some(d(Some("ta"), 6, None, None)));
+    assert_eq!((range.from_day, range.to_day, range.uncertain), (250, 350, true), "from the start's first day to the end's last day");
+    let fa = mk("Fourth", d(Some(&c.calendar.eras[1].id), 1, Some(1), Some(1)), None);
+    assert_eq!(fa.from_day, 3021 * 50, "eras share the year line");
+    // Listing computes the same values.
+    let listed = list_timeline(&conn, w, Some(&c.id), None).unwrap();
+    assert_eq!(listed.iter().find(|e| e.title == "Exact").unwrap().from_day, exact.from_day);
+}
+
+#[test]
+fn ages_across_calendars_are_converted_and_labelled_approximate() {
+    let (conn, b) = setup();
+    let w = &b.world_id;
+    let c = create_calendar(&conn, w, custom("Middle")).unwrap(); // 50 days a year
+    let tenday = create_calendar(
+        &conn,
+        w,
+        CalendarInput {
+            months: vec![Month { name: "A".into(), days: 10 }, Month { name: "B".into(), days: 10 }, Month { name: "C".into(), days: 10 }],
+            ..custom("Tenday")
+        },
+    )
+    .unwrap(); // 30 days a year
+    let aria = ent(&conn, &b, "character", "Aria");
+    // Born 5 Mirrel 3000: 34 of 50 days of the year have elapsed (0.68).
+    set_life_dates(&conn, &aria, Some(&c.id), Some(d(Some("ta"), 3000, Some(2), Some(5))), None).unwrap();
+    let in_tenday = |day| entry_age(&conn, &aria, &d(Some("ta"), 3010, Some(3), Some(day)), Some(&tenday.id)).unwrap().unwrap();
+    // 3 C 1 is 20 of 30 days (0.667): before the birthday; day 2 is 0.7: after it.
+    let a = in_tenday(1);
+    assert_eq!((a.min, a.max, a.approx, a.status), (9, 9, true, AgeStatus::Alive));
+    assert!(a.note.as_deref().unwrap().contains("Approximate") && a.note.as_deref().unwrap().contains("Tenday"));
+    assert_eq!(in_tenday(2).min, 10);
+    // The same calendar stays exact, with no note.
+    let a = entry_age(&conn, &aria, &d(Some("ta"), 3010, Some(2), Some(5)), None).unwrap().unwrap();
+    assert_eq!((a.min, a.approx, a.note), (10, false, None));
+    // A year-only as-of in the other calendar is a range; it is still flagged because the birth date has a month.
+    let a = entry_age(&conn, &aria, &d(Some("ta"), 3010, None, None), Some(&tenday.id)).unwrap().unwrap();
+    assert_eq!((a.min, a.max, a.approx), (9, 10, true));
+    // A date that no longer fits its calendar gives "unknown" with a reason, never a number.
+    conn.execute("UPDATE calendars SET months='[{\"name\":\"Frost\",\"days\":30}]' WHERE id=?1", [&c.id]).unwrap();
+    let a = entry_age(&conn, &aria, &d(Some("ta"), 3010, Some(3), Some(1)), Some(&tenday.id)).unwrap().unwrap();
+    assert_eq!((a.status, a.text.as_str(), a.approx), (AgeStatus::Unknown, "Unknown", false));
+    assert!(a.note.unwrap().contains("birth date does not fit"));
+    // An as-of calendar from another world is refused.
+    conn.execute("INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w2','Other','t','t')", []).unwrap();
+    let foreign = ensure_default_calendar(&conn, "w2").unwrap().id;
+    assert!(entry_age(&conn, &aria, &Date::year(3010), Some(&foreign)).unwrap_err().to_string().contains("another world"));
+}
+
+#[test]
+fn reordering_months_is_refused_when_dates_use_them_unless_dates_follow() {
+    let (conn, b) = setup();
+    let w = &b.world_id;
+    let c = create_calendar(&conn, w, custom("Middle")).unwrap(); // Frost 30, Mirrel 20
+    let aria = ent(&conn, &b, "character", "Aria");
+    let late = create_timeline_event(&conn, w, TimelineEventInput { end: Some(d(Some("ta"), 6, Some(1), Some(2))), ..in_cal(&c.id, "Late", d(Some("ta"), 5, Some(2), Some(20))) }).unwrap();
+    let yearly = create_timeline_event(&conn, w, in_cal(&c.id, "Yearly", d(Some("ta"), 7, None, None))).unwrap();
+    set_life_dates(&conn, &aria, Some(&c.id), Some(d(Some("ta"), 1, Some(1), Some(5))), Some(d(Some("ta"), 9, Some(2), Some(1)))).unwrap();
+    let swapped = |remap: Option<bool>| {
+        let mut i = custom("Middle");
+        i.months.reverse();
+        i.remap_dates = remap;
+        i
+    };
+    let before = list_calendars(&conn, w).unwrap().into_iter().find(|x| x.id == c.id).unwrap();
+    let err = update_calendar(&conn, &c.id, swapped(None)).unwrap_err().to_string();
+    assert!(err.contains(MONTHS_MOVED) && err.contains("move dates with their months"), "{err}");
+    assert_eq!(get_calendar(&conn, &c.id).unwrap().calendar.months, before.calendar.months, "nothing changed");
+    assert_eq!(get_event(&conn, &late.id).unwrap().start.month, Some(2));
+    assert!(update_calendar(&conn, &c.id, swapped(Some(false))).is_err());
+
+    // With the flag every date follows its month (matched by name): Mirrel is now month 1, Frost month 2.
+    let updated = update_calendar(&conn, &c.id, swapped(Some(true))).unwrap();
+    assert_eq!(updated.calendar.months[0].name, "Mirrel");
+    let late2 = get_event(&conn, &late.id).unwrap();
+    assert_eq!((late2.start.month, late2.start.day, late2.end.as_ref().unwrap().month), (Some(1), Some(20), Some(2)));
+    assert!(late2.label.contains("20 Mirrel") && late2.label.contains("2 Frost"), "{}", late2.label);
+    assert_eq!(get_event(&conn, &yearly.id).unwrap().start, d(Some("ta"), 7, None, None), "year-only dates are untouched");
+    let life = get_life_dates(&conn, &aria).unwrap();
+    assert_eq!(life.born.unwrap().label, "5 Frost 1 Third Age");
+    assert_eq!(life.died.unwrap().label, "1 Mirrel 9 Third Age");
+
+    // A rename in place never needs the flag, and neither does reordering months nothing uses.
+    let mut rename = custom("Middle");
+    rename.months = vec![Month { name: "Mirren".into(), days: 20 }, Month { name: "Frost".into(), days: 30 }];
+    update_calendar(&conn, &c.id, rename).unwrap();
+    assert_eq!(get_event(&conn, &late.id).unwrap().label, late2.label.replace("Mirrel", "Mirren"));
+    let unused = create_calendar(&conn, w, custom("Unused")).unwrap();
+    let mut flip = custom("Unused");
+    flip.months.reverse();
+    update_calendar(&conn, &unused.id, flip).unwrap();
+
+    // Inserting a month in front shifts every position, so it is guarded too; removing a used month is refused even
+    // with the flag, and a remap that would leave a date out of range rolls everything back.
+    let mut insert = custom("Middle");
+    insert.months = vec![Month { name: "New".into(), days: 5 }, Month { name: "Mirren".into(), days: 20 }, Month { name: "Frost".into(), days: 30 }];
+    assert!(update_calendar(&conn, &c.id, insert.clone()).unwrap_err().to_string().contains(MONTHS_MOVED));
+    insert.remap_dates = Some(true);
+    update_calendar(&conn, &c.id, insert).unwrap();
+    assert_eq!(get_event(&conn, &late.id).unwrap().start.month, Some(2), "Mirren is now month 2");
+    let mut drop_used = custom("Middle");
+    drop_used.months = vec![Month { name: "New".into(), days: 5 }, Month { name: "Frost".into(), days: 30 }];
+    drop_used.remap_dates = Some(true);
+    let err = update_calendar(&conn, &c.id, drop_used).unwrap_err().to_string();
+    assert!(err.contains("Mirren") && err.contains("uses it"), "{err}");
+    let mut too_short = custom("Middle");
+    too_short.months = vec![Month { name: "Frost".into(), days: 4 }, Month { name: "Mirren".into(), days: 20 }, Month { name: "New".into(), days: 5 }];
+    too_short.remap_dates = Some(true);
+    assert!(update_calendar(&conn, &c.id, too_short).is_err());
+    assert_eq!(get_event(&conn, &late.id).unwrap().start.month, Some(2), "the failed remap rolled back");
+    assert_eq!(get_life_dates(&conn, &aria).unwrap().born.unwrap().date.month, Some(3));
 }

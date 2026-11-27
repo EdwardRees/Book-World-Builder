@@ -5,6 +5,7 @@
    * stable id (new eras have none; the backend assigns one), so renaming or reordering never moves a date.
    * The backend validates and may refuse (for example when a shorter month would orphan an event); it reports in `error`.
    */
+  import { MONTHS_MOVED_PREFIX } from '$lib/types';
   import type { CalendarEra, CalendarInput, CalendarMonth, CalendarRecord } from '$lib/types';
 
   let {
@@ -74,6 +75,10 @@
 
   function submit(e: SubmitEvent) {
     e.preventDefault();
+    save(false);
+  }
+  /** `remap` keeps every stored date on its month (matched by name) when months were moved, inserted or removed. */
+  function save(remap: boolean) {
     local = null;
     if (!name.trim()) { local = 'The calendar needs a name.'; return; }
     for (const [i, m] of months.entries()) {
@@ -89,10 +94,13 @@
       months: months.map((m) => ({ name: m.name.trim(), days: Number(m.days) })),
       weekdays: weekdays.split('\n').map((w) => w.trim()).filter(Boolean),
       eras: eras.map((x) => ({ id: x.id, name: x.name.trim(), direction: x.direction, offset: Number(x.offset) })),
-      is_default: makeDefault
+      is_default: makeDefault,
+      ...(remap ? { remap_dates: true } : {})
     });
   }
   const shown = $derived(local ?? error);
+  /** The backend refused because stored dates would silently change month. */
+  const askRemap = $derived(!local && !!error && error.includes(MONTHS_MOVED_PREFIX));
 </script>
 
 <form class="cal" onsubmit={submit} aria-label={calendar ? `Edit calendar ${calendar.name}` : 'New calendar'}>
@@ -115,7 +123,7 @@
       {/each}
     </ol>
     <div><button type="button" id="{uid}-addm" onclick={addMonth}>Add month</button></div>
-    <p class="help">Dates refer to months by position, so reordering months changes what existing dates mean.</p>
+    <p class="help">Dates refer to months by position. If you reorder, insert or remove months that stored dates use, saving is refused until you choose to move those dates with their months (matched by name). Renaming a month without moving it is always safe; do a rename and a move in two saves.</p>
   </fieldset>
 
   <label>Weekday names (optional, one per line)
@@ -153,6 +161,7 @@
   {#if shown}<p class="problem" role="alert">{shown}</p>{/if}
   <div class="actions">
     <button type="submit" class="primary">{calendar ? 'Save calendar' : 'Add calendar'}</button>
+    {#if askRemap}<button type="button" onclick={() => save(true)}>Move dates with their months and save</button>{/if}
     <button type="button" onclick={oncancel}>Cancel</button>
   </div>
   <p class="sr-only" role="status" aria-live="polite">{status}</p>

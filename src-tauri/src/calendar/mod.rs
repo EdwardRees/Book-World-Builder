@@ -11,9 +11,16 @@
 //!   absolute year. This is what makes dates in different eras comparable.
 //! - A partial date is a span: its earliest and latest possible day ([`lower`], [`upper`]). Dates sort
 //!   by earliest day, then by latest day, so within one start day the more precise date comes first.
-//! - Not modelled: leap years or variable month lengths, year zero rules, weekday computation (weekday
-//!   names are stored for display only). Months are referenced by position, so reordering months in a
-//!   calendar changes what a stored date means.
+//! - Not modelled (a deliberate non-goal): leap years or variable month lengths, year zero rules, weekday
+//!   computation (weekday names are stored for display only).
+//! - Months are referenced by position, so reordering, inserting or removing months would change what a stored
+//!   date means. [`month_remap`] works out which months moved so the storage layer can refuse or remap.
+//! - Across calendars: every calendar of a world shares the one absolute year line (a date in era X of
+//!   calendar A and a date in era Y of calendar B are the same moment when their absolute years agree). Within a
+//!   year a date is placed by its share of that year (days elapsed over days in the year), so calendars that
+//!   divide the year differently convert approximately. See [`age_between`].
+//! - [`day_index`] numbers days within one calendar (absolute year times days per year plus days elapsed). It is
+//!   only meaningful inside that calendar and is what the timeline axis is drawn from.
 
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -279,6 +286,8 @@ pub enum AgeStatus {
     AfterDeath,
     /// The as-of date is before birth; there is no age.
     BeforeBirth,
+    /// The dates cannot be compared (a date that no longer fits its calendar); no number is given.
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -288,26 +297,172 @@ pub struct Age {
     pub status: AgeStatus,
 }
 
-/// Whole years from `born` to `at` (both full keys): the year difference, less one if the birthday has not come.
-fn years_between(born: Key, at: Key) -> i64 {
-    at.0 - born.0 - i64::from((at.1, at.2) < (born.1, born.2))
+/// Days in one year of the calendar (the sum of its months).
+pub fn days_per_year(cal: &Calendar) -> i64 {
+    cal.months.iter().map(|m| i64::from(m.days)).sum()
+}
+
+/// Days elapsed in the year before the first day of `month` (1-based; out-of-range months are clamped).
+fn days_before(cal: &Calendar, month: u32) -> i64 {
+    cal.months.iter().take((month as usize).saturating_sub(1)).map(|m| i64::from(m.days)).sum()
+}
+
+/// The day a key names as a number: absolute year times days per year, plus days elapsed in the year. Only
+/// meaningful within one calendar. At most about 6e13, far inside both i64 and the exact range of an f64.
+pub fn day_index(cal: &Calendar, k: Key) -> i64 {
+    k.0 * days_per_year(cal) + days_before(cal, k.1) + i64::from(k.2) - 1
+}
+
+/// The stretch of days a start (and optional end) date covers, as `(first day, one past the last day)` in
+/// [`day_index`] numbering. An imprecise date covers all of its possible days; with an end the span runs from the
+/// start's earliest day to the end's latest day.
+pub fn span_days(cal: &Calendar, start: &Date, end: Option<&Date>) -> (i64, i64) {
+    let from = day_index(cal, lower(cal, start));
+    let to = day_index(cal, upper(cal, end.unwrap_or(start))) + 1;
+    (from, to.max(from + 1))
+}
+
+/// A moment on the shared year line: whole absolute year plus `num` of `den` of the year elapsed.
+#[derive(Debug, Clone, Copy)]
+struct Pos {
+    year: i64,
+    num: i64,
+    den: i64,
+}
+
+impl PartialEq for Pos {
+    fn eq(&self, o: &Pos) -> bool {
+        self.cmp(o) == Ordering::Equal
+    }
+}
+impl Eq for Pos {}
+impl PartialOrd for Pos {
+    fn partial_cmp(&self, o: &Pos) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for Pos {
+    fn cmp(&self, o: &Pos) -> Ordering {
+        self.year.cmp(&o.year).then_with(|| (i128::from(self.num) * i128::from(o.den)).cmp(&(i128::from(o.num) * i128::from(self.den))))
+    }
+}
+
+fn pos(cal: &Calendar, k: Key) -> Pos {
+    Pos { year: k.0, num: days_before(cal, k.1) + i64::from(k.2) - 1, den: days_per_year(cal).max(1) }
+}
+
+/// Whole years from `born` to `at`: the year difference, less one if the birthday has not come.
+fn years_between(born: Pos, at: Pos) -> i64 {
+    let before_birthday = (i128::from(at.num) * i128::from(born.den)) < (i128::from(born.num) * i128::from(at.den));
+    at.year - born.year - i64::from(before_birthday)
+}
+
+/// A date as its earliest and latest moment.
+type Span = (Pos, Pos);
+
+fn age_core(born: Span, died: Option<Span>, as_of: Span) -> Age {
+    if as_of.1 < born.0 {
+        return Age { min: 0, max: 0, status: AgeStatus::BeforeBirth };
+    }
+    let (at_lo, at_hi, status) = match died {
+        // Surely past the death date: the age is fixed at the moment of death.
+        Some(d) if as_of.0 > d.1 => (d.0, d.1, AgeStatus::AfterDeath),
+        Some(d) => (as_of.0.min(d.1), as_of.1.min(d.1), AgeStatus::Alive),
+        None => (as_of.0, as_of.1, AgeStatus::Alive),
+    };
+    let min = years_between(born.1, at_lo).max(0);
+    let max = years_between(born.0, at_hi).max(min);
+    Age { min, max, status }
+}
+
+fn span_of(cal: &Calendar, d: &Date) -> Span {
+    (pos(cal, lower(cal, d)), pos(cal, upper(cal, d)))
 }
 
 /// Age of someone born on `born` at `as_of`, as a range when the dates are imprecise. Needs a birth date.
 /// Never guesses: an imprecise birth or as-of date widens the range instead.
 pub fn age_at(cal: &Calendar, born: &Date, died: Option<&Date>, as_of: &Date) -> Age {
-    if upper(cal, as_of) < lower(cal, born) {
-        return Age { min: 0, max: 0, status: AgeStatus::BeforeBirth };
+    age_core(span_of(cal, born), died.map(|d| span_of(cal, d)), span_of(cal, as_of))
+}
+
+/// True when two calendars cut a year into the same month lengths (names do not matter), so a month and day mean
+/// the same share of the year in both.
+pub fn same_year_layout(a: &Calendar, b: &Calendar) -> bool {
+    a.months.len() == b.months.len() && a.months.iter().zip(&b.months).all(|(x, y)| x.days == y.days)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgeAcross {
+    pub age: Age,
+    /// True when the answer came from placing dates by their share of the year in calendars that divide the year
+    /// differently (and at least one date is month-precise). It can be off by the difference in how the two
+    /// calendars cut the year, so it is shown as approximate.
+    pub approx: bool,
+}
+
+/// Age across calendars. Each date belongs to its own calendar. Rule: all calendars of a world share one absolute
+/// year line, and a date lands on it at its absolute year plus the share of that year that has elapsed (days
+/// elapsed over days in the year; a year-only date spans the whole year). Birthdays are then compared by that
+/// share, so the result is exact when the calendars have the same month lengths or when every date is year-only,
+/// and approximate (`approx`) otherwise. Imprecise dates widen the range exactly as in [`age_at`]. Leap years are
+/// not modelled.
+///
+/// Errors (so the caller can say "unknown" rather than print a wrong number) when a date does not fit its own
+/// calendar: an unknown era, or a month or day that does not exist.
+pub fn age_between(
+    born: (&Calendar, &Date),
+    died: Option<(&Calendar, &Date)>,
+    as_of: (&Calendar, &Date),
+) -> Result<AgeAcross, String> {
+    let mut all = vec![("birth", born), ("as-of", as_of)];
+    if let Some(d) = died {
+        all.push(("death", d));
     }
-    let (at_lo, at_hi, status) = match died {
-        // Surely past the death date: the age is fixed at the moment of death.
-        Some(d) if lower(cal, as_of) > upper(cal, d) => (lower(cal, d), upper(cal, d), AgeStatus::AfterDeath),
-        Some(d) => (lower(cal, as_of).min(upper(cal, d)), upper(cal, as_of).min(upper(cal, d)), AgeStatus::Alive),
-        None => (lower(cal, as_of), upper(cal, as_of), AgeStatus::Alive),
-    };
-    let min = years_between(upper(cal, born), at_lo).max(0);
-    let max = years_between(lower(cal, born), at_hi).max(min);
-    Age { min, max, status }
+    for (what, (cal, d)) in &all {
+        validate_date(cal, d).map_err(|e| format!("The {what} date does not fit its calendar: {e}"))?;
+    }
+    let layouts_differ = all.iter().any(|(_, (c, _))| !same_year_layout(c, born.0));
+    let any_month = all.iter().any(|(_, (_, d))| d.month.is_some());
+    let age = age_core(span_of(born.0, born.1), died.map(|(c, d)| span_of(c, d)), span_of(as_of.0, as_of.1));
+    Ok(AgeAcross { age, approx: layouts_differ && any_month })
+}
+
+/// Which old months (1-based positions) a new month list keeps, and where.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonthRemap {
+    /// `map[i]` is the new 1-based position of the old month `i + 1`, or `None` when that month is gone.
+    pub map: Vec<Option<u32>>,
+}
+
+impl MonthRemap {
+    /// The new position of an old month (1-based), if it still exists.
+    pub fn new_position(&self, old: u32) -> Option<u32> {
+        self.map.get((old as usize).wrapping_sub(1)).copied().flatten()
+    }
+    /// True when the old month stays at the same position, so a stored date keeps its meaning.
+    pub fn is_stable(&self, old: u32) -> bool {
+        self.new_position(old) == Some(old)
+    }
+}
+
+/// Matches old months to new ones. A month is the same month when its name matches (names are unique, compared
+/// without case). An old month whose name is gone but whose position holds a new, unmatched name counts as a rename
+/// in place. A rename combined with a move cannot be told from a removal plus a new month: it comes back as gone,
+/// so the author makes the two changes in two saves.
+pub fn month_remap(old: &[Month], new: &[Month]) -> MonthRemap {
+    let key = |m: &Month| m.name.trim().to_lowercase();
+    let old_names: Vec<String> = old.iter().map(key).collect();
+    let new_names: Vec<String> = new.iter().map(key).collect();
+    let map = (0..old.len())
+        .map(|i| {
+            if let Some(j) = new_names.iter().position(|n| *n == old_names[i]) {
+                return Some(j as u32 + 1);
+            }
+            // renamed in place: same position, and the new name is not any old month's name
+            (i < new.len() && !old_names.contains(&new_names[i])).then_some(i as u32 + 1)
+        })
+        .collect();
+    MonthRemap { map }
 }
 
 pub fn age_text(a: &Age) -> String {
@@ -481,5 +636,112 @@ mod tests {
         let a = age_at(&c, &d(Some("ta"), 3000, Some(1), Some(1)), None, &d(Some("fa"), 3, Some(1), Some(1)));
         assert_eq!((a.min, a.max), (23, 23));
         assert_eq!(age_text(&Age { min: 10, max: 14, status: AgeStatus::Alive }), "10 to 14");
+    }
+
+    fn months(spec: &[(&str, u32)]) -> Vec<Month> {
+        spec.iter().map(|(n, d)| Month { name: (*n).into(), days: *d }).collect()
+    }
+    fn cal_of(spec: &[(&str, u32)]) -> Calendar {
+        validate_calendar(&Calendar { months: months(spec), weekdays: vec![], eras: vec![Era { id: "e".into(), name: "Age".into(), direction: Direction::Up, offset: 0 }] }).unwrap()
+    }
+
+    #[test]
+    fn day_indexes_and_spans() {
+        let c = middle(); // 30 + 20 + 10 = 60 days a year
+        assert_eq!(days_per_year(&c), 60);
+        assert_eq!(day_index(&c, (5, 2, 3)), 5 * 60 + 30 + 2);
+        assert_eq!(span_days(&c, &d(None, 5, Some(2), Some(3)), None), (332, 333), "an exact day is one day wide");
+        assert_eq!(span_days(&c, &Date::year(5), None), (300, 360), "a year covers all of its days");
+        assert_eq!(span_days(&c, &d(None, 5, Some(2), None), None), (330, 350), "a month covers the month");
+        assert_eq!(span_days(&c, &d(None, 5, Some(1), Some(1)), Some(&Date::year(6))), (300, 420), "start to the end of the end year");
+        // Eras land on the same line: Fourth Age 1 is absolute 3021.
+        assert_eq!(span_days(&c, &d(Some("fa"), 1, None, None), None).0, 3021 * 60);
+        assert_eq!(span_days(&c, &d(Some("pre"), 11, None, None), None).0, -10 * 60, "negative years index below zero");
+    }
+
+    #[test]
+    fn age_across_calendars_uses_the_share_of_the_year() {
+        let a = cal_of(&[("Frost", 30), ("Mirrel", 20), ("Ash", 10)]); // 60 days
+        let b = cal_of(&[("One", 30), ("Two", 30)]); // 60 days, cut differently
+        let c = cal_of(&[("X", 10), ("Y", 10), ("Z", 10)]); // 30 days
+        let ymd = |y, m, dd| d(None, y, Some(m), Some(dd));
+        let born = ymd(100, 2, 5); // 34 of 60 days elapsed
+        let across = |bc: &Calendar, as_of_cal: &Calendar, at: &Date| age_between((bc, &born), None, (as_of_cal, at)).unwrap();
+        // Same share of the year (34 of 60) in another calendar: the birthday has come.
+        let r = across(&a, &b, &ymd(130, 2, 5));
+        assert_eq!((r.age.min, r.age.max, r.approx), (30, 30, true));
+        assert_eq!(across(&a, &b, &ymd(130, 2, 4)).age.min, 29, "a day earlier, not yet");
+        // 30-day year: day 15 of 30 is half way, before 34/60; day 5 of month 3 is 24/30, after.
+        assert_eq!(across(&a, &c, &ymd(130, 2, 5)).age.min, 29);
+        assert_eq!(across(&a, &c, &ymd(130, 3, 5)).age.min, 30);
+        // Identical month lengths under different names are exact, not approximate.
+        let same = cal_of(&[("A", 30), ("B", 20), ("C", 10)]);
+        let r = across(&a, &same, &ymd(130, 2, 5));
+        assert_eq!((r.age.min, r.approx), (30, false));
+        // Year-only dates convert exactly, whatever the calendars: not approximate, and the same range as in one calendar.
+        let r = age_between((&a, &Date::year(100)), None, (&c, &Date::year(130))).unwrap();
+        assert_eq!((r.age.min, r.age.max, r.approx), (29, 30, false));
+        // Imprecise as-of widens the range, and is approximate once a month is involved and the layouts differ.
+        let r = age_between((&a, &born), None, (&c, &Date::year(130))).unwrap();
+        assert_eq!((r.age.min, r.age.max, r.approx), (29, 30, true));
+        // Same calendar through the cross-calendar entry point agrees with age_at, for exact and imprecise dates.
+        for at in [ymd(130, 2, 4), ymd(130, 2, 5), Date::year(130), d(None, 130, Some(3), None), ymd(99, 1, 1)] {
+            assert_eq!(age_between((&a, &born), None, (&a, &at)).unwrap().age, age_at(&a, &born, None, &at));
+        }
+        // Death in another calendar is converted too: died at 110-1-1 (calendar c), seen from 200 in calendar b.
+        let died = ymd(110, 1, 1);
+        let r = age_between((&a, &born), Some((&c, &died)), (&b, &ymd(200, 1, 1))).unwrap();
+        assert_eq!((r.age.min, r.age.status), (9, AgeStatus::AfterDeath), "born 100 day 34/60, died 110 day 0: 9 full years");
+        // Before birth across calendars.
+        assert_eq!(age_between((&a, &born), None, (&b, &ymd(90, 1, 1))).unwrap().age.status, AgeStatus::BeforeBirth);
+        // Eras land on the shared year line: Fourth Age 3 in one calendar is 3023.
+        let mut fa = cal_of(&[("One", 30), ("Two", 30)]);
+        fa.eras = vec![Era { id: "fa".into(), name: "Fourth Age".into(), direction: Direction::Up, offset: 3020 }];
+        let r = age_between((&a, &d(Some("e"), 3000, None, None)), None, (&fa, &d(Some("fa"), 3, None, None))).unwrap();
+        assert_eq!((r.age.min, r.age.max), (22, 23));
+    }
+
+    #[test]
+    fn age_across_calendars_refuses_dates_that_do_not_fit() {
+        let a = cal_of(&[("Frost", 30)]);
+        let b = cal_of(&[("One", 10), ("Two", 10)]);
+        let ok = d(None, 5, Some(1), Some(1));
+        let err = age_between((&a, &ok), None, (&b, &d(Some("gone"), 1, None, None))).unwrap_err();
+        assert!(err.contains("as-of date does not fit"), "{err}");
+        let err = age_between((&a, &d(None, 5, Some(2), None)), None, (&b, &ok)).unwrap_err();
+        assert!(err.contains("birth date does not fit"), "{err}");
+        let err = age_between((&a, &ok), Some((&b, &d(None, 5, Some(1), Some(11)))), (&b, &ok)).unwrap_err();
+        assert!(err.contains("death date does not fit"), "{err}");
+    }
+
+    #[test]
+    fn month_remap_finds_what_moved() {
+        let old = months(&[("Frost", 30), ("Mirrel", 20), ("Ash", 10)]);
+        let r = month_remap(&old, &old);
+        assert!((1..=3).all(|m| r.is_stable(m)));
+        // swap two
+        let r = month_remap(&old, &months(&[("Mirrel", 20), ("Frost", 30), ("Ash", 10)]));
+        assert_eq!((r.new_position(1), r.new_position(2), r.new_position(3)), (Some(2), Some(1), Some(3)));
+        assert!(!r.is_stable(1) && r.is_stable(3));
+        // rename in place is stable
+        let r = month_remap(&old, &months(&[("Frost", 30), ("Mirren", 20), ("Ash", 10)]));
+        assert!((1..=3).all(|m| r.is_stable(m)), "a rename keeps the position");
+        // case-insensitive match
+        assert!(month_remap(&old, &months(&[("FROST", 30), ("mirrel", 20), ("Ash", 10)])).is_stable(2));
+        // a month inserted at the front shifts everything
+        let r = month_remap(&old, &months(&[("New", 5), ("Frost", 30), ("Mirrel", 20), ("Ash", 10)]));
+        assert_eq!((r.new_position(1), r.new_position(3)), (Some(2), Some(4)));
+        // a middle month removed: it is gone and the one after it moves up
+        let r = month_remap(&old, &months(&[("Frost", 30), ("Ash", 10)]));
+        assert_eq!((r.new_position(1), r.new_position(2), r.new_position(3)), (Some(1), None, Some(2)));
+        // the last month removed: the others stay
+        let r = month_remap(&old, &months(&[("Frost", 30), ("Mirrel", 20)]));
+        assert_eq!((r.is_stable(1), r.is_stable(2), r.new_position(3)), (true, true, None));
+        // rename together with a move is treated as gone (two saves)
+        let r = month_remap(&old, &months(&[("Ash", 10), ("Mirrel", 20), ("Frostt", 30)]));
+        assert_eq!(r.new_position(1), None, "Frost was renamed and moved: it reads as removed");
+        assert_eq!(r.new_position(3), Some(1));
+        assert_eq!(r.new_position(0), None);
+        assert_eq!(r.new_position(9), None);
     }
 }

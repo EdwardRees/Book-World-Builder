@@ -4,7 +4,7 @@ import type { TimelineEvent } from './types';
 
 const ev = (id: string, group: string): TimelineEvent => ({
   id, world_id: 'w', calendar_id: 'c', title: id, summary: null, start: { era: null, year: 1, month: null, day: null }, end: null,
-  label: group, group, entry: null, chapter_id: null, participants: [], updated_at: ''
+  label: group, group, from_day: 0, to_day: 1, uncertain: false, entry: null, chapter_id: null, participants: [], updated_at: ''
 });
 
 describe('groupEvents', () => {
