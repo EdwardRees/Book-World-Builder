@@ -320,14 +320,15 @@
 
     {#if entry}<p class="hint"><a href="/wiki/{encodeURIComponent(entry.slug)}">View wiki page</a></p>{/if}
 
-    <label class="block">Summary
-      <textarea rows="2" value={entry.summary ?? ''} onchange={(e) => textInput('summary', e)}
+    <div class="sumrow">
+    <label class="block sumtext">Summary
+      <textarea rows="8" value={entry.summary ?? ''} onchange={(e) => textInput('summary', e)}
                 placeholder="One or two sentences for lists and the wiki."></textarea>
     </label>
 
     <section class="profile" aria-labelledby="img-h">
       <h3 id="img-h">Image</h3>
-      <div class="prow">
+      <div class="pcol">
         {#if profile?.url}
           <img src={profile.url} alt={profile.asset.alt_text} class="thumb" />
         {:else if profile}
@@ -349,6 +350,7 @@
         </div>
       </div>
     </section>
+    </div>
 
     {#if entry.type === 'place'}
       <div class="block parentplace">
@@ -594,6 +596,13 @@
   .warn { margin: 0.25rem 0 0; padding: 0.35rem 0.6rem; border-left: 3px solid var(--accent); background: var(--accent-soft); font-size: 0.85rem; }
   .prow { display: flex; gap: 0.75rem; align-items: flex-start; flex-wrap: wrap; }
   .pctl { display: flex; flex-direction: column; gap: 0.4rem; flex: 1; min-width: 12rem; }
+  /* Summary on the left, a larger image preview and its controls on the right; stacks on narrow widths. */
+  .sumrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 18rem); gap: 1rem; align-items: start; }
+  .sumtext textarea { width: 100%; }
+  .pcol { display: flex; flex-direction: column; gap: 0.6rem; }
+  .pcol .thumb { width: 100%; height: auto; max-height: 24rem; object-fit: contain; }
+  .pcol .thumb.ph { aspect-ratio: 3 / 4; height: auto; font-size: 2rem; }
+  @media (max-width: 760px) { .sumrow { grid-template-columns: minmax(0, 1fr); } }
   .thumb { width: 7rem; height: 7rem; object-fit: cover; border-radius: calc(var(--radius) * 1.5); border: 1px solid var(--divider); background: var(--surface); }
   .thumb.ph { display: flex; align-items: center; justify-content: center; color: var(--muted); }
   .appears li { display: flex; gap: 0.75rem; align-items: baseline; padding: 0.15rem 0; }
