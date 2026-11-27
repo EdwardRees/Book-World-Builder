@@ -174,6 +174,32 @@ fn page(b: &SiteBuild, path: &str) -> String {
     String::from_utf8(b.files.get(path).unwrap_or_else(|| panic!("no {path}; have {:?}", b.files.keys().collect::<Vec<_>>())).clone()).unwrap()
 }
 
+#[test]
+fn facts_and_who_knows_them_are_never_published() {
+    use crate::commands::knowledge::{create_fact, create_knowledge, FactEdit, KnowledgeEdit};
+    let f = fixture();
+    // Every kind of fact text, aimed at entries that ARE visible at every horizon, with how and notes filled in.
+    let fact = create_fact(&f.c, &f.world, FactEdit {
+        text: "FACTSECRETTEXT Mira is the lost heir".into(), about_entry_id: Some(f.mira.clone()), is_true: true,
+        from_chapter_id: Some(f.ch1.clone()), reveal_chapter_id: Some(f.ch1.clone()),
+    }).unwrap();
+    let lie = create_fact(&f.c, &f.world, FactEdit { text: "FACTLIETEXT the harbor is cursed".into(), about_entry_id: Some(f.harbor.clone()), is_true: false, ..Default::default() }).unwrap();
+    for (fact_id, who) in [(&fact.id, &f.mira), (&lie.id, &f.mira), (&fact.id, &f.zorb)] {
+        create_knowledge(&f.c, fact_id, who, KnowledgeEdit {
+            learned_chapter_id: Some(f.ch1.clone()), stance: "suspects".into(), how: Some("KNOWHOWMARKER overheard".into()), notes: Some("KNOWNOTESMARKER".into()),
+        }).unwrap();
+    }
+    const MARKERS: &[&str] = &["FACTSECRETTEXT", "lost heir", "FACTLIETEXT", "is cursed", "KNOWHOWMARKER", "KNOWNOTESMARKER", "suspects"];
+    for h in [Horizon::Everything, ch(&f.ch1), ch(&f.ch3)] {
+        let mut o = opts(h);
+        o.include_states = true;
+        let b = build(&f, &o);
+        assert_present(&b, &["Mira"]);
+        assert_absent(&b, MARKERS);
+        assert_absent(&b, &[&fact.id, &lie.id]);
+    }
+}
+
 const ZORB: &[&str] = &["Zorblax", "Quuxwhisper", "SECRETSUMMARYZORB", "SECRETBODYZORB", "SECRETROLEZORB", "secrettagzorb", "SECRETRELDESC", "SECRETMEMBERROLE", "STATEZORB", "hiddenasset"];
 const VORP: &[&str] = &["Vorpalcity", "SECRETCITYSUMMARY"];
 const LATE: &[&str] = &["SECRETBOOKTWO", "SECRETCHAPTERTHREE", "SECRETBATTLE", "STATEBOOKTWO"];

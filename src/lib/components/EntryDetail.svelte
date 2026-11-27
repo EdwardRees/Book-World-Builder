@@ -13,11 +13,12 @@
   import LifeDates from '$lib/components/LifeDates.svelte';
   import TagEditor from '$lib/components/TagEditor.svelte';
   import BookStates from '$lib/components/BookStates.svelte';
+  import Knows from '$lib/components/Knows.svelte';
   import { resolveTemplate, templatesForType, allTemplates, templateFor } from '$lib/templates';
   import type { WikiTarget } from '$lib/wiki/suggest';
   import { ENTRY_TYPES, chapterRefLabel, collisionMessage, groupByBook } from '$lib/world';
   import type {
-    AliasKind, AliasUpdate, Appearance, Asset, BookState, BookSummary, Entry, EntryBoardRef, EntryMaps, EntrySummary, EntryType, EntryUpdate, PlaceRef, TemplateRecord
+    AliasKind, AliasUpdate, Appearance, Asset, BookState, BookSummary, CharacterKnowledge, Entry, EntryBoardRef, EntryMaps, EntrySummary, EntryType, EntryUpdate, Fact, KnowledgeEdit, PlaceRef, TemplateRecord, WorldChapter
   } from '$lib/types';
 
   let {
@@ -47,6 +48,10 @@
   let boardRefs = $state<EntryBoardRef[]>([]);
   let books = $state<BookSummary[]>([]);
   let bookStates = $state<BookState[]>([]);
+  /** Story lens data, loaded for characters only (and never allowed to break the page). */
+  let knowRecords = $state<CharacterKnowledge[]>([]);
+  let knowFacts = $state<Fact[]>([]);
+  let knowChapters = $state<WorldChapter[]>([]);
   const mentionCounts = $derived.by(() => {
     const out: Record<string, number> = {};
     for (const a of appearances) out[a.book_id] = (out[a.book_id] ?? 0) + a.mention_count;
@@ -104,6 +109,15 @@
       await loadTargets(entry.world_id);
     } catch (e) {
       error = String(e);
+    }
+    await loadKnowledge();
+  }
+  async function loadKnowledge() {
+    if (entry?.type !== 'character') return;
+    try {
+      [knowRecords, knowFacts, knowChapters] = await Promise.all([data.listEntryKnowledge(entryId), data.listFacts(entry.world_id), data.listWorldChapters(entry.world_id)]);
+    } catch {
+      knowRecords = []; knowFacts = []; knowChapters = [];
     }
   }
   onMount(load);
@@ -207,6 +221,19 @@
   async function saveBookState(bookId: string, d: { role: string; status: string; summary: string }) {
     const saved = await data.upsertBookState(entryId, bookId, { role: d.role || null, status: d.status || null, summary: d.summary || null });
     bookStates = [...bookStates.filter((s) => s.book_id !== bookId), saved];
+  }
+  async function addKnowledge(factId: string, edit: KnowledgeEdit) {
+    await data.createKnowledge(factId, entryId, edit);
+    knowRecords = await data.listEntryKnowledge(entryId);
+    knowFacts = await data.listFacts(entry!.world_id);
+  }
+  async function updateKnowledge(id: string, edit: KnowledgeEdit) {
+    await data.updateKnowledge(id, edit);
+    knowRecords = await data.listEntryKnowledge(entryId);
+  }
+  async function deleteKnowledge(id: string) {
+    await data.deleteKnowledge(id);
+    knowRecords = knowRecords.filter((r) => r.record.id !== id);
   }
   async function clearBookState(bookId: string) {
     await data.deleteBookState(entryId, bookId);
@@ -459,6 +486,11 @@
 
     {#if books.length}
       <BookStates {books} states={bookStates} {mentionCounts} onsave={saveBookState} onclear={clearBookState} />
+    {/if}
+
+    {#if entry.type === 'character'}
+      <Knows entryId={entry.id} entryName={entry.name} records={knowRecords} facts={knowFacts} chapters={knowChapters}
+        onadd={addKnowledge} onupdate={updateKnowledge} ondelete={deleteKnowledge} />
     {/if}
 
     {#if entry.type === 'place' || mapLinks.maps.length || mapLinks.items.length}

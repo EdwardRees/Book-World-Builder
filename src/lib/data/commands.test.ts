@@ -25,6 +25,9 @@ describe('Tauri command registration', () => {
   it('includes the book state and series bible commands', () => {
     for (const n of ['list_entry_book_states_cmd', 'list_book_states_cmd', 'upsert_book_state_cmd', 'delete_book_state_cmd', 'series_bible_cmd']) expect(registered.has(n)).toBe(true);
   });
+  it('includes the story lens commands', () => {
+    for (const n of ['list_facts_cmd', 'create_fact_cmd', 'update_fact_cmd', 'delete_fact_cmd', 'create_knowledge_cmd', 'update_knowledge_cmd', 'delete_knowledge_cmd', 'list_entry_knowledge_cmd', 'character_knowledge_cmd', 'fact_knowers_cmd', 'irony_gaps_cmd']) expect(registered.has(n)).toBe(true);
+  });
   it('includes the book layout (style settings) commands', () => {
     for (const n of ['get_book_layout_cmd', 'update_book_layout_cmd', 'reset_book_layout_cmd']) expect(registered.has(n)).toBe(true);
   });

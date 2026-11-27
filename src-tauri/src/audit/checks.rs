@@ -24,6 +24,9 @@ pub const AMBIGUOUS_ALIASES: &str = "ambiguous_aliases";
 pub const SYSTEM_NO_LIMITS: &str = "system_no_limits";
 pub const TIMELINE_ORDER: &str = "timeline_order";
 pub const STATE_NO_MENTIONS: &str = "state_without_mentions";
+pub const KNOWLEDGE_BEFORE_FACT: &str = "knowledge_before_fact";
+pub const KNOWLEDGE_BEFORE_REVEAL: &str = "knowledge_before_reveal";
+pub const KNOWLEDGE_CHAPTER_CLEARED: &str = "knowledge_chapter_cleared";
 
 /// Entry types that are not expected to be named in the prose (ideas, rules, miscellany), so
 /// `unmentioned_entry` does not report them.
@@ -426,6 +429,41 @@ pub fn state_without_mentions(conn: &Connection, world_id: &str) -> DbResult<Vec
                 format!("“{name}” has a role or summary recorded for “{book}”, but no chapter of that book mentions them. That is fine for someone only referred to indirectly; otherwise check the aliases."),
                 Target::Entry { entry_id },
             )
+        })
+        .collect())
+}
+
+/// Story-lens consistency (`commands::knowledge::consistency_problems`), one check per kind. Subject:
+/// `knowledge:<record id>`. A character learning a fact before it exists, or whose learned-at chapter was deleted,
+/// is a warning; learning it before the reader does is usually the point of a secret, so it is info. A fact's text
+/// is never put in a finding title beyond a short excerpt, and findings are shown only in the app.
+pub fn knowledge_problems(conn: &Connection, world_id: &str, kind: &str) -> DbResult<Vec<Finding>> {
+    let (check, severity) = match kind {
+        crate::commands::knowledge::PROBLEM_BEFORE_FACT => (KNOWLEDGE_BEFORE_FACT, SEVERITY_WARNING),
+        crate::commands::knowledge::PROBLEM_BEFORE_REVEAL => (KNOWLEDGE_BEFORE_REVEAL, SEVERITY_INFO),
+        _ => (KNOWLEDGE_CHAPTER_CLEARED, SEVERITY_WARNING),
+    };
+    Ok(crate::commands::knowledge::consistency_problems(conn, world_id)?
+        .into_iter()
+        .filter(|p| p.kind == kind)
+        .map(|p| {
+            let excerpt: String = p.fact_text.chars().take(60).collect();
+            let excerpt = if p.fact_text.chars().count() > 60 { format!("{excerpt}…") } else { excerpt };
+            let (title, message) = match kind {
+                crate::commands::knowledge::PROBLEM_BEFORE_FACT => (
+                    format!("{} knows a fact before it existed", p.entry_name),
+                    format!("“{}” is recorded as learned by {} at a chapter before the fact comes to exist. Fix the learned-at chapter or the fact's starting chapter.", excerpt, p.entry_name),
+                ),
+                crate::commands::knowledge::PROBLEM_BEFORE_REVEAL => (
+                    format!("{} knows a fact before the reader does", p.entry_name),
+                    format!("“{}” is recorded as learned by {} before the chapter where the reader learns it. That is normal for a secret; dismiss it if it is intended.", excerpt, p.entry_name),
+                ),
+                _ => (
+                    format!("{}'s learned-at chapter was deleted", p.entry_name),
+                    format!("The chapter where {} learned “{}” no longer exists (its book or chapter was deleted), so the record now reads as known from the start. Pick a chapter again.", p.entry_name, excerpt),
+                ),
+            };
+            finding(check, format!("knowledge:{}", p.knowledge_id), severity, title, message, Target::Fact { fact_id: p.fact_id })
         })
         .collect())
 }

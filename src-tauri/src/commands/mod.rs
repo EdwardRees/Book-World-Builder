@@ -7,6 +7,7 @@ pub mod chapters;
 pub mod entries;
 pub mod family;
 pub mod glossary;
+pub mod knowledge;
 pub mod links;
 pub mod maps;
 pub mod places;
@@ -1116,4 +1117,59 @@ pub fn delete_book_state_cmd(db: State<Db>, entry_id: String, book_id: String) -
 #[tauri::command]
 pub fn series_bible_cmd(db: State<Db>, world_id: String) -> DbResult<SeriesBible> {
     db.with(|c| book_states::series_bible(c, &world_id))
+}
+
+#[tauri::command]
+pub fn list_facts_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<knowledge::Fact>> {
+    db.with(|c| knowledge::list_facts(c, &world_id))
+}
+
+#[tauri::command]
+pub fn create_fact_cmd(db: State<Db>, world_id: String, input: knowledge::FactEdit) -> DbResult<knowledge::Fact> {
+    db.with(|c| knowledge::create_fact(c, &world_id, input))
+}
+
+#[tauri::command]
+pub fn update_fact_cmd(db: State<Db>, id: String, input: knowledge::FactEdit) -> DbResult<knowledge::Fact> {
+    db.with(|c| knowledge::update_fact(c, &id, input))
+}
+
+#[tauri::command]
+pub fn delete_fact_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| knowledge::delete_fact(c, &id))
+}
+
+#[tauri::command]
+pub fn create_knowledge_cmd(db: State<Db>, fact_id: String, entry_id: String, input: knowledge::KnowledgeEdit) -> DbResult<knowledge::Knowledge> {
+    db.with(|c| knowledge::create_knowledge(c, &fact_id, &entry_id, input))
+}
+
+#[tauri::command]
+pub fn update_knowledge_cmd(db: State<Db>, id: String, input: knowledge::KnowledgeEdit) -> DbResult<knowledge::Knowledge> {
+    db.with(|c| knowledge::update_knowledge(c, &id, input))
+}
+
+#[tauri::command]
+pub fn delete_knowledge_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| knowledge::delete_knowledge(c, &id))
+}
+
+#[tauri::command]
+pub fn list_entry_knowledge_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<knowledge::CharacterKnowledge>> {
+    db.with(|c| knowledge::list_entry_knowledge(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn character_knowledge_cmd(db: State<Db>, entry_id: String, as_of_chapter_id: Option<String>) -> DbResult<Vec<knowledge::CharacterKnowledge>> {
+    db.with(|c| knowledge::character_knowledge(c, &entry_id, as_of_chapter_id.as_deref()))
+}
+
+#[tauri::command]
+pub fn fact_knowers_cmd(db: State<Db>, fact_id: String, as_of_chapter_id: Option<String>) -> DbResult<knowledge::FactKnowers> {
+    db.with(|c| knowledge::fact_knowers(c, &fact_id, as_of_chapter_id.as_deref()))
+}
+
+#[tauri::command]
+pub fn irony_gaps_cmd(db: State<Db>, entry_id: String, as_of_chapter_id: Option<String>) -> DbResult<Vec<knowledge::IronyGap>> {
+    db.with(|c| knowledge::irony_gaps(c, &entry_id, as_of_chapter_id.as_deref()))
 }

@@ -599,7 +599,8 @@ export interface PlaceConnections { residents: PlaceOccupant[]; rulers: PlaceOcc
 export type AuditSeverity = 'warning' | 'info';
 export type AuditCheckId =
   | 'broken_links' | 'date_order' | 'missing_alt' | 'alias_collision' | 'unknown_name_candidate'
-  | 'unmentioned_entry' | 'isolated_entry' | 'ambiguous_aliases' | 'system_no_limits' | 'timeline_order' | 'state_without_mentions';
+  | 'unmentioned_entry' | 'isolated_entry' | 'ambiguous_aliases' | 'system_no_limits' | 'timeline_order' | 'state_without_mentions'
+  | 'knowledge_before_fact' | 'knowledge_before_reveal' | 'knowledge_chapter_cleared';
 /** A chapter with how often a name occurs in it (count is 0 when not applicable). */
 export interface AuditChapterRef {
   chapter_id: string; kind: ChapterKind; number_label: string | null; title: string; count: number;
@@ -611,7 +612,8 @@ export type AuditTarget =
   | { kind: 'asset'; asset_id: string; entry_id: string | null; chapter_id: string | null }
   | { kind: 'name_candidate'; name: string; count: number; chapters: AuditChapterRef[] }
   | { kind: 'ambiguous_review'; count: number }
-  | { kind: 'timeline_event'; event_id: string };
+  | { kind: 'timeline_event'; event_id: string }
+  | { kind: 'fact'; fact_id: string };
 export interface AuditFinding {
   check_id: AuditCheckId;
   /** Stable id or text the dismissal keys on. */
@@ -675,3 +677,27 @@ export interface TimelineEventInput {
 export interface LifeDate { calendar_id: string; date: StoryDate; label: string }
 export interface LifeDates { born: LifeDate | null; died: LifeDate | null }
 export interface AgeInfo { min: number; max: number; status: 'alive' | 'after_death' | 'before_birth'; text: string }
+
+// ---- Story lens: who knows what ----
+/** Limits enforced in Rust; mirrored here for maxlength attributes. */
+export const KNOWLEDGE_LIMITS = { text: 2000, how: 300, notes: 2000 } as const;
+export type Stance = 'knows' | 'believes' | 'suspects';
+export const STANCES: Stance[] = ['knows', 'believes', 'suspects'];
+/** A secret, lie or rumour that belongs to the world. A null chapter is open ("from the start"). */
+export interface Fact {
+  id: string; world_id: string; about_entry_id: string | null; about_entry_name: string | null; text: string;
+  is_true: boolean; from_chapter_id: string | null; reveal_chapter_id: string | null; knower_count: number;
+  created_at: string; updated_at: string;
+}
+export interface FactEdit {
+  text: string; about_entry_id: string | null; is_true: boolean; from_chapter_id: string | null; reveal_chapter_id: string | null;
+}
+export interface Knowledge {
+  id: string; fact_id: string; entry_id: string; entry_name: string; learned_chapter_id: string | null;
+  /** The learned-at chapter was deleted and has not been set again. */
+  learned_cleared: boolean; stance: Stance; how: string | null; notes: string | null; created_at: string; updated_at: string;
+}
+export interface KnowledgeEdit { learned_chapter_id: string | null; stance: Stance; how: string | null; notes: string | null }
+export interface CharacterKnowledge { record: Knowledge; fact: Fact; reader_knows: boolean }
+export interface FactKnowers { fact: Fact; reader_knows: boolean; knowers: Knowledge[] }
+export interface IronyGap { fact: Fact; stance: Stance | null; learned_chapter_id: string | null }

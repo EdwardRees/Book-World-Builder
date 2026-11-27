@@ -11,6 +11,7 @@ import type {
   PinInput, PinUpdate, RegionInput, RegionUpdate,
   BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove,
   BookEntryState, BookState, SeriesBible,
+  CharacterKnowledge, Fact, FactEdit, FactKnowers, IronyGap, Knowledge, KnowledgeEdit,
   CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
@@ -230,6 +231,27 @@ export interface DataAdapter {
   deleteBookState(entryId: string, bookId: string): Promise<void>;
   /** Every entry against every book (mention counts, role, status) plus first appearances. */
   seriesBible(worldId: string): Promise<SeriesBible>;
+
+  // ---- Story lens: who knows what ----
+  /** Every fact of the world by text, with its subject's name and how many characters know it. */
+  listFacts(worldId: string): Promise<Fact[]>;
+  /** Text 1 to 2000 characters. A null chapter is open (from the start); chapters and the subject entry must be in the world. */
+  createFact(worldId: string, input: FactEdit): Promise<Fact>;
+  updateFact(id: string, input: FactEdit): Promise<Fact>;
+  /** Also removes who knows it. */
+  deleteFact(id: string): Promise<void>;
+  /** The entry must be a character in the fact's world. Several records per character and fact are allowed (a stance can progress). */
+  createKnowledge(factId: string, entryId: string, input: KnowledgeEdit): Promise<Knowledge>;
+  updateKnowledge(id: string, input: KnowledgeEdit): Promise<Knowledge>;
+  deleteKnowledge(id: string): Promise<void>;
+  /** A character's whole history of records (story order of learning), for the entry page. */
+  listEntryKnowledge(entryId: string): Promise<CharacterKnowledge[]>;
+  /** What the character knows as of the chapter (inclusive; null = end of the story): the latest record per fact. */
+  characterKnowledge(entryId: string, asOfChapterId: string | null): Promise<CharacterKnowledge[]>;
+  /** Who knows the fact as of the chapter: the latest record per character, and whether the reader knows it yet. */
+  factKnowers(factId: string, asOfChapterId: string | null): Promise<FactKnowers>;
+  /** Facts the reader knows by the chapter that the character does not (no record, or only believes or suspects). */
+  ironyGaps(entryId: string, asOfChapterId: string | null): Promise<IronyGap[]>;
 
   // ---- Family lines ----
   /** Parent and child must be different characters in the same world; rejects duplicates and links that would make someone their own ancestor. */

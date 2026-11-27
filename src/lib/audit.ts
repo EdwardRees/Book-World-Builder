@@ -19,6 +19,7 @@ export function findingLink(t: AuditTarget): AuditLink | null {
       return null;
     case 'ambiguous_review': return { type: 'href', href: '/world?review=ambiguous', label: 'Review ambiguous aliases' };
     case 'timeline_event': return { type: 'href', href: '/timeline', label: 'Open the timeline' };
+    case 'fact': return { type: 'href', href: `/lens?mode=fact&fact=${encodeURIComponent(t.fact_id)}`, label: 'Open in the story lens' };
     case 'name_candidate': return null;
   }
 }

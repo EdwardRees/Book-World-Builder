@@ -7,6 +7,7 @@
 pub mod checks;
 pub mod names;
 
+use crate::commands::knowledge;
 use crate::db::{now, DbError, DbResult};
 use rusqlite::{params, Connection};
 use serde::Serialize;
@@ -28,6 +29,9 @@ pub const CHECKS: &[(&str, &str)] = &[
     (checks::SYSTEM_NO_LIMITS, "Systems with no limits"),
     (checks::TIMELINE_ORDER, "Timeline dates out of order"),
     (checks::STATE_NO_MENTIONS, "Book states with no mentions"),
+    (checks::KNOWLEDGE_BEFORE_FACT, "Knowledge before the fact existed"),
+    (checks::KNOWLEDGE_BEFORE_REVEAL, "Knowledge before the reader's reveal"),
+    (checks::KNOWLEDGE_CHAPTER_CLEARED, "Knowledge whose chapter was deleted"),
 ];
 
 /// A chapter, for "where it occurs" lists. `count` is the occurrences in that chapter (0 when n/a).
@@ -56,6 +60,8 @@ pub enum Target {
     AmbiguousReview { count: i64 },
     /// An event on the timeline page.
     TimelineEvent { event_id: String },
+    /// A fact on the story lens page (`/lens?mode=fact&fact=ID`).
+    Fact { fact_id: String },
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -137,6 +143,9 @@ fn run_check(conn: &Connection, check_id: &str, world_id: &str) -> DbResult<Vec<
         checks::SYSTEM_NO_LIMITS => checks::system_no_limits(conn, world_id),
         checks::TIMELINE_ORDER => checks::timeline_order(conn, world_id),
         checks::STATE_NO_MENTIONS => checks::state_without_mentions(conn, world_id),
+        checks::KNOWLEDGE_BEFORE_FACT => checks::knowledge_problems(conn, world_id, knowledge::PROBLEM_BEFORE_FACT),
+        checks::KNOWLEDGE_BEFORE_REVEAL => checks::knowledge_problems(conn, world_id, knowledge::PROBLEM_BEFORE_REVEAL),
+        checks::KNOWLEDGE_CHAPTER_CLEARED => checks::knowledge_problems(conn, world_id, knowledge::PROBLEM_CHAPTER_CLEARED),
         other => Err(DbError::Invalid(format!("unknown audit check '{other}'"))),
     }
 }
@@ -300,6 +309,37 @@ mod tests {
         assert_eq!(keys(&f), [format!("{bram}:{}", b.book_id)]);
         assert_eq!(f[0].severity, SEVERITY_INFO);
         assert_eq!(f[0].target, Target::Entry { entry_id: bram });
+    }
+
+    #[test]
+    fn knowledge_checks_report_before_fact_before_reveal_and_deleted_chapters() {
+        use crate::commands::knowledge::{create_fact, create_knowledge, FactEdit, KnowledgeEdit};
+        let (conn, b) = setup();
+        let (c1, c2, c3) = (chapter(&conn, &b, "One", ""), chapter(&conn, &b, "Two", ""), chapter(&conn, &b, "Three", ""));
+        let b2 = crate::commands::books::create_book(&conn, &b.world_id, "Two", None, None).unwrap();
+        let d1 = create_chapter(&conn, &b2.book_id, "chapter", None, "Far", None).unwrap().id;
+        let (aria, bram, cora) = (entry(&conn, &b, "character", "Aria"), entry(&conn, &b, "character", "Bram"), entry(&conn, &b, "character", "Cora"));
+        let fact = create_fact(&conn, &b.world_id, FactEdit { text: "The queen lives".into(), is_true: true, from_chapter_id: Some(c2.clone()), reveal_chapter_id: Some(c3.clone()), ..Default::default() }).unwrap();
+        let k = |who: &str, ch: Option<&str>| {
+            create_knowledge(&conn, &fact.id, who, KnowledgeEdit { learned_chapter_id: ch.map(Into::into), stance: "knows".into(), how: None, notes: None }).unwrap().id
+        };
+        let early = k(&aria, Some(&c1)); // before existing and before reveal
+        let secret = k(&bram, Some(&c2)); // exists, reader not yet told
+        k(&cora, Some(&c3)); // at the reveal: fine
+        let far_fact = create_fact(&conn, &b.world_id, FactEdit { text: "Far away".into(), is_true: true, ..Default::default() }).unwrap();
+        let gone = create_knowledge(&conn, &far_fact.id, &cora, KnowledgeEdit { learned_chapter_id: Some(d1), stance: "knows".into(), how: None, notes: None }).unwrap().id;
+        crate::commands::books::delete_book(&conn, &b2.book_id, true).unwrap();
+        let before_fact = findings(&conn, &b, checks::KNOWLEDGE_BEFORE_FACT);
+        assert_eq!(keys(&before_fact), [format!("knowledge:{early}")]);
+        assert_eq!((before_fact[0].severity.as_str(), &before_fact[0].target), (SEVERITY_WARNING, &Target::Fact { fact_id: fact.id.clone() }));
+        let before_reveal = findings(&conn, &b, checks::KNOWLEDGE_BEFORE_REVEAL);
+        assert_eq!(keys(&before_reveal), [format!("knowledge:{early}"), format!("knowledge:{secret}")]);
+        assert_eq!(before_reveal[0].severity, SEVERITY_INFO);
+        let cleared = findings(&conn, &b, checks::KNOWLEDGE_CHAPTER_CLEARED);
+        assert_eq!(keys(&cleared), [format!("knowledge:{gone}")]);
+        assert_eq!(cleared[0].severity, SEVERITY_WARNING);
+        dismiss_finding(&conn, &b.world_id, checks::KNOWLEDGE_BEFORE_REVEAL, &format!("knowledge:{secret}")).unwrap();
+        assert_eq!(keys(&findings(&conn, &b, checks::KNOWLEDGE_BEFORE_REVEAL)), [format!("knowledge:{early}")]);
     }
 
     #[test]
