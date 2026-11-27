@@ -2,7 +2,8 @@
   import { onMount } from 'svelte';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
-  import { cellFor, cellState, cellSummary, filterBible, sortBible, type BibleSortKey, type SortDir } from '$lib/bible';
+  import { save } from '@tauri-apps/plugin-dialog';
+  import { BIBLE_CSV_NAME, bibleCsv, bibleText, cellFor, cellState, cellSummary, filterBible, sortBible, type BibleSortKey, type SortDir } from '$lib/bible';
   import { ENTRY_TYPES, chapterRefLabel, typeLabel } from '$lib/world';
   import type { EntryType, SeriesBible } from '$lib/types';
 
@@ -35,7 +36,41 @@
     if (sortKey === key) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
     else { sortKey = key; sortDir = 'asc'; }
   }
-  const ariaSort = (key: BibleSortKey) => (sortKey === key ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none');
+  let notice = $state<string | null>(null);
+  let saveError = $state<string | null>(null);
+  let busy = $state(false);
+
+  async function exportCsv() {
+    if (!bible) return;
+    busy = true;
+    notice = null;
+    saveError = null;
+    try {
+      let dest = await save({ defaultPath: BIBLE_CSV_NAME, filters: [{ name: 'CSV (spreadsheet)', extensions: ['csv'] }] });
+      if (!dest) return;
+      if (!dest.toLowerCase().endsWith('.csv')) dest += '.csv';
+      const bytes = await data.exportBibleCsv(dest, bibleCsv(bible, rows));
+      notice = `Saved ${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} (${Math.max(1, Math.round(bytes / 1024))} KB) to ${dest}`;
+    } catch (e) {
+      saveError = String(e instanceof Error ? e.message : e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function copyText() {
+    if (!bible) return;
+    notice = null;
+    saveError = null;
+    try {
+      await navigator.clipboard.writeText(bibleText(bible, rows));
+      notice = `Copied ${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} as tab-separated text.`;
+    } catch {
+      saveError = 'Could not use the clipboard. Use Export CSV instead.';
+    }
+  }
+
+  const ariaSort =(key: BibleSortKey) => (sortKey === key ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none');
   const arrow = (key: BibleSortKey) => (sortKey === key ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '');
 </script>
 
@@ -54,7 +89,13 @@
       <input type="search" bind:value={query} placeholder="e.g. Ferrywoman or missing" />
     </label>
     <span class="count" role="status" aria-live="polite">{bible ? `${rows.length} of ${bible.rows.length} entries` : ''}</span>
+    <span class="actions">
+      <button type="button" onclick={exportCsv} disabled={!bible || rows.length === 0 || busy}>Export CSV…</button>
+      <button type="button" onclick={copyText} disabled={!bible || rows.length === 0}>Copy as text</button>
+    </span>
   </div>
+  {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+  {#if saveError}<p class="problem" role="alert">{saveError}</p>{/if}
 
   {#if error}
     <p class="problem" role="alert">{error}</p>
@@ -117,6 +158,10 @@
   input, select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.5rem; color: var(--fg); font-size: 0.95rem; }
   input[type='search'] { min-width: 18rem; }
   .count { color: var(--muted); font-size: 0.85rem; }
+  .actions { display: flex; gap: 0.5rem; margin-left: auto; }
+  .actions button { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.7rem; color: var(--fg); cursor: pointer; }
+  .actions button:disabled { opacity: 0.5; cursor: default; }
+  .notice { color: var(--muted); font-size: 0.85rem; margin: 0 0 0.5rem; }
   .hint { color: var(--muted); }
   .hint a { color: var(--accent); }
   .problem { color: var(--danger, #b3261e); }
@@ -133,7 +178,7 @@
   .n, .none { color: var(--muted); font-size: 0.8rem; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   @media print {
-    .controls, .lead { display: none; }
+    .controls, .lead, .notice { display: none; }
     main { overflow: visible; padding: 0; }
     thead th { position: static; }
     th, td { padding: 0.15rem 0.35rem; font-size: 0.75rem; }

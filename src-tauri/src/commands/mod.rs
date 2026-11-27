@@ -1204,6 +1204,12 @@ pub fn series_bible_cmd(db: State<Db>, world_id: String) -> DbResult<SeriesBible
     db.with(|c| book_states::series_bible(c, &world_id))
 }
 
+/// Saves the Bible table as CSV text to a path chosen with the save dialog. Returns the bytes written.
+#[tauri::command]
+pub fn export_bible_csv_cmd(dest_path: String, text: String) -> DbResult<u64> {
+    book_states::write_bible_csv(std::path::Path::new(&dest_path), &text)
+}
+
 #[tauri::command]
 pub fn list_facts_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<knowledge::Fact>> {
     db.with(|c| knowledge::list_facts(c, &world_id))

@@ -233,3 +233,48 @@ fn bible_ranks_use_story_order_after_books_are_reordered() {
     assert!(first(&after, &bram).rank < first(&after, &aria).rank);
     assert_eq!(after.books[0].book_id, b2.book_id);
 }
+
+struct Tmp(std::path::PathBuf);
+impl Tmp {
+    fn new() -> Tmp {
+        let p = std::env::temp_dir().join(format!("wf-bible-csv-{}", crate::db::new_id()));
+        std::fs::create_dir_all(&p).unwrap();
+        Tmp(p)
+    }
+}
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn bible_csv_is_written_atomically_with_a_bom_and_replaces_a_file() {
+    let t = Tmp::new();
+    let dest = t.0.join("bible.CSV");
+    let n = write_bible_csv(&dest, "Entry,Type\r\n\"A, B\",x\r\n").unwrap();
+    let bytes = std::fs::read(&dest).unwrap();
+    assert_eq!(n as usize, bytes.len());
+    assert_eq!(&bytes[..3], &[0xEF, 0xBB, 0xBF]);
+    assert_eq!(std::str::from_utf8(&bytes[3..]).unwrap(), "Entry,Type\r\n\"A, B\",x\r\n");
+    write_bible_csv(&dest, "second\r\n").unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap()[3..], *b"second\r\n");
+    // no temporary file is left behind
+    let names: Vec<String> = std::fs::read_dir(&t.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, vec!["bible.CSV".to_string()]);
+}
+
+#[test]
+fn bible_csv_destination_is_validated() {
+    let t = Tmp::new();
+    assert!(write_bible_csv(std::path::Path::new("relative.csv"), "x").is_err());
+    assert!(write_bible_csv(&t.0.join("bible.txt"), "x").is_err());
+    assert!(write_bible_csv(&t.0.join(".csv"), "x").is_err());
+    assert!(write_bible_csv(&t.0.join("missing").join("b.csv"), "x").is_err());
+    assert!(write_bible_csv(&t.0.join("a").join("..").join("b.csv"), "x").is_err());
+    std::fs::create_dir(t.0.join("dir.csv")).unwrap();
+    assert!(write_bible_csv(&t.0.join("dir.csv"), "x").is_err());
+    assert!(write_bible_csv(&t.0.join("nul.csv"), "a\0b").is_err());
+    assert!(!t.0.join("nul.csv").exists());
+    assert!(write_bible_csv(&t.0.join("big.csv"), &"x".repeat(MAX_CSV_BYTES + 1)).is_err());
+}

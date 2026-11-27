@@ -263,6 +263,8 @@ export interface DataAdapter {
   deleteBookState(entryId: string, bookId: string): Promise<void>;
   /** Every entry against every book (mention counts, role, status) plus first appearances. */
   seriesBible(worldId: string): Promise<SeriesBible>;
+  /** Writes CSV text (built by the page) to a `.csv` path from the save dialog; returns the bytes written. */
+  exportBibleCsv(destPath: string, text: string): Promise<number>;
 
   // ---- Story lens: who knows what ----
   /** Every fact of the world by text, with its subject's name and how many characters know it. */

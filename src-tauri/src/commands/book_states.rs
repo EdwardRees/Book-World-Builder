@@ -348,5 +348,26 @@ pub fn series_bible(conn: &Connection, world_id: &str) -> DbResult<SeriesBible> 
     Ok(SeriesBible { books, rows })
 }
 
+/// Largest Bible CSV accepted (the page builds it from the table shown).
+const MAX_CSV_BYTES: usize = 16 * 1024 * 1024;
+
+/// Writes the Bible table as a CSV file chosen with the save dialog. The destination must be an absolute path to a
+/// `.csv` file in an existing folder (no `..`, not a folder or link); the write is atomic. A UTF-8 byte order mark
+/// is put in front so spreadsheets read accents correctly. The text is the page's CSV (it escapes and neutralises
+/// formulas); this only refuses text that cannot be a CSV (NUL bytes, too large). Returns the bytes written.
+pub fn write_bible_csv(dest: &std::path::Path, text: &str) -> DbResult<u64> {
+    if text.contains('\0') {
+        return Err(DbError::Invalid("That text is not a valid CSV.".into()));
+    }
+    if text.len() > MAX_CSV_BYTES {
+        return Err(DbError::Invalid("That table is too large to save.".into()));
+    }
+    crate::export::check_dest_ext(dest, "csv")?;
+    let mut bytes = vec![0xEF, 0xBB, 0xBF];
+    bytes.extend_from_slice(text.as_bytes());
+    crate::export::write_atomic(dest, &bytes)?;
+    Ok(bytes.len() as u64)
+}
+
 #[cfg(test)]
 mod tests;

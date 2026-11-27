@@ -13,14 +13,23 @@ const bible: SeriesBible = {
     { entry_id: 'e3', name: 'Tower', slug: 'tower', type: 'place', aliases: [], first: null, cells: [] }
   ] satisfies BibleRow[]
 };
-const api = vi.hoisted(() => ({ seriesBible: vi.fn() }));
+const api = vi.hoisted(() => ({ seriesBible: vi.fn(), exportBibleCsv: vi.fn(async (_dest: string, _text: string) => 2048) }));
+const dialog = vi.hoisted(() => ({ save: vi.fn(async (_o?: unknown) => '/tmp/bible.csv' as string | null) }));
+const clip = vi.hoisted(() => ({ writeText: vi.fn(async (_t: string) => {}) }));
 vi.mock('$lib/data', () => ({ data: api }));
+vi.mock('@tauri-apps/plugin-dialog', () => dialog);
 vi.mock('$lib/stores/manuscript.svelte', () => ({ manuscript: { book: { world_id: 'w' }, flush: async () => {} } }));
 import Page from './+page.svelte';
 
 let app: ReturnType<typeof mount> | undefined;
 beforeEach(async () => {
   api.seriesBible.mockReset();
+  api.exportBibleCsv.mockReset();
+  api.exportBibleCsv.mockResolvedValue(2048);
+  dialog.save.mockReset();
+  dialog.save.mockResolvedValue('/tmp/bible.csv');
+  clip.writeText.mockReset();
+  Object.defineProperty(navigator, 'clipboard', { value: clip, configurable: true });
   api.seriesBible.mockResolvedValue(structuredClone(bible));
   app = mount(Page, { target: document.body });
   await settle();
@@ -74,6 +83,53 @@ describe('series bible page', () => {
     type(document.querySelector('input[type="search"]')!, 'zzz');
     expect(document.querySelector('table')).toBeNull();
     expect(document.body.textContent).toContain('No entries match.');
+  });
+  const button = (t: string) => [...document.querySelectorAll<HTMLButtonElement>('.actions button')].find((b) => b.textContent!.startsWith(t))!;
+  it('exports the filtered and sorted table as CSV through the save dialog', async () => {
+    type(document.querySelector('select')!, 'character');
+    sortButton('Entry').click(); flushSync(); // descending
+    button('Export CSV').click();
+    await settle();
+    expect(dialog.save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: 'series-bible.csv' }));
+    const [dest, text] = api.exportBibleCsv.mock.calls[0];
+    expect(dest).toBe('/tmp/bible.csv');
+    const lines = (text as string).split('\r\n');
+    expect(lines).toHaveLength(4); // header, Bram, Aria, trailing empty
+    expect(lines[1].startsWith('Bram,')).toBe(true);
+    expect(lines[2].startsWith('Aria,')).toBe(true);
+    expect(document.body.textContent).toContain('Saved 2 entries');
+  });
+  it('adds .csv when the dialog returns a name without it, does nothing when cancelled, and shows save errors without hiding the table', async () => {
+    dialog.save.mockResolvedValueOnce('/tmp/out');
+    button('Export CSV').click();
+    await settle();
+    expect(api.exportBibleCsv.mock.calls[0][0]).toBe('/tmp/out.csv');
+    api.exportBibleCsv.mockClear();
+    dialog.save.mockResolvedValueOnce(null);
+    button('Export CSV').click();
+    await settle();
+    expect(api.exportBibleCsv).not.toHaveBeenCalled();
+    api.exportBibleCsv.mockRejectedValueOnce('The folder for the export does not exist.');
+    button('Export CSV').click();
+    await settle();
+    expect(document.querySelector('[role="alert"]')!.textContent).toBe('The folder for the export does not exist.');
+    expect(names()).toEqual(['Aria', 'Bram', 'Tower']);
+  });
+  it('copies tab-separated text honouring the search and sort', async () => {
+    type(document.querySelector('input[type="search"]')!, 'a');
+    sortButton('First').click(); flushSync();
+    button('Copy as text').click();
+    await settle();
+    const text = clip.writeText.mock.calls[0][0] as string;
+    const first = text.split('\n').slice(1, -1).map((l) => l.split('\t')[0]);
+    expect(first).toEqual(['Bram', 'Aria']);
+    expect(text.split('\n')[0].split('\t')[0]).toBe('Entry');
+    expect(document.body.textContent).toContain('Copied 2 entries');
+  });
+  it('disables export and copy when no row is shown', () => {
+    type(document.querySelector('input[type="search"]')!, 'zzz');
+    expect(button('Export CSV').disabled).toBe(true);
+    expect(button('Copy as text').disabled).toBe(true);
   });
   it('shows load errors', async () => {
     unmount(app!);

@@ -148,6 +148,7 @@ export const tauriAdapter: DataAdapter = {
   upsertBookState: (entryId, bookId, { role, summary, status }) => invoke('upsert_book_state_cmd', { entryId, bookId, role, summary, status }),
   deleteBookState: (entryId, bookId) => invoke('delete_book_state_cmd', { entryId, bookId }),
   seriesBible: (worldId) => invoke('series_bible_cmd', { worldId }),
+  exportBibleCsv: (destPath, text) => invoke('export_bible_csv_cmd', { destPath, text }),
   listFacts: (worldId) => invoke('list_facts_cmd', { worldId }),
   createFact: (worldId, input) => invoke('create_fact_cmd', { worldId, input }),
   updateFact: (id, input) => invoke('update_fact_cmd', { id, input }),
