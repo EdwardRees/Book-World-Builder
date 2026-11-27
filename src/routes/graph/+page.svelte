@@ -1,12 +1,17 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
+  import PanZoomCanvas from '$lib/components/PanZoomCanvas.svelte';
   import {
     NODE_COLOR_VAR, NODE_SHAPE, edgeGeometry, edgeSentence, edgeText, filterGraph, layoutInput, makeSimulation,
     nodeRadius, parallelIndex, presentTypes, shapePath, sliderAsOf, spanText, isMultiBook
   } from '$lib/graph';
+  import { visibleRect } from '$lib/boards';
+  import type { Size, View } from '$lib/boards';
+  import { createLayoutSaver, createNodeDrag, fitRect, keyMove, moveSentence, pointsBounds, positionMap } from '$lib/viewLayout';
+  import type { Pos } from '$lib/viewLayout';
   import { ENTRY_TYPES, typeLabel } from '$lib/world';
   import type { Simulation } from 'd3-force';
   import type { LayoutLink, LayoutNode } from '$lib/graph';
@@ -23,6 +28,7 @@
   let view = $state<'graph' | 'list'>('graph');
   let hiddenTypes = $state<EntryType[]>([]);
   let sources = $state<EdgeSource[]>(['relationship', 'membership']);
+  let announce = $state('');
 
   const asOf = $derived(sliderAsOf(chapters, slider));
   const present = $derived(presentTypes(raw, ENTRY_TYPES.map((t) => t.type)));
@@ -49,75 +55,152 @@
     );
   });
 
-  // ---- layout: settled synchronously; the simulation only wakes briefly while a node is dragged ----
+  // ---- pinned positions: a dragged or keyboard-moved node stays where it was put, and is saved ----
+  let pins = $state.raw(new Map<string, Pos>());
+  let pinsLoaded = $state(false);
+  let pinsWorld: string | null = null;
+  $effect(() => {
+    const w = worldId;
+    if (!w) return;
+    let live = true;
+    pinsLoaded = false;
+    data.listViewLayout(w, 'graph').then(
+      (rows) => { if (live) { pins = positionMap(rows); pinsWorld = w; pinsLoaded = true; } },
+      // positions that cannot be read just mean the automatic layout
+      (e) => { if (live) { error = String(e); pinsWorld = w; pinsLoaded = true; } }
+    );
+    return () => { live = false; };
+  });
+
+  const saveFailed = (e: unknown) => { error = `Positions could not be saved (they will be retried): ${e}`; };
+  const saver = createLayoutSaver(async (positions) => { if (pinsWorld) await data.saveViewLayout(pinsWorld, 'graph', positions); }, 400, saveFailed);
+  async function flushSave() {
+    try { await saver.flush(); } catch (e) { saveFailed(e); }
+  }
+  onMount(() => {
+    window.addEventListener('beforeunload', flushSave);
+    window.addEventListener('blur', flushSave);
+    return () => { window.removeEventListener('beforeunload', flushSave); window.removeEventListener('blur', flushSave); };
+  });
+
+  // ---- layout: settled synchronously; the simulation only wakes briefly while a node is moved ----
   let simNodes = $state.raw<LayoutNode[]>([]);
   let simLinks: LayoutLink[] = [];
   let sim: Simulation<LayoutNode, LayoutLink> | null = null;
-  const pos = $derived(new Map(simNodes.map((n) => [n.id, n])));
+  // Snapshots, not the simulation's own (mutated) objects: a derived value that is the same object does not update
+  // what depends on it, so edges would not follow a moving node.
+  const pos = $derived(new Map(simNodes.map((n) => [n.id, { x: n.x, y: n.y }])));
   const radius = $derived(new Map(graph.nodes.map((n) => [n.id, nodeRadius(n.degree)])));
   let lastKey = '';
 
   function stopSim() { sim?.stop(); sim = null; }
-  onDestroy(stopSim);
+  onDestroy(() => { stopSim(); void flushSave(); });
 
-  $effect(() => {
-    // Re-layout only when the set of nodes/edges changes (not on unrelated state).
-    const g = graph;
-    const key = g.nodes.map((n) => n.id).join(',') + '|' + g.edges.map((e) => e.id).join(',');
-    if (key === lastKey) return;
-    lastKey = key;
+  /** Builds the simulation for `g`. `fresh` ignores where nodes are now (used to restore the automatic layout). */
+  function buildLayout(g: Graph, fresh: boolean) {
     stopSim();
-    const input = layoutInput(g);
+    const input = layoutInput(g, pins);
     // Start from previous positions so a slider move doesn't reshuffle the picture.
-    const before = new Map(simNodes.map((n) => [n.id, n]));
-    for (const n of input.nodes) { const b = before.get(n.id); if (b) { n.x = b.x; n.y = b.y; } }
+    const before = fresh ? new Map<string, LayoutNode>() : new Map(simNodes.map((n) => [n.id, n]));
+    for (const n of input.nodes) {
+      const b = before.get(n.id);
+      if (b && !pins.has(n.id)) { n.x = b.x; n.y = b.y; }
+    }
     const s = makeSimulation(input.nodes, input.links, W, H);
-    const fresh = input.nodes.some((n) => !before.has(n.id));
-    if (fresh) {
+    if (input.nodes.some((n) => !before.has(n.id))) {
       const ticks = Math.ceil(Math.log(s.alphaMin()) / Math.log(1 - s.alphaDecay()));
       for (let i = 0; i < ticks; i++) s.tick();
     }
     simNodes = input.nodes;
     simLinks = input.links;
     sim = s;
+  }
+
+  $effect(() => {
+    // Re-layout only when the set of nodes/edges changes (not on unrelated state), and once positions are known.
+    const g = graph;
+    if (!pinsLoaded) return;
+    const key = g.nodes.map((n) => n.id).join(',') + '|' + g.edges.map((e) => e.id).join(',');
+    if (key === lastKey) return;
+    lastKey = key;
+    untrack(() => buildLayout(g, false));
   });
 
-  // ---- mouse dragging (optional; every node is also reachable and openable by keyboard) ----
-  let svg: SVGSVGElement | undefined = $state();
-  let drag: { id: string; moved: boolean; startX: number; startY: number } | null = null;
+  /** A short, self-stopping wake-up so neighbours make room; d3's timer ends when alpha decays. */
+  function reheat(alpha = 0.2) {
+    const s = sim;
+    if (s) s.on('tick', () => (simNodes = [...simNodes])).alpha(Math.max(s.alpha(), alpha)).restart();
+  }
 
-  function toSvg(ev: PointerEvent) {
-    const pt = svg!.createSVGPoint();
-    pt.x = ev.clientX; pt.y = ev.clientY;
-    const p = pt.matrixTransform(svg!.getScreenCTM()!.inverse());
-    return { x: p.x, y: p.y };
-  }
-  function down(ev: PointerEvent, id: string) {
-    if (ev.button !== 0) return;
-    (ev.currentTarget as Element).setPointerCapture(ev.pointerId);
-    drag = { id, moved: false, startX: ev.clientX, startY: ev.clientY };
-  }
-  function move(ev: PointerEvent) {
-    if (!drag || !sim) return;
-    if (!drag.moved && Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY) < 4) return;
-    drag.moved = true;
-    const n = simNodes.find((x) => x.id === drag!.id);
+  // ---- moving: pointer drag and arrow keys end in the same place ----
+  let canvas: ReturnType<typeof PanZoomCanvas> | undefined = $state();
+  let stage = $state<View>({ zoom: 1, cx: W / 2, cy: H / 2 });
+  const nodeAt = (id: string) => simNodes.find((n) => n.id === id);
+
+  function pinNode(id: string, x: number, y: number) {
+    const n = nodeAt(id);
     if (!n) return;
-    const p = toSvg(ev);
-    n.fx = p.x; n.fy = p.y;
-    // Short, self-stopping nudge so neighbours make room; d3's timer ends when alpha decays.
-    sim.on('tick', () => (simNodes = [...simNodes])).alpha(0.25).restart();
+    n.x = x; n.y = y; n.fx = x; n.fy = y; // fx/fy: the simulation leaves it where it was dropped
+    pins = new Map(pins).set(id, { x, y });
+    simNodes = [...simNodes];
+    saver.set(id, x, y);
+    reheat();
   }
-  function up(id: string) {
-    const d = drag;
-    drag = null;
-    if (d && !d.moved) void openEntry(id);
-    // a dragged node stays where it was dropped
-  }
+
+  const drag = createNodeDrag({
+    pos: (id) => { const n = nodeAt(id); return n ? { x: n.x, y: n.y } : null; },
+    zoom: () => stage.zoom,
+    move: (id, x, y, commit) => {
+      pinNode(id, x, y);
+      if (commit) { announce = moveSentence(nodeById.get(id)?.name ?? 'Entry', x, y); void flushSave(); }
+    },
+    click: (id) => void openEntry(id)
+  });
+
   const openEntry = (id: string) => goto(`/world?entry=${id}`);
   function nodeKey(ev: KeyboardEvent, id: string) {
-    if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); void openEntry(id); }
+    if (ev.target !== ev.currentTarget) return;
+    if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); void openEntry(id); return; }
+    if (ev.key === 'Escape') { ev.preventDefault(); canvas?.focusStage(); return; }
+    const n = nodeAt(id);
+    const to = n && keyMove(ev.key, ev.shiftKey, n);
+    if (to) {
+      ev.preventDefault(); ev.stopPropagation();
+      pinNode(id, to.x, to.y);
+      announce = moveSentence(nodeById.get(id)?.name ?? 'Entry', to.x, to.y);
+    }
   }
+  /** Focus pans the stage to a node that is off screen. */
+  function focused(id: string) {
+    const n = nodeAt(id), size = canvas?.stageSize();
+    if (!n || !size) return;
+    const v = visibleRect(stage, size);
+    if (n.x < v.x || n.y < v.y || n.x > v.x + v.w || n.y > v.y + v.h) stage = { ...stage, cx: n.x, cy: n.y };
+  }
+
+  // ---- reset ----
+  async function releasePins() {
+    const count = pins.size;
+    if (!count || !pinsWorld) return;
+    saver.cancel();
+    pins = new Map();
+    buildLayout(graph, true); // the automatic layout again
+    try {
+      await data.resetViewLayout(pinsWorld, 'graph');
+      error = null;
+      announce = `Released ${count} pinned ${count === 1 ? 'entry' : 'entries'}. Automatic layout restored.`;
+    } catch (e) {
+      error = `The saved positions could not be cleared: ${e}`;
+    }
+  }
+
+  // The whole graph on first show, and on the Fit button.
+  let fitted = false;
+  const fitGraph = (size: Size): View =>
+    fitRect(pointsBounds(simNodes.map((n) => ({ x: n.x, y: n.y })), 44), size, 24, 1.5);
+  $effect(() => {
+    if (canvas && simNodes.length && !fitted) { fitted = true; void tick().then(() => canvas?.fitAll()); }
+  });
 
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const rowSpan = (s: string | null, e: string | null) => spanText(s, e, chapterById, multiBook);
@@ -163,6 +246,7 @@
     {graph.nodes.length} {graph.nodes.length === 1 ? 'entry' : 'entries'}, {graph.edges.length}
     {graph.edges.length === 1 ? 'connection' : 'connections'}. {asOf.label}.
   </p>
+  <div class="sr moves" role="status" aria-live="polite" aria-atomic="true">{announce}</div>
 
   {#if loaded && graph.edges.length === 0}
     <p class="empty">No connections to show. Add relationships and group memberships on an entry in the World view{raw.edges.length ? ', or relax the filters' : ''}.</p>
@@ -176,10 +260,18 @@
           {typeLabel(t)}
         </li>
       {/each}
-      <li><span aria-hidden="true">→</span> one-way &nbsp; <span aria-hidden="true">—</span> mutual &nbsp; dashed = membership</li>
+      <li><span aria-hidden="true">→</span> one-way &nbsp; <span aria-hidden="true">—</span> mutual &nbsp; dashed = membership &nbsp; dot = pinned in place</li>
     </ul>
-    <p class="hint">Click or press Enter on an entry to open it. Drag to rearrange (optional). The List view shows the same connections as a table.</p>
-    <svg bind:this={svg} viewBox="0 0 {W} {H}" role="group" aria-label="Connection graph. The List view has the same information as a table.">
+    <p class="hint">
+      Tab to an entry, then press Enter to open it, or the arrow keys to move it (Shift for larger steps; Esc leaves the entry).
+      Drag an entry to pin it where you drop it; drag the background to pan; the mouse wheel, pinch, the buttons or + and − zoom.
+      The List view shows the same connections as a table.
+    </p>
+    <PanZoomCanvas bind:this={canvas} bind:view={stage} fit={fitGraph}
+                   label="Connection graph. Tab moves between entries; arrow keys move the focused entry, Shift for larger steps; Enter opens it. With the canvas focused, arrow keys pan and plus, minus and 0 zoom. The List view has the same information as a table.">
+      {#snippet actions()}
+        <button type="button" onclick={releasePins} disabled={pins.size === 0}>Release pins{pins.size ? ` (${pins.size})` : ''}</button>
+      {/snippet}
       <defs>
         <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
           <path d="M0,0L10,5L0,10Z" class="arrowhead" />
@@ -202,17 +294,19 @@
         {@const p = pos.get(n.id)}
         {#if p}
           {@const r = radius.get(n.id) ?? 12}
-          <g class="node" transform="translate({p.x},{p.y})" tabindex="0" role="link"
-             aria-label="{n.name}, {typeLabel(n.type)}, {n.degree} {n.degree === 1 ? 'connection' : 'connections'}. Open entry"
-             onpointerdown={(ev) => down(ev, n.id)} onpointermove={move} onpointerup={() => up(n.id)}
-             onkeydown={(ev) => nodeKey(ev, n.id)}>
+          {@const pinned = pins.has(n.id)}
+          <g class="node" data-node={n.id} transform="translate({p.x},{p.y})" tabindex="0" role="link"
+             aria-label="{n.name}, {typeLabel(n.type)}, {n.degree} {n.degree === 1 ? 'connection' : 'connections'}{pinned ? ', pinned in place' : ''}. Press Enter to open the entry, arrow keys to move it"
+             onpointerdown={(ev) => drag.down(ev, n.id)} onpointermove={drag.move} onpointerup={drag.up} onpointercancel={drag.cancel}
+             onfocus={() => focused(n.id)} onkeydown={(ev) => nodeKey(ev, n.id)}>
             <path d={shapePath(NODE_SHAPE[n.type], r)} class="shape" class:open={NODE_SHAPE[n.type] === 'ring'}
                   style="--c: var({NODE_COLOR_VAR[n.type]})" />
+            {#if pinned}<circle class="pin" cx={r * 0.75} cy={-r * 0.75} r="4" aria-hidden="true" />{/if}
             <text y={r + 14} text-anchor="middle" class="nlabel">{n.name}</text>
           </g>
         {/if}
       {/each}
-    </svg>
+    </PanZoomCanvas>
   {:else}
     <table>
       <caption class="sr">Connections {asOf.label.toLowerCase()}</caption>
@@ -253,9 +347,9 @@
   .summary, .hint, .empty { color: var(--muted); font-size: 0.85rem; }
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0; margin: 0.5rem 0; font-size: 0.85rem; }
   .legend li { display: flex; align-items: center; gap: 0.3rem; }
-  svg { width: 100%; max-height: 70vh; background: var(--surface); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); touch-action: none; }
   .shape { fill: color-mix(in srgb, var(--c) 30%, var(--bg)); stroke: var(--c); stroke-width: 2.5; }
   .shape.open { fill: var(--bg); stroke-dasharray: 3 2; }
+  .pin { fill: var(--fg); stroke: var(--surface); stroke-width: 1.5; pointer-events: none; }
   .node { cursor: grab; }
   .node:focus-visible { outline: none; }
   .node:focus-visible .shape { stroke: var(--fg); stroke-width: 4; }

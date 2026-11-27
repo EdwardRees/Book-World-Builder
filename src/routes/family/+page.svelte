@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy, onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { save } from '@tauri-apps/plugin-dialog';
@@ -6,13 +7,18 @@
   import { assetUrl } from '$lib/assets';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import EntryPicker from '$lib/components/EntryPicker.svelte';
+  import PanZoomCanvas from '$lib/components/PanZoomCanvas.svelte';
   import { sliderAsOf, spanText, isMultiBook } from '$lib/graph';
   import { wikiHref } from '$lib/wiki';
   import {
-    CARD_H, CARD_W, buildOutline, exportFileName, initials, layoutFamily, lifeSpan, linkKindLabel, parentsText, partnershipText,
-    standaloneSvg, truncate
+    CARD_H, CARD_W, baseFamilyLayout, buildOutline, exportFileName, initials, lifeSpan, linkKindLabel, parentsText, partnershipText,
+    routeFamily, standaloneSvg, truncate
   } from '$lib/family';
   import { cssVariable, serializeSvg, svgToPngBase64 } from '$lib/familyExport';
+  import { visibleRect } from '$lib/boards';
+  import type { Size, View } from '$lib/boards';
+  import { createLayoutSaver, createNodeDrag, fitRect, keyMove, moveSentence, positionMap } from '$lib/viewLayout';
+  import type { Pos } from '$lib/viewLayout';
   import type { OutlineItem } from '$lib/family';
   import type { EntrySummary, FamilyGraph, WorldChapter } from '$lib/types';
 
@@ -32,18 +38,27 @@
   let loading = $state(false);
   let status = $state<string | null>(null);
   let exporting = $state(false);
-  let svg: SVGSVGElement | undefined = $state();
+  let announce = $state('');
+  let canvas: ReturnType<typeof PanZoomCanvas> | undefined = $state();
+  let stage = $state<View>({ zoom: 1, cx: 0, cy: 0 });
+
+  // Manual offsets (per entry, so a person keeps their place whichever tree they appear in), applied on top of dagre.
+  let offsets = $state.raw(new Map<string, Pos>());
+  let offsetsWorld: string | null = null;
 
   const asOf = $derived(sliderAsOf(chapters, slider));
   const focusId = $derived(entryParam && characters.some((c) => c.id === entryParam) ? entryParam : null);
-  const layout = $derived(graph ? layoutFamily(graph) : null);
+  const base = $derived(graph ? baseFamilyLayout(graph) : null); // dagre: only when the tree itself changes
+  const layout = $derived(graph ? routeFamily(base, offsets) : null); // cheap: runs on every move
   const outline = $derived(graph ? buildOutline(graph) : []);
   const chapterById = $derived(new Map(chapters.map((c) => [c.id, c])));
   const multiBook = $derived(isMultiBook(chapters));
   const focusName = $derived(graph?.nodes.find((n) => n.id === graph?.focus_id)?.name ?? '');
-  // Cards in reading order (top to bottom, left to right) so Tab walks the tree sensibly.
-  const people = $derived([...(layout?.people ?? [])].sort((a, b) => a.y - b.y || a.x - b.x));
+  // Cards in reading order of the COMPUTED layout (top to bottom, left to right) so Tab walks the tree sensibly and
+  // the DOM order, which keeps keyboard focus, does not change while a card is being moved.
+  const people = $derived([...(layout?.people ?? [])].sort((a, b) => a.by - b.by || a.bx - b.bx));
   const partnerById = $derived(new Map((graph?.partnerships ?? []).map((p) => [p.id, p])));
+  const personById = $derived(new Map((layout?.people ?? []).map((p) => [p.id, p])));
 
   $effect(() => {
     if (!worldId) return;
@@ -54,6 +69,37 @@
     );
     return () => { live = false; };
   });
+
+  // Saved offsets for the world (an offset of exactly zero is the computed position, so it is not kept).
+  $effect(() => {
+    const w = worldId;
+    if (!w) return;
+    let live = true;
+    data.listViewLayout(w, 'family').then(
+      (rows) => {
+        if (!live) return;
+        const m = positionMap(rows);
+        for (const [k, v] of m) if (!v.x && !v.y) m.delete(k);
+        offsets = m;
+        offsetsWorld = w;
+      },
+      // offsets that cannot be read just mean the computed layout
+      (e) => { if (live) { error = String(e); offsetsWorld = w; } }
+    );
+    return () => { live = false; };
+  });
+
+  const saveFailed = (e: unknown) => { error = `Positions could not be saved (they will be retried): ${e}`; };
+  const saver = createLayoutSaver(async (positions) => { if (offsetsWorld) await data.saveViewLayout(offsetsWorld, 'family', positions); }, 400, saveFailed);
+  async function flushSave() {
+    try { await saver.flush(); } catch (e) { saveFailed(e); }
+  }
+  onMount(() => {
+    window.addEventListener('beforeunload', flushSave);
+    window.addEventListener('blur', flushSave);
+    return () => { window.removeEventListener('beforeunload', flushSave); window.removeEventListener('blur', flushSave); };
+  });
+  onDestroy(() => { void flushSave(); });
 
   // The tree itself: reloaded when the focus or any control changes.
   $effect(() => {
@@ -88,10 +134,76 @@
   }
   const openPerson = (slug: string) => goto(wikiHref(slug));
 
-  function personKey(ev: KeyboardEvent, id: string, slug: string) {
-    if (ev.key === 'Enter') { ev.preventDefault(); void openPerson(slug); }
-    else if (ev.key === 'f' || ev.key === 'F') { ev.preventDefault(); refocus(id); }
+  // ---- moving a card: pointer drag and arrow keys both set an offset from the computed position ----
+  /** Puts the card at (x, y): the offset is that minus where the automatic layout put it. */
+  function placePerson(id: string, x: number, y: number) {
+    const p = personById.get(id);
+    if (!p) return;
+    const dx = x - p.bx, dy = y - p.by;
+    const next = new Map(offsets);
+    if (dx || dy) next.set(id, { x: dx, y: dy }); else next.delete(id);
+    offsets = next;
+    saver.set(id, dx, dy); // a zero offset is saved too, so it replaces an older one
   }
+  const nameOf = (id: string) => graph?.nodes.find((n) => n.id === id)?.name ?? 'Person';
+
+  const drag = createNodeDrag({
+    pos: (id) => { const p = personById.get(id); return p ? { x: p.x, y: p.y } : null; },
+    zoom: () => stage.zoom,
+    move: (id, x, y, commit) => {
+      placePerson(id, x, y);
+      if (commit) { announce = moveSentence(nameOf(id), x, y); void flushSave(); }
+    },
+    click: (id) => { const n = graph?.nodes.find((x) => x.id === id); if (n) void openPerson(n.slug); }
+  });
+
+  function personKey(ev: KeyboardEvent, id: string, slug: string) {
+    if (ev.target !== ev.currentTarget) return;
+    if (ev.key === 'Enter') { ev.preventDefault(); void openPerson(slug); return; }
+    if (ev.key === 'f' || ev.key === 'F') { ev.preventDefault(); refocus(id); return; }
+    if (ev.key === 'Escape') { ev.preventDefault(); canvas?.focusStage(); return; }
+    const p = personById.get(id);
+    const to = p && keyMove(ev.key, ev.shiftKey, p);
+    if (to) {
+      ev.preventDefault(); ev.stopPropagation();
+      placePerson(id, to.x, to.y);
+      announce = moveSentence(nameOf(id), to.x, to.y);
+    }
+  }
+  /** A click with no pointer behind it (a screen reader's activate) opens the page; a real click is handled by the drag. */
+  function personClick(ev: MouseEvent, slug: string) {
+    if (ev.detail === 0) void openPerson(slug);
+  }
+  /** Focus pans the stage to a card that is off screen. */
+  function focused(id: string) {
+    const p = personById.get(id), size = canvas?.stageSize();
+    if (!p || !size) return;
+    const v = visibleRect(stage, size);
+    if (p.x < v.x || p.y < v.y || p.x + p.w > v.x + v.w || p.y + p.h > v.y + v.h) stage = { ...stage, cx: p.x + p.w / 2, cy: p.y + p.h / 2 };
+  }
+
+  async function resetLayout() {
+    const count = offsets.size;
+    if (!count || !offsetsWorld) return;
+    saver.cancel();
+    offsets = new Map();
+    try {
+      await data.resetViewLayout(offsetsWorld, 'family');
+      error = null;
+      announce = `Layout reset. ${count} moved ${count === 1 ? 'card' : 'cards'} back in place.`;
+    } catch (e) {
+      error = `The saved positions could not be cleared: ${e}`;
+    }
+  }
+
+  // The whole tree whenever a different tree is shown.
+  const fitTree = (size: Size): View =>
+    layout ? fitRect({ x: layout.x, y: layout.y, w: layout.width, h: layout.height }, size, 8, 1) : { zoom: 1, cx: 0, cy: 0 };
+  let fittedFor: unknown = null;
+  $effect(() => {
+    const b = base;
+    if (canvas && b && b !== fittedFor) { fittedFor = b; void tick().then(() => canvas?.fitAll()); }
+  });
 
   const rowSpan = (s: string | null, e: string | null) => spanText(s, e, chapterById, multiBook);
   const partnerWhen = (id: string) => {
@@ -101,6 +213,7 @@
 
   // ---- export ----
   async function exportTree(format: 'svg' | 'png') {
+    const svg = canvas?.svgElement();
     if (!svg || !layout || !graph) return;
     exporting = true;
     error = null;
@@ -112,7 +225,8 @@
       });
       if (!dest) return;
       if (!dest.toLowerCase().endsWith(`.${format}`)) dest += `.${format}`;
-      const svgText = standaloneSvg(serializeSvg(svg), { width: layout.width, height: layout.height }, {
+      // the whole drawing as arranged (moved cards included), whatever part is on screen now
+      const svgText = standaloneSvg(serializeSvg(svg), { x: layout.x, y: layout.y, width: layout.width, height: layout.height }, {
         title: `Family tree of ${focusName}`,
         description: `Family tree centred on ${focusName}: ${graph.nodes.length} people, ${graph.links.length} parent links, ${graph.partnerships.length} partnerships. ${asOf.label}.`,
         background: cssVariable('--bg') ?? '#ffffff',
@@ -134,8 +248,8 @@
       ? `${graph.nodes.length} ${graph.nodes.length === 1 ? 'person' : 'people'}, ${graph.links.length} parent ${graph.links.length === 1 ? 'link' : 'links'}, ${graph.partnerships.length} ${graph.partnerships.length === 1 ? 'partnership' : 'partnerships'}. ${asOf.label}.`
       : ''
   );
-  const nodeLabel = (n: { name: string; born: string | null; died: string | null }, isFocus: boolean) =>
-    `${n.name}${lifeSpan(n) ? ', ' + lifeSpan(n) : ''}${isFocus ? '. Centre of this tree' : ''}. Press Enter to open the wiki page, F to centre the tree on them`;
+  const nodeLabel = (n: { name: string; born: string | null; died: string | null }, isFocus: boolean, moved: boolean) =>
+    `${n.name}${lifeSpan(n) ? ', ' + lifeSpan(n) : ''}${isFocus ? '. Centre of this tree' : ''}${moved ? ', moved from its computed place' : ''}. Press Enter to open the wiki page, F to centre the tree on them, arrow keys to move the card`;
 </script>
 
 <svelte:head><title>Family tree</title></svelte:head>
@@ -181,15 +295,12 @@
     </p>
   {:else if graph && layout}
     <p class="summary" role="status">{loading ? 'Loading…' : sentence}</p>
+    <div class="sr moves" role="status" aria-live="polite" aria-atomic="true">{announce}</div>
     {#if graph.links.length === 0 && graph.partnerships.length === 0}
       <p class="empty">{focusName} has no recorded parents, children or partners{asOf.id ? ' at this point in the story' : ''}. Add them in the Family section of the character in <a href="/world?entry={encodeURIComponent(graph.focus_id)}">World</a>.</p>
     {/if}
 
     {#if view === 'tree'}
-      <div class="toolbar">
-        <button type="button" onclick={() => exportTree('svg')} disabled={exporting}>Export SVG…</button>
-        <button type="button" onclick={() => exportTree('png')} disabled={exporting}>Export PNG…</button>
-      </div>
       <ul class="legend" aria-label="Legend">
         <li><svg width="44" height="14" viewBox="0 0 44 14" aria-hidden="true"><path d="M2 7H42" style="stroke: var(--muted); stroke-width: 2" /></svg> biological child</li>
         <li><svg width="44" height="14" viewBox="0 0 44 14" aria-hidden="true"><path d="M2 7H42" style="stroke: var(--muted); stroke-width: 2; stroke-dasharray: 6 4" /></svg> adoptive, step, foster or guardian child (named on the line)</li>
@@ -198,10 +309,18 @@
         <li><svg width="44" height="14" viewBox="0 0 44 14" aria-hidden="true"><path d="M2 7H42" style="stroke: var(--muted); stroke-width: 1.6; stroke-dasharray: 2 4" /></svg> betrothal</li>
         <li><svg width="44" height="14" viewBox="0 0 44 14" aria-hidden="true"><path d="M2 7H42" style="stroke: var(--muted); stroke-width: 1.6" /><path d="M18 13L26 1" style="stroke: var(--fg); stroke-width: 2.5" /></svg> ended (slash on the line)</li>
       </ul>
-      <p class="hint">Press Enter on a person to open their wiki page, or F to centre the tree on them. The List view has the same family as nested lists.</p>
-      <div class="scroller" tabindex="-1">
-        <svg bind:this={svg} width={layout.width} height={layout.height} viewBox="0 0 {layout.width} {layout.height}"
-             role="group" aria-label="Family tree of {focusName}. The List view has the same information as nested lists.">
+      <p class="hint">
+        Tab to a person, then press Enter to open their wiki page, F to centre the tree on them, or the arrow keys to move their card (Shift for larger steps; Esc leaves the card).
+        Drag a card to move it; the lines follow. Drag the background to pan; the mouse wheel, pinch, the buttons or + and − zoom.
+        Moved cards are remembered; Reset layout puts them all back. The List view has the same family as nested lists.
+      </p>
+      <PanZoomCanvas bind:this={canvas} bind:view={stage} fit={fitTree}
+                     label="Family tree of {focusName}. Tab moves between people; arrow keys move the focused card, Shift for larger steps; Enter opens their page. With the canvas focused, arrow keys pan and plus, minus and 0 zoom. The List view has the same information as nested lists.">
+        {#snippet actions()}
+          <button type="button" onclick={resetLayout} disabled={offsets.size === 0}>Reset layout{offsets.size ? ` (${offsets.size})` : ''}</button>
+          <button type="button" onclick={() => exportTree('svg')} disabled={exporting}>Export SVG…</button>
+          <button type="button" onclick={() => exportTree('png')} disabled={exporting}>Export PNG…</button>
+        {/snippet}
           <defs>
             {#each people as p, i (p.id)}
               <clipPath id="clip-{i}"><circle cx={p.x + 12 + 20} cy={p.y + CARD_H / 2} r="20" /></clipPath>
@@ -238,8 +357,10 @@
             {@const isFocus = p.id === graph.focus_id}
             {@const img = p.node.profile_asset_id ? images[p.node.profile_asset_id] : undefined}
             {@const span = lifeSpan(p.node)}
-            <g class="person" tabindex="0" role="link" aria-label={nodeLabel(p.node, isFocus)}
-               onclick={() => openPerson(p.node.slug)} onkeydown={(ev) => personKey(ev, p.id, p.node.slug)}>
+            <g class="person" data-person={p.id} tabindex="0" role="link" aria-label={nodeLabel(p.node, isFocus, offsets.has(p.id))}
+               onpointerdown={(ev) => drag.down(ev, p.id)} onpointermove={drag.move} onpointerup={drag.up} onpointercancel={drag.cancel}
+               onclick={(ev) => personClick(ev, p.node.slug)} onfocus={() => focused(p.id)}
+               onkeydown={(ev) => personKey(ev, p.id, p.node.slug)}>
               <rect x={p.x} y={p.y} width={CARD_W} height={CARD_H} rx="10" class="card"
                     style="fill: {isFocus ? 'var(--accent-soft)' : 'var(--surface)'}; stroke: {isFocus ? 'var(--accent)' : 'var(--divider)'}; stroke-width: {isFocus ? 3 : 1.5}" />
               {#if img}
@@ -256,8 +377,7 @@
               <title>{p.node.name}{span ? ` (${span})` : ''}</title>
             </g>
           {/each}
-        </svg>
-      </div>
+      </PanZoomCanvas>
     {:else}
       {#snippet outlineList(items: OutlineItem[], label: string)}
         <ul class="outline" aria-label={label}>
@@ -319,8 +439,7 @@
   .slider input { width: 100%; accent-color: var(--accent); }
   .current { font-weight: 600; min-height: 1.4em; }
   .chk { display: flex; gap: 0.35rem; align-items: center; font-size: 0.9rem; padding-bottom: 0.35rem; }
-  .tabs, .toolbar { display: flex; gap: 0.25rem; }
-  .toolbar { margin: 0.5rem 0; }
+  .tabs { display: flex; gap: 0.25rem; }
   button { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.7rem; cursor: pointer; color: var(--fg); }
   button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -330,9 +449,7 @@
   .ok { color: var(--fg); font-size: 0.9rem; }
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1.2rem; padding: 0; margin: 0.4rem 0; font-size: 0.82rem; }
   .legend li { display: flex; align-items: center; gap: 0.4rem; }
-  .scroller { overflow: auto; max-height: 72vh; border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); background: var(--bg); }
-  svg { display: block; }
-  .person { cursor: pointer; }
+  .person { cursor: grab; }
   .person:focus-visible { outline: none; }
   .person:focus-visible .card { stroke: var(--fg) !important; stroke-width: 4 !important; }
   .person:hover .card { stroke: var(--accent) !important; }

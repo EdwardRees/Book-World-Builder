@@ -1,0 +1,207 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushSync, mount, tick, unmount } from 'svelte';
+import type { Graph, NodePosition } from '$lib/types';
+
+let saved: NodePosition[];
+const api = vi.hoisted(() => ({
+  listWorldChapters: vi.fn(async () => []),
+  getGraph: vi.fn(),
+  listViewLayout: vi.fn(),
+  saveViewLayout: vi.fn(async () => {}),
+  resetViewLayout: vi.fn(async () => 1)
+}));
+const goto = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('$lib/data', () => ({ data: api }));
+vi.mock('$app/navigation', () => ({ goto }));
+vi.mock('$lib/stores/manuscript.svelte', () => ({ manuscript: { book: { world_id: 'w' } } }));
+vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+import Page from './+page.svelte';
+
+const graph: Graph = {
+  nodes: [
+    { id: 'a', name: 'Mira', type: 'character', degree: 1 },
+    { id: 'b', name: 'Tobias', type: 'character', degree: 1 }
+  ],
+  edges: [{ id: 'e1', source: 'relationship', from: 'a', to: 'b', kind: 'ally', label: null, directional: false, start_chapter_id: null, end_chapter_id: null }]
+};
+
+let app: ReturnType<typeof mount> | undefined;
+beforeEach(() => {
+  vi.useFakeTimers();
+  saved = [];
+  for (const f of Object.values(api)) f.mockClear();
+  goto.mockClear();
+  api.getGraph.mockImplementation(async () => structuredClone(graph));
+  api.listViewLayout.mockImplementation(async () => structuredClone(saved));
+});
+afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; vi.useRealTimers(); });
+
+const settle = async () => { for (let i = 0; i < 8; i++) { await vi.advanceTimersByTimeAsync(0); await tick(); } flushSync(); };
+const node = (id: string) => document.querySelector<SVGGElement>(`[data-node="${id}"]`)!;
+const at = (id: string): [number, number] => {
+  const m = node(id).getAttribute('transform')!.match(/translate\(([-\d.e]+),([-\d.e]+)\)/)!;
+  return [Number(m[1]), Number(m[2])];
+};
+const key = (t: Element, k: string, init: KeyboardEventInit = {}) => { t.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init })); flushSync(); };
+const pointer = (t: Element, type: string, x: number, y: number) => { t.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true, cancelable: true })); flushSync(); };
+const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent!.trim().startsWith(text))!;
+const live = () => document.querySelector('.moves')!.textContent;
+
+async function open() {
+  app = mount(Page, { target: document.body });
+  await settle();
+}
+
+describe('graph page: moving nodes', () => {
+  it('draws the nodes and lets the saved pins decide where pinned ones go', async () => {
+    saved = [{ node_key: 'a', x: 123, y: 234 }];
+    await open();
+    expect(at('a')).toEqual([123, 234]);
+    expect(node('a').getAttribute('aria-label')).toContain('pinned in place');
+    expect(node('b').getAttribute('aria-label')).not.toContain('pinned');
+    expect(api.listViewLayout).toHaveBeenCalledWith('w', 'graph');
+  });
+
+  it('arrow keys move the focused node, Shift moves it further, and the move is announced', async () => {
+    await open();
+    const [x0, y0] = at('a');
+    node('a').focus();
+    key(node('a'), 'ArrowRight');
+    expect(at('a')).toEqual([x0 + 10, y0]);
+    key(node('a'), 'ArrowDown', { shiftKey: true });
+    key(node('a'), 'ArrowLeft', { shiftKey: true });
+    key(node('a'), 'ArrowUp');
+    expect(at('a')).toEqual([x0 - 40, y0 + 40]);
+    expect(live()).toBe(`Mira moved to ${Math.round(x0 - 40)}, ${Math.round(y0 + 40)}`);
+    expect(node('a').getAttribute('aria-label')).toContain('pinned in place');
+  });
+
+  it('a moved edge follows the node', async () => {
+    await open();
+    const before = document.querySelector('.edge path')!.getAttribute('d');
+    key(node('a'), 'ArrowRight', { shiftKey: true });
+    expect(document.querySelector('.edge path')!.getAttribute('d')).not.toBe(before);
+  });
+
+  it('batches the saves into one call after a pause', async () => {
+    await open();
+    const [x0, y0] = at('a');
+    key(node('a'), 'ArrowRight');
+    key(node('a'), 'ArrowRight');
+    expect(api.saveViewLayout).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(api.saveViewLayout).toHaveBeenCalledTimes(1);
+    expect(api.saveViewLayout).toHaveBeenCalledWith('w', 'graph', [{ node_key: 'a', x: x0 + 20, y: y0 }]);
+  });
+
+  it('flushes a pending save when the page is left', async () => {
+    await open();
+    const [x0, y0] = at('b');
+    key(node('b'), 'ArrowLeft', { shiftKey: true });
+    unmount(app!); app = undefined;
+    await settle();
+    expect(api.saveViewLayout).toHaveBeenCalledWith('w', 'graph', [{ node_key: 'b', x: x0 - 50, y: y0 }]);
+  });
+
+  it('dragging with the pointer pins the node where it is dropped and saves at once', async () => {
+    await open();
+    const [x0, y0] = at('a');
+    pointer(node('a'), 'pointerdown', 100, 100);
+    pointer(node('a'), 'pointermove', 160, 130);
+    const [x1, y1] = at('a');
+    expect(x1).toBeGreaterThan(x0);
+    expect(y1).toBeGreaterThan(y0);
+    expect(api.saveViewLayout).not.toHaveBeenCalled(); // not while still dragging
+    pointer(node('a'), 'pointerup', 160, 130);
+    await settle();
+    expect(api.saveViewLayout).toHaveBeenCalledTimes(1);
+    expect(api.saveViewLayout).toHaveBeenCalledWith('w', 'graph', [{ node_key: 'a', x: x1, y: y1 }]);
+    expect(goto).not.toHaveBeenCalled(); // a drag is not a click
+    expect(node('a').getAttribute('aria-label')).toContain('pinned in place');
+    expect(live()).toContain('Mira moved to');
+  });
+
+  it('a click without movement opens the entry, and so does Enter', async () => {
+    await open();
+    pointer(node('a'), 'pointerdown', 10, 10);
+    pointer(node('a'), 'pointerup', 10, 10);
+    expect(goto).toHaveBeenCalledWith('/world?entry=a');
+    key(node('b'), 'Enter');
+    expect(goto).toHaveBeenCalledWith('/world?entry=b');
+    expect(api.saveViewLayout).not.toHaveBeenCalled();
+  });
+
+  it('Esc leaves the node for the canvas', async () => {
+    await open();
+    node('a').focus();
+    key(node('a'), 'Escape');
+    expect(document.activeElement).toBe(document.querySelector('[role=application]'));
+  });
+
+  it('release pins restores the automatic layout and deletes the saved rows', async () => {
+    await open();
+    const auto = at('a');
+    expect(button('Release pins').hasAttribute('disabled')).toBe(true);
+    key(node('a'), 'ArrowRight', { shiftKey: true });
+    key(node('a'), 'ArrowDown', { shiftKey: true });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(at('a')).not.toEqual(auto);
+    expect(button('Release pins').textContent).toContain('(1)');
+    button('Release pins').click();
+    await settle();
+    expect(api.resetViewLayout).toHaveBeenCalledWith('w', 'graph');
+    expect(at('a')).toEqual(auto);
+    expect(button('Release pins').hasAttribute('disabled')).toBe(true);
+    expect(node('a').getAttribute('aria-label')).not.toContain('pinned');
+    expect(live()).toContain('Released 1 pinned entry');
+  });
+
+  it('a move still waiting to be saved is dropped by release pins instead of coming back', async () => {
+    await open();
+    key(node('a'), 'ArrowRight');
+    button('Release pins').click();
+    await settle();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(api.saveViewLayout).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed save and retries it', async () => {
+    api.saveViewLayout.mockRejectedValueOnce(new Error('disk full'));
+    await open();
+    const [x0, y0] = at('a');
+    key(node('a'), 'ArrowRight');
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(document.querySelector('[role=alert]')!.textContent).toContain('disk full');
+    key(node('a'), 'ArrowRight');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(api.saveViewLayout).toHaveBeenLastCalledWith('w', 'graph', [{ node_key: 'a', x: x0 + 20, y: y0 }]);
+  });
+});
+
+describe('graph page: zoom and the list alternative', () => {
+  it('zoom buttons and keys change the zoom', async () => {
+    await open();
+    const zoomText = () => document.querySelector<HTMLButtonElement>('button[aria-label^="Reset zoom"]')!.textContent;
+    const z0 = Number.parseInt(zoomText()!);
+    button('+').click();
+    flushSync();
+    expect(Number.parseInt(zoomText()!)).toBeGreaterThan(z0);
+    const stage = document.querySelector<HTMLElement>('[role=application]')!;
+    key(stage, '0');
+    expect(zoomText()).toBe('100%');
+    key(stage, '-');
+    expect(Number.parseInt(zoomText()!)).toBeLessThan(100);
+  });
+
+  it('the list view still shows the connections and nodes can be opened from it', async () => {
+    await open();
+    button('List').click();
+    flushSync();
+    expect(document.querySelector('table')!.textContent).toContain('Mira');
+    expect(document.querySelector('[data-node]')).toBeNull();
+    [...document.querySelectorAll('table button')].find((b) => b.textContent === 'Mira')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(goto).toHaveBeenCalledWith('/world?entry=a');
+  });
+});
