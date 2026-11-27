@@ -905,6 +905,24 @@ pub fn export_docx_cmd(
     db.with(|c| crate::export::export_docx_to_file(c, &dir.0, &book_id, std::path::Path::new(&dest_path), &options))
 }
 
+/// Writes the book (or the chosen chapters) as an EPUB 3 file at `dest_path` (same path checks and alt-text gate as DOCX).
+#[tauri::command]
+pub fn export_epub_cmd(
+    db: State<Db>,
+    dir: State<AppDir>,
+    book_id: String,
+    dest_path: String,
+    options: crate::export::EpubOptions,
+) -> DbResult<crate::export::ExportResult> {
+    db.with(|c| crate::export::export_epub_to_file(c, &dir.0, &book_id, std::path::Path::new(&dest_path), &options))
+}
+
+/// The EPUB's pages (HTML fragments) and stylesheet for the in-app e-reader preview. Writes nothing.
+#[tauri::command]
+pub fn epub_preview_cmd(db: State<Db>, dir: State<AppDir>, book_id: String, chapter_ids: Option<Vec<String>>) -> DbResult<crate::export::epub::Preview> {
+    db.with(|c| crate::export::epub_preview(c, &dir.0, &book_id, chapter_ids.as_deref()))
+}
+
 // ---------------------------------------------------------------
 // Backup and restore
 // ---------------------------------------------------------------

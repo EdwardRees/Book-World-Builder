@@ -28,6 +28,9 @@ describe('Tauri command registration', () => {
   it('includes the book layout (style settings) commands', () => {
     for (const n of ['get_book_layout_cmd', 'update_book_layout_cmd', 'reset_book_layout_cmd']) expect(registered.has(n)).toBe(true);
   });
+  it('includes the export commands', () => {
+    for (const n of ['export_docx_cmd', 'export_epub_cmd', 'epub_preview_cmd']) expect(registered.has(n)).toBe(true);
+  });
   it('includes the timeline commands', () => {
     for (const n of ['list_calendars_cmd', 'list_timeline_cmd', 'set_life_dates_cmd', 'entry_age_cmd']) expect(registered.has(n)).toBe(true);
   });

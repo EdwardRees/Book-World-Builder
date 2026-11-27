@@ -174,6 +174,8 @@ export const tauriAdapter: DataAdapter = {
   entryAge: (entryId, asOf, calendarId = null) => invoke('entry_age_cmd', { entryId, asOf, calendarId }),
 
   exportDocx: (bookId, destPath, options) => invoke('export_docx_cmd', { bookId, destPath, options }),
+  exportEpub: (bookId, destPath, options) => invoke('export_epub_cmd', { bookId, destPath, options }),
+  epubPreview: (bookId, chapterIds) => invoke('epub_preview_cmd', { bookId, chapterIds }),
 
   backupStatus: () => invoke('backup_status_cmd'),
   createBackup: (destPath) => invoke('create_backup_cmd', { destPath }),

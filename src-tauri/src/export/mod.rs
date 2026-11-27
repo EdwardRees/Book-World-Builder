@@ -3,6 +3,7 @@
 //! atomic file write.
 
 pub mod docx;
+pub mod epub;
 pub mod style;
 pub mod styles;
 
@@ -271,6 +272,52 @@ pub fn export_docx_to_file(conn: &Connection, data_dir: &Path, book_id: &str, de
         missing_alt: missing,
         warnings,
     })
+}
+
+/// Options for the EPUB export. The book style always applies (its defaults when none was saved).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct EpubOptions {
+    /// `None` exports the whole book; otherwise only these chapters, in book order.
+    pub chapter_ids: Option<Vec<String>>,
+    pub allow_missing_alt: bool,
+}
+
+pub fn export_epub_bytes(conn: &Connection, data_dir: &Path, book_id: &str, opts: &EpubOptions) -> DbResult<epub::Built> {
+    let book = load_book(conn, book_id, true)?;
+    let chapters = load_chapters(conn, book_id, opts.chapter_ids.as_deref())?;
+    let mut images = DbImages::new(conn, data_dir);
+    let modified = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    epub::build(&book, &chapters, &epub::identifier_for(book_id), &modified, &mut images)
+}
+
+/// Like `export_docx_to_file`: validates the path (absolute, `.epub`, existing folder, no `..`), applies the alt-text
+/// gate, builds in memory and writes atomically.
+pub fn export_epub_to_file(conn: &Connection, data_dir: &Path, book_id: &str, dest: &Path, opts: &EpubOptions) -> DbResult<ExportResult> {
+    check_dest_ext(dest, "epub")?;
+    let chapters = load_chapters(conn, book_id, opts.chapter_ids.as_deref())?;
+    let missing: Vec<MissingAlt> = images_missing_alt(conn, book_id)?
+        .into_iter()
+        .filter(|m| chapters.iter().any(|c| c.id == m.chapter_id))
+        .collect();
+    if !missing.is_empty() && !opts.allow_missing_alt {
+        return Ok(ExportResult { saved: false, chapters: chapters.len(), missing_alt: missing, ..Default::default() });
+    }
+    let built = export_epub_bytes(conn, data_dir, book_id, opts)?;
+    write_atomic(dest, &built.bytes)?;
+    let mut warnings = built.warnings;
+    if !missing.is_empty() {
+        warnings.push(format!("{} image group(s) were exported without alt text.", missing.len()));
+    }
+    Ok(ExportResult { saved: true, path: Some(dest.to_string_lossy().into_owned()), bytes: built.bytes.len() as u64, chapters: chapters.len(), missing_alt: missing, warnings })
+}
+
+/// The pages and stylesheet the e-reader preview shows (the same ones `export_epub_bytes` packs).
+pub fn epub_preview(conn: &Connection, data_dir: &Path, book_id: &str, chapter_ids: Option<&[String]>) -> DbResult<epub::Preview> {
+    let book = load_book(conn, book_id, true)?;
+    let chapters = load_chapters(conn, book_id, chapter_ids)?;
+    let mut images = DbImages::new(conn, data_dir);
+    epub::preview(&book, &chapters, &mut images)
 }
 
 #[cfg(test)]

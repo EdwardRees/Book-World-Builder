@@ -5,11 +5,15 @@
   import { data } from '$lib/data';
   import { manuscript, chapterLabel } from '$lib/stores/manuscript.svelte';
   import { chapterRefLabel } from '$lib/world';
-  import type { ExportOptions, ExportResult, MissingAlt } from '$lib/types';
+  import EReaderPreview from '$lib/components/EReaderPreview.svelte';
+  import type { EpubOptions, EpubPreview, ExportOptions, ExportResult, MissingAlt } from '$lib/types';
 
   const chapters = $derived(manuscript.chapters);
   let selected = $state<string[]>([]);
   let seededFor = '';
+  let format = $state<'docx' | 'epub'>('docx');
+  let preview = $state<EpubPreview | null>(null);
+  let previewBusy = $state(false);
   let titlePage = $state(true);
   let toc = $state(false);
   let layout = $state<'manuscript' | 'clean' | 'book'>('manuscript');
@@ -79,8 +83,30 @@
 
   function fileName(): string {
     const base = (manuscript.book?.title ?? 'book').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
-    return `${base || 'book'}.docx`;
+    return `${base || 'book'}.${format}`;
   }
+
+  async function showPreview() {
+    const book = manuscript.book;
+    if (!book) return;
+    error = null;
+    previewBusy = true;
+    try {
+      await manuscript.flush();
+      preview = await data.epubPreview(book.book_id, allSelected ? null : selected);
+    } catch (e) {
+      error = String(e);
+    } finally {
+      previewBusy = false;
+    }
+  }
+  // A preview of other chapters (or another book, or the other format) would mislead; drop it.
+  $effect(() => {
+    void selected;
+    void format;
+    void manuscript.book?.book_id;
+    untrack(() => (preview = null));
+  });
 
   async function doExport() {
     const book = manuscript.book;
@@ -90,14 +116,19 @@
     busy = true;
     try {
       await manuscript.flush(); // autosave is debounced; export what is on screen
-      let dest = await save({ defaultPath: fileName(), filters: [{ name: 'Word document', extensions: ['docx'] }] });
+      const filter = format === 'epub' ? { name: 'EPUB book', extensions: ['epub'] } : { name: 'Word document', extensions: ['docx'] };
+      let dest = await save({ defaultPath: fileName(), filters: [filter] });
       if (!dest) return;
-      if (!dest.toLowerCase().endsWith('.docx')) dest += '.docx';
-      const options: ExportOptions = {
-        chapter_ids: allSelected ? null : selected,
-        title_page: titlePage, toc, layout, notes, allow_missing_alt: allowMissingAlt
-      };
-      const r = await data.exportDocx(book.book_id, dest, options);
+      if (!dest.toLowerCase().endsWith(`.${format}`)) dest += `.${format}`;
+      const chapter_ids = allSelected ? null : selected;
+      let r: ExportResult;
+      if (format === 'epub') {
+        const options: EpubOptions = { chapter_ids, allow_missing_alt: allowMissingAlt };
+        r = await data.exportEpub(book.book_id, dest, options);
+      } else {
+        const options: ExportOptions = { chapter_ids, title_page: titlePage, toc, layout, notes, allow_missing_alt: allowMissingAlt };
+        r = await data.exportDocx(book.book_id, dest, options);
+      }
       if (r.saved) result = r;
       else {
         // Alt text was fixed or broken between the page check and the save; show the current list.
@@ -113,10 +144,21 @@
 </script>
 
 <main>
-  <h1>Export to Word</h1>
+  <h1>Export</h1>
   {#if manuscript.book}<p class="lead">Exporting <strong>{manuscript.book.title}</strong> only. Switch books from the header to export another.</p>{/if}
-  <p class="lead">Write the book as a Word (.docx) file. Chapter headings use real Heading 1 styles and each chapter
-    starts on a new page. Mentions, highlights and other app-only marks are never written.</p>
+  <fieldset class="format">
+    <legend>Format</legend>
+    <label class="inline"><input type="radio" name="format" value="docx" bind:group={format} /> Word (.docx)</label>
+    <label class="inline"><input type="radio" name="format" value="epub" bind:group={format} /> EPUB e-book (.epub)</label>
+  </fieldset>
+  {#if format === 'docx'}
+    <p class="lead">Write the book as a Word (.docx) file. Chapter headings use real Heading 1 styles and each chapter
+      starts on a new page. Mentions, highlights and other app-only marks are never written.</p>
+  {:else}
+    <p class="lead">Write the book as a reflowable EPUB 3 file. It uses this book’s <a href="/export/style">Book style</a>
+      (font, paragraph style, scene-break symbol, chapter headings, title page, front and back matter); page size and
+      margins do not apply to e-readers. Each chapter is its own file, with a table of contents. Author notes are left out.</p>
+  {/if}
 
   <div aria-live="polite">
     {#if error}<p class="err" role="alert">{error}</p>{/if}
@@ -152,6 +194,7 @@
       {/if}
     </fieldset>
 
+    {#if format === 'docx'}
     <fieldset>
       <legend>Front of the book</legend>
       {#if layout === 'book'}
@@ -182,6 +225,7 @@
       <label class="inline"><input type="radio" name="notes" value="comments" bind:group={notes} />
         Add each chapter’s notes as a Word comment on its heading</label>
     </fieldset>
+    {/if}
 
     {#if missing.length}
       <section class="warn" aria-labelledby="alt-h">
@@ -203,6 +247,11 @@
       <button class="primary" type="submit" disabled={cannotExport} aria-describedby="export-help">
         {busy ? 'Exporting…' : 'Export…'}
       </button>
+      {#if format === 'epub'}
+        <button type="button" onclick={() => void showPreview()} disabled={previewBusy || selected.length === 0}>
+          {previewBusy ? 'Building preview…' : 'Preview in e-reader'}
+        </button>
+      {/if}
       <span id="export-help" class="muted">
         {#if selected.length === 0}Select at least one chapter.
         {:else if blockedByAlt}Add alt text to the images listed above, or choose “Export anyway”.
@@ -210,6 +259,13 @@
       </span>
     </div>
   </form>
+
+  {#if format === 'epub' && preview}
+    <section aria-labelledby="preview-h" class="previewbox">
+      <h2 id="preview-h">E-reader preview</h2>
+      <EReaderPreview pages={preview.pages} css={preview.css} />
+    </section>
+  {/if}
 </main>
 
 <style>
@@ -235,4 +291,5 @@
   .ok { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 0.5rem 0.9rem; margin: 0.6rem 0; }
   .ok ul { margin: 0.2rem 0 0; }
   code { word-break: break-all; }
+  .previewbox { margin-top: 1.5rem; }
 </style>

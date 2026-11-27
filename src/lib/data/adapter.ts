@@ -15,7 +15,7 @@ import type {
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
   AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
-  Asset, AssetUsage, ThemeList, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, EpubOptions, EpubPreview, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -310,6 +310,10 @@ export interface DataAdapter {
    * Resolves with saved: false (and writes nothing) while images lack alt text, unless allow_missing_alt is set.
    */
   exportDocx(bookId: string, destPath: string, options: ExportOptions): Promise<ExportResult>;
+  /** Writes the book as an EPUB 3 file (the book style always applies). Same path and alt-text rules as exportDocx. */
+  exportEpub(bookId: string, destPath: string, options: EpubOptions): Promise<ExportResult>;
+  /** The EPUB's pages and stylesheet for the in-app e-reader preview. Writes nothing. Null chapter ids means all. */
+  epubPreview(bookId: string, chapterIds: string[] | null): Promise<EpubPreview>;
 
   // ---- Backup and restore ----
   /** Last backup times and the automatic/pre-restore backups in the app's backups folder (newest first). */

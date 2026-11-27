@@ -191,6 +191,8 @@ pub fn run() {
             list_themes_cmd,
             open_themes_folder_cmd,
             export_docx_cmd,
+            export_epub_cmd,
+            epub_preview_cmd,
             backup_status_cmd,
             create_backup_cmd,
             inspect_backup_cmd,
