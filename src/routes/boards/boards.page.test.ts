@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
-import type { BoardDetail, BoardItem, BoardItemInput } from '$lib/types';
+import type { BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardLinkRestore } from '$lib/types';
 
 const mk = (id: string, over: Partial<BoardItem> = {}): BoardItem => ({
   id, board_id: 'b1', kind: 'note', x: 0, y: 0, width: 200, height: 160, z: 0, text: id, color: 'yellow', entry_id: null, entry_name: null,
@@ -17,9 +17,13 @@ const api = vi.hoisted(() => ({
   deleteBoard: vi.fn(async () => {}),
   createBoardItem: vi.fn(async (_b: string, input: BoardItemInput) => mk('new', { kind: input.kind, x: input.x, y: input.y, entry_id: input.entry_id ?? null, entry_name: input.entry_id ? 'Aria' : null, entry_slug: input.entry_id ? 'aria' : null, entry_type: input.entry_id ? 'character' : null, z: 5 })),
   updateBoardItem: vi.fn(async () => mk('a')),
-  moveBoardItems: vi.fn(async () => {}),
+  moveBoardItems: vi.fn(async (_b: string, _moves: unknown[]) => {}),
   deleteBoardItem: vi.fn(async () => {}),
   deleteBoardItems: vi.fn(async () => {}),
+  restoreBoardItems: vi.fn(async (b: string, items: BoardItemRestore[], links: BoardLinkRestore[]) => ({
+    items: items.map((i) => mk(i.id, { ...i, entry_name: i.entry_id ? 'Aria' : null, entry_slug: i.entry_id ? 'aria' : null, entry_type: i.entry_id ? ('character' as const) : null })),
+    links: links.map((l) => ({ ...l, board_id: b }))
+  })),
   createBoardLink: vi.fn(async (b: string, from: string, to: string, label: string | null) => ({ id: 'ln', board_id: b, from_item_id: from, to_item_id: to, label })),
   updateBoardLink: vi.fn(),
   deleteBoardLink: vi.fn(async () => {}),
@@ -265,6 +269,264 @@ describe('boards page', () => {
       button('Yes, delete').click();
       await settle();
       expect(document.querySelector('.inspector h2')!.textContent).toBe('Selected item');
+    });
+  });
+
+  describe('undo and redo', () => {
+    const ctrl = (k: string, init: KeyboardEventInit = {}, target: Element = document.body) => {
+      const ev = new KeyboardEvent('keydown', { key: k, ctrlKey: true, bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(ev);
+      flushSync();
+      return ev;
+    };
+    const live = () => document.querySelector('[aria-live=polite]')!.textContent;
+    const undoBtn = () => button('Undo') as HTMLButtonElement;
+    const redoBtn = () => button('Redo') as HTMLButtonElement;
+    const sent = () => api.moveBoardItems.mock.calls.map((c) => c[1]);
+
+    it('starts with nothing to undo or redo', async () => {
+      await open();
+      expect([undoBtn().disabled, redoBtn().disabled]).toEqual([true, true]);
+      ctrl('z');
+      await settle();
+      expect(live()).toBe('Nothing to undo.');
+    });
+
+    it('a run of arrow-key nudges is one undo step, and redo puts it back', async () => {
+      await open();
+      item('a').focus();
+      await settle();
+      key(item('a'), 'ArrowRight');
+      key(item('a'), 'ArrowRight');
+      key(item('a'), 'ArrowDown', { shiftKey: true });
+      expect([undoBtn().disabled, undoBtn().title]).toEqual([false, 'Undo Move Alpha (Ctrl/Cmd+Z)']);
+      ctrl('z');
+      await settle();
+      expect([item('a').style.left, item('a').style.top]).toEqual(['0px', '0px']);
+      expect(live()).toBe('Undid: Move Alpha.');
+      expect([undoBtn().disabled, redoBtn().disabled]).toEqual([true, false]);
+      ctrl('z', { shiftKey: true });
+      await settle();
+      expect([item('a').style.left, item('a').style.top]).toEqual(['20px', '50px']);
+      expect(live()).toBe('Redid: Move Alpha.');
+      ctrl('z');
+      await settle();
+      ctrl('y');
+      await settle();
+      expect([item('a').style.left, item('a').style.top]).toEqual(['20px', '50px']);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(sent().at(-1)).toEqual([{ id: 'a', x: 20, y: 50 }]);
+    });
+
+    it('a pause between nudges makes separate steps', async () => {
+      await open();
+      item('a').focus();
+      await settle();
+      key(item('a'), 'ArrowRight');
+      await vi.advanceTimersByTimeAsync(1000);
+      key(item('a'), 'ArrowRight');
+      ctrl('z');
+      await settle();
+      expect(item('a').style.left).toBe('10px');
+      ctrl('z');
+      await settle();
+      expect(item('a').style.left).toBe('0px');
+    });
+
+    it('undoes a resize, including a size that was only queued', async () => {
+      await open();
+      item('a').focus();
+      await settle();
+      key(item('a'), 'ArrowRight', { altKey: true });
+      key(item('a'), 'ArrowRight', { altKey: true });
+      expect(item('a').style.width).toBe('220px');
+      ctrl('z');
+      await settle();
+      expect(item('a').style.width).toBe('200px');
+      expect(live()).toBe('Undid: Resize Alpha.');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(sent().at(-1)).toEqual([{ id: 'a', x: 0, y: 0, width: 200, height: 160 }]);
+    });
+
+    it('undoes a group move as one step', async () => {
+      await open();
+      ctrl('a');
+      item('a').focus();
+      await settle();
+      key(item('a'), 'ArrowRight', { shiftKey: true });
+      key(item('a'), 'ArrowRight', { shiftKey: true });
+      expect(item('b').style.left).toBe('500px');
+      ctrl('z');
+      await settle();
+      expect([item('a').style.left, item('b').style.left]).toEqual(['0px', '400px']);
+      expect(live()).toBe('Undid: Move 2 items.');
+    });
+
+    it('undoes and redoes a colour change on several items', async () => {
+      await open();
+      ctrl('a');
+      const sel = field('Colour for all');
+      sel.value = 'blue';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      flushSync();
+      ctrl('z');
+      await settle();
+      expect(item('a').style.getPropertyValue('--fill')).toBe('#fff3a8');
+      expect(item('b').style.getPropertyValue('--fill')).toBe('#fff3a8');
+      await vi.advanceTimersByTimeAsync(600);
+      expect(api.updateBoardItem).toHaveBeenCalledWith('a', { color: 'yellow' });
+      ctrl('y');
+      await settle();
+      expect(item('b').style.getPropertyValue('--fill')).toBe('#cfe3fa');
+    });
+
+    it('typing in the text field is one step; Ctrl+Z inside the field is left to the field', async () => {
+      await open();
+      item('a').focus();
+      await settle();
+      const ta = field('Text') as unknown as HTMLTextAreaElement;
+      for (const t of ['A', 'Al', 'Alp']) { ta.value = t; ta.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); }
+      expect(item('a').textContent).toContain('Alp');
+      const inField = ctrl('z', {}, ta);
+      expect(inField.defaultPrevented).toBe(false);
+      expect(item('a').textContent).toContain('Alp');
+      undoBtn().click();
+      await settle();
+      expect(item('a').textContent).toContain('Alpha');
+      expect(live()).toBe('Undid: Edit text.');
+    });
+
+    it('undoes a delete by restoring the items and their connectors with the same ids and positions', async () => {
+      detail.items = [mk('a', { text: 'Alpha', x: 7, y: 9, width: 321, height: 99, z: 4, color: null }), mk('b', { text: 'Beta', x: 400 })];
+      detail.links = [{ id: 'l', board_id: 'b1', from_item_id: 'a', to_item_id: 'b', label: 'rivals' }];
+      await open();
+      item('a').focus();
+      await settle();
+      key(item('a'), 'Delete');
+      await settle();
+      button('Yes, delete').click();
+      await settle();
+      expect(item('a')).toBeNull();
+      expect(document.querySelectorAll('svg.links line')).toHaveLength(0);
+      ctrl('z');
+      await settle();
+      expect(api.restoreBoardItems).toHaveBeenCalledTimes(1);
+      const [boardId, items, links] = api.restoreBoardItems.mock.calls[0];
+      expect(boardId).toBe('b1');
+      expect(items).toEqual([{ id: 'a', kind: 'note', x: 7, y: 9, width: 321, height: 99, z: 4, text: 'Alpha', color: null, entry_id: null, asset_id: null }]);
+      expect(links).toEqual([{ id: 'l', from_item_id: 'a', to_item_id: 'b', label: 'rivals' }]);
+      expect(item('a').style.left).toBe('7px');
+      expect(document.querySelectorAll('svg.links line')).toHaveLength(1);
+      expect(live()).toBe('Undid: Delete Alpha.');
+      ctrl('y');
+      await settle();
+      expect(api.deleteBoardItem).toHaveBeenCalledTimes(2);
+      expect(item('a')).toBeNull();
+    });
+
+    it('undoes a group delete in one restore call', async () => {
+      await open();
+      ctrl('a');
+      key(item('a'), 'Delete');
+      await settle();
+      button('Yes, delete').click();
+      await settle();
+      ctrl('z');
+      await settle();
+      expect(api.restoreBoardItems.mock.calls[0][1].map((i) => i.id)).toEqual(['a', 'b']);
+      expect(item('a') && item('b')).toBeTruthy();
+    });
+
+    it('undoes adding a note by deleting it, and redo restores the same item', async () => {
+      await open();
+      button('Add note').click();
+      await settle();
+      expect(live()).toBe('Added note.');
+      ctrl('z');
+      await settle();
+      expect(api.deleteBoardItem).toHaveBeenCalledWith('new');
+      expect(item('new')).toBeNull();
+      ctrl('z', { shiftKey: true });
+      await settle();
+      expect(api.restoreBoardItems.mock.calls[0][1][0]).toMatchObject({ id: 'new', kind: 'note' });
+      expect(item('new')).toBeTruthy();
+    });
+
+    it('undoes connecting and disconnecting', async () => {
+      await open();
+      item('a').focus();
+      await settle();
+      const sel = field('Connect to');
+      sel.value = 'b';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      flushSync();
+      button('Connect').click();
+      await settle();
+      expect(document.querySelectorAll('svg.links line')).toHaveLength(1);
+      ctrl('z');
+      await settle();
+      expect(api.deleteBoardLink).toHaveBeenCalledWith('ln');
+      expect(document.querySelectorAll('svg.links line')).toHaveLength(0);
+      ctrl('y');
+      await settle();
+      expect(api.restoreBoardItems).toHaveBeenCalledWith('b1', [], [{ id: 'ln', from_item_id: 'a', to_item_id: 'b', label: null }]);
+      expect(document.querySelectorAll('svg.links line')).toHaveLength(1);
+    });
+
+    it('a failed undo shows the error and keeps the step so it can be tried again', async () => {
+      await open();
+      item('a').focus();
+      await settle();
+      key(item('a'), 'Delete');
+      await settle();
+      button('Yes, delete').click();
+      await settle();
+      api.restoreBoardItems.mockRejectedValueOnce(new Error('The entry is gone'));
+      undoBtn().click();
+      await settle();
+      expect(document.querySelector('[role=alert]')!.textContent).toContain('The entry is gone');
+      expect(item('a')).toBeNull();
+      expect(undoBtn().disabled).toBe(false);
+      undoBtn().click();
+      await settle();
+      expect(item('a')).toBeTruthy();
+    });
+
+    it('a new change after an undo drops what could be redone', async () => {
+      await open();
+      item('a').focus();
+      await settle();
+      key(item('a'), 'ArrowRight');
+      ctrl('z');
+      await settle();
+      expect(redoBtn().disabled).toBe(false);
+      key(item('a'), 'ArrowDown');
+      expect(redoBtn().disabled).toBe(true);
+    });
+
+    it('the stack is cleared when a board is opened', async () => {
+      await open();
+      item('a').focus();
+      await settle();
+      key(item('a'), 'ArrowRight');
+      expect(undoBtn().disabled).toBe(false);
+      (document.querySelector('.boards button') as HTMLButtonElement).click();
+      await settle();
+      expect(undoBtn().disabled).toBe(true);
+    });
+
+    it('a form edit is its own undo step', async () => {
+      await open();
+      item('a').focus();
+      await settle();
+      const x = field('X');
+      x.value = '55';
+      x.dispatchEvent(new Event('change', { bubbles: true }));
+      flushSync();
+      expect(item('a').style.left).toBe('55px');
+      ctrl('z');
+      await settle();
+      expect(item('a').style.left).toBe('0px');
     });
   });
 

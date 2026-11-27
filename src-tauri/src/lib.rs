@@ -160,6 +160,7 @@ pub fn run() {
             move_board_items_cmd,
             delete_board_item_cmd,
             delete_board_items_cmd,
+            restore_board_items_cmd,
             create_board_link_cmd,
             update_board_link_cmd,
             delete_board_link_cmd,

@@ -13,9 +13,11 @@
   import type { Debounced, View } from '$lib/boards';
   import { sizeSentence } from '$lib/boardResize';
   import type { Box } from '$lib/boardResize';
+  import { createHistory, invert, isNoop } from '$lib/boardHistory';
+  import type { BoardCommand, GeoBox, ItemPatch } from '$lib/boardHistory';
   import { allIds, countItems, pruneSelection, sameIds, selectionBounds } from '$lib/boardSelection';
   import { moveSentence } from '$lib/viewLayout';
-  import type { BoardColor, BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardSummary, EntrySummary } from '$lib/types';
+  import type { BoardColor, BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardSummary, EntrySummary } from '$lib/types';
 
   const worldId = $derived(manuscript.book?.world_id ?? null);
 
@@ -125,11 +127,79 @@
   }
   const selectAll = () => { if (detail) setSelection(allIds(detail.items)); };
 
+  // ---- undo and redo (per open board, in memory) ----
+  const history = createHistory();
+  let canUndo = $state(false);
+  let canRedo = $state(false);
+  let undoLabel = $state<string | null>(null);
+  let redoLabel = $state<string | null>(null);
+  let undoBusy = false;
+  let sealTimer: ReturnType<typeof setTimeout> | null = null;
+  const syncHistory = () => { canUndo = history.canUndo(); canRedo = history.canRedo(); undoLabel = history.undoLabel(); redoLabel = history.redoLabel(); };
+  /** After a pause in nudging or typing, the next change is a new undo step. */
+  function sealSoon(ms = 800) {
+    if (sealTimer) clearTimeout(sealTimer);
+    sealTimer = setTimeout(() => { sealTimer = null; history.seal(); }, ms);
+  }
+  function record(cmd: BoardCommand, opts: { coalesce?: boolean } = {}) {
+    if (isNoop(cmd)) return;
+    history.push(cmd, opts);
+    syncHistory();
+  }
+  function clearHistory() {
+    if (sealTimer) clearTimeout(sealTimer);
+    sealTimer = null;
+    history.clear();
+    syncHistory();
+  }
+  onDestroy(() => { if (sealTimer) clearTimeout(sealTimer); });
+
   // ---- geometry: moving and resizing ----
+  const geoFor = (ids: string[]): GeoBox[] => {
+    const byId = new Map(detail?.items.map((i) => [i.id, i]));
+    return ids.flatMap((id) => { const i = byId.get(id); return i ? [{ id, x: i.x, y: i.y, width: i.width, height: i.height }] : []; });
+  };
+
+  /**
+   * Puts items at these positions and sizes: shown at once and sent after a pause. A resize goes out with the position
+   * batch; the size fields (`sizeViaPatch`) send a changed size as an edit instead.
+   */
+  function setGeometry(boxes: GeoBox[], sizeViaPatch = false) {
+    if (!detail) return;
+    const cur = new Map(detail.items.map((i) => [i.id, i]));
+    patchLocalMany(new Map(boxes.map((b) => [b.id, { x: b.x, y: b.y, width: b.width, height: b.height }])));
+    for (const b of boxes) {
+      const c = cur.get(b.id);
+      if (!c) continue;
+      const sized = b.width !== c.width || b.height !== c.height;
+      if (sizeViaPatch) {
+        if (b.x !== c.x || b.y !== c.y) moves.set(b.id, b.x, b.y);
+        if (sized) {
+          patches.set(b.id, { ...patches.get(b.id), ...(b.width !== c.width ? { width: b.width } : {}), ...(b.height !== c.height ? { height: b.height } : {}) });
+          patchSaver.call();
+        }
+      } else if (sized) moves.set(b.id, b.x, b.y, b.width, b.height);
+      else moves.set(b.id, b.x, b.y);
+    }
+  }
+
+  /** Records a geometry change as an undo step (a drag, a nudge run or a resize is one step). */
+  function recordGeometry(before: GeoBox[], after: GeoBox[], via: 'pointer' | 'key' | 'form', commit: boolean) {
+    if (!before.length) return;
+    const resized = after.some((a, i) => a.width !== before[i].width || a.height !== before[i].height);
+    const first = detail?.items.find((i) => i.id === after[0].id);
+    const subject = after.length === 1 ? (first ? itemTitle(first) : 'item') : countItems(after.length);
+    record({ type: 'geometry', label: `${resized ? 'Resize' : 'Move'} ${subject}`, before, after }, { coalesce: via !== 'form' });
+    if (via === 'form' || commit) history.seal();
+    else if (via === 'key') sealSoon();
+  }
+
   function onmove(list: { id: string; x: number; y: number }[], commit: boolean, via: 'pointer' | 'key' | 'form') {
     if (!detail || !list.length) return;
-    patchLocalMany(new Map(list.map((m) => [m.id, { x: m.x, y: m.y }])));
-    for (const m of list) moves.set(m.id, m.x, m.y);
+    const before = geoFor(list.map((m) => m.id));
+    const after = before.map((b) => { const m = list.find((x) => x.id === b.id)!; return { ...b, x: m.x, y: m.y }; });
+    setGeometry(after);
+    recordGeometry(before, after, via, commit);
     if (commit) void flushAll();
     if (via === 'form' || (via === 'pointer' && !commit)) return;
     if (list.length === 1) {
@@ -143,8 +213,11 @@
 
   /** A resize (handle drag or Alt+arrow): applied at once, sent with the position batch after a pause. */
   function onresize(id: string, box: Box, commit: boolean, via: 'pointer' | 'key') {
-    patchLocal(id, box);
-    moves.set(id, box.x, box.y, box.width, box.height);
+    const before = geoFor([id]);
+    if (!before.length) return;
+    const after = [{ id, ...box }];
+    setGeometry(after);
+    recordGeometry(before, after, via, commit);
     if (commit) void flushAll();
     if (commit || via === 'key') {
       const it = detail?.items.find((i) => i.id === id);
@@ -152,24 +225,43 @@
     }
   }
 
-  /** Edits to one or more items (text, colour, stacking): applied at once, sent after a pause. */
-  function patchItems(ids: string[], patch: Omit<BoardItemUpdate, 'x' | 'y' | 'width' | 'height'>) {
-    if (!ids.length || !Object.keys(patch).length) return;
-    patchLocalMany(new Map(ids.map((id) => [id, patch as Partial<BoardItem>])));
-    for (const id of ids) patches.set(id, { ...patches.get(id), ...patch });
+  // ---- edits: text, colour, stacking ----
+  type EditPatch = Omit<ItemPatch, 'id'>;
+  /** Applies edits to items without recording them (also what undo and redo use). */
+  function applyPatches(list: ItemPatch[]) {
+    patchLocalMany(new Map(list.map(({ id, ...p }) => [id, p as Partial<BoardItem>])));
+    for (const { id, ...p } of list) patches.set(id, { ...patches.get(id), ...p });
     patchSaver.call();
+  }
+  /** Edits to one or more items, applied at once, sent after a pause, and recorded as one undo step. */
+  function patchItems(ids: string[], patch: EditPatch, label: string) {
+    if (!detail || !ids.length || !Object.keys(patch).length) return;
+    const keys = Object.keys(patch) as (keyof EditPatch)[];
+    const mine = detail.items.filter((i) => ids.includes(i.id));
+    const before = mine.map((i) => ({ id: i.id, ...Object.fromEntries(keys.map((k) => [k, i[k]])) }) as ItemPatch);
+    const after = mine.map((i) => ({ id: i.id, ...patch }) as ItemPatch);
+    applyPatches(after);
+    const typing = 'text' in patch;
+    record({ type: 'patch', label, before, after }, { coalesce: typing });
+    if (typing) sealSoon(1000); else history.seal();
   }
 
   function onupdate(patch: BoardItemUpdate) {
     if (!selected) return;
     const id = selected.id;
-    const { x, y, ...rest } = patch;
-    if (x !== undefined || y !== undefined) onmove([{ id, x: x ?? selected.x, y: y ?? selected.y }], false, 'form');
-    patchItems([id], rest);
+    const { x, y, width, height, ...rest } = patch;
+    if (x !== undefined || y !== undefined || width !== undefined || height !== undefined) {
+      const before = geoFor([id]);
+      const after = before.map((b) => ({ ...b, x: x ?? b.x, y: y ?? b.y, width: width ?? b.width, height: height ?? b.height }));
+      setGeometry(after, true);
+      recordGeometry(before, after, 'form', true);
+    }
+    const text = 'text' in rest, color = 'color' in rest, z = 'z' in rest;
+    if (text || color || z) patchItems([id], rest as EditPatch, text ? 'Edit text' : color ? 'Colour' : 'Bring to front');
   }
 
   function setColor(color: BoardColor | null) {
-    patchItems(selectedIds, { color });
+    patchItems(selectedIds, { color }, 'Colour');
     say(color ? `Colour set to ${color} for ${countItems(selectedIds.length)}.` : `Colour reset for ${countItems(selectedIds.length)}.`);
   }
 
@@ -203,6 +295,7 @@
       boardId = id;
       detail = d;
       selectedIds = [];
+      clearHistory();
       confirmItemDelete = false;
       confirmBoardDelete = false;
       renameValue = d.board.name;
@@ -248,6 +341,7 @@
     moves.cancel(); patchSaver.cancel(); viewSaver.cancel();
     if (await run(() => data.deleteBoard(board!.id)) === undefined && error) return;
     detail = null; boardId = null; selectedIds = []; confirmBoardDelete = false; loaded = false;
+    clearHistory();
     await run(refreshBoards);
     say(`Deleted board ${name}.`);
   }
@@ -261,6 +355,7 @@
     detail = { ...detail, items: [...detail.items, it] };
     void loadImages([it]);
     setSelection([it.id]);
+    record({ type: 'add', label: `Add ${it.kind === 'entry' ? `card for ${it.entry_name}` : it.kind}`, items: [it], links: [] });
     say(`Added ${it.kind === 'entry' ? `card for ${it.entry_name}` : it.kind}.`);
     void run(refreshBoards);
     await tick();
@@ -300,6 +395,7 @@
     const r = ids.length === 1 ? await run(() => data.deleteBoardItem(ids[0])) : await run(() => data.deleteBoardItems(detail!.board.id, ids));
     if (r === undefined && error) return;
     const set = new Set(ids);
+    const goneLinks = detail.links.filter((l) => set.has(l.from_item_id) || set.has(l.to_item_id));
     detail = {
       ...detail,
       items: detail.items.filter((i) => !set.has(i.id)),
@@ -307,7 +403,9 @@
     };
     selectedIds = [];
     confirmItemDelete = false;
-    say(gone.length === 1 ? `Deleted ${itemTitle(gone[0])}.` : `Deleted ${countItems(gone.length)}.`);
+    const what = gone.length === 1 ? itemTitle(gone[0]) : countItems(gone.length);
+    record({ type: 'remove', label: `Delete ${what}`, items: gone, links: goneLinks });
+    say(`Deleted ${what}.`);
     void run(refreshBoards);
     await tick();
     (document.querySelector('.viewport') as HTMLElement | null)?.focus();
@@ -320,20 +418,101 @@
     if (!l || !detail) return;
     detail = { ...detail, links: [...detail.links, l] };
     const to = detail.items.find((i) => i.id === toId);
+    record({ type: 'add', label: 'Connect', items: [], links: [l] });
     say(`Connected ${itemTitle(from)} to ${to ? itemTitle(to) : 'item'}.`);
     void run(refreshBoards);
   }
   async function disconnect(linkId: string) {
     if (!detail) return;
+    const gone = detail.links.find((l) => l.id === linkId);
     if (await run(() => data.deleteBoardLink(linkId)) === undefined && error) return;
     detail = { ...detail, links: detail.links.filter((l) => l.id !== linkId) };
+    if (gone) record({ type: 'remove', label: 'Remove connection', items: [], links: [gone] });
     say('Connection removed.');
     void run(refreshBoards);
   }
   async function relabel(linkId: string, label: string | null) {
+    const was = detail?.links.find((x) => x.id === linkId);
     const l = await run(() => data.updateBoardLink(linkId, label));
     if (l && detail) detail = { ...detail, links: detail.links.map((x) => (x.id === linkId ? l : x)) };
+    if (l && was) record({ type: 'linkpatch', label: 'Edit connection label', before: { id: linkId, label: was.label }, after: { id: linkId, label: l.label } });
   }
+
+  // ---- applying an undo step or its inverse ----
+  const asRestore = (i: BoardItem): BoardItemRestore => ({
+    id: i.id, kind: i.kind, x: i.x, y: i.y, width: i.width, height: i.height, z: i.z, text: i.text, color: i.color, entry_id: i.entry_id, asset_id: i.asset_id
+  });
+
+  /** Applies a command as it is written (undo applies the inverse). Returns false, with the error shown, when it could not be done. */
+  async function applyCommand(c: BoardCommand): Promise<boolean> {
+    if (!detail || !boardId) return false;
+    switch (c.type) {
+      case 'geometry':
+        setGeometry(c.after);
+        return true;
+      case 'patch':
+        applyPatches(c.after);
+        return true;
+      case 'linkpatch': {
+        const l = await run(() => data.updateBoardLink(c.after.id, c.after.label ?? null));
+        if (!l || !detail) return false;
+        detail = { ...detail, links: detail.links.map((x) => (x.id === l.id ? l : x)) };
+        return true;
+      }
+      case 'add': {
+        await flushAll();
+        const back = await run(() => data.restoreBoardItems(boardId!, c.items.map(asRestore), c.links.map((l) => ({ id: l.id, from_item_id: l.from_item_id, to_item_id: l.to_item_id, label: l.label }))));
+        if (!back || !detail) return false;
+        const ids = new Set([...back.items.map((i) => i.id)]), lids = new Set(back.links.map((l) => l.id));
+        detail = { ...detail, items: [...detail.items.filter((i) => !ids.has(i.id)), ...back.items], links: [...detail.links.filter((l) => !lids.has(l.id)), ...back.links] };
+        void loadImages(back.items);
+        return true;
+      }
+      case 'remove': {
+        for (const i of c.items) { moves.forget(i.id); patches.delete(i.id); }
+        await flushAll();
+        const ids = c.items.map((i) => i.id);
+        const set = new Set(ids);
+        let ok = true;
+        if (ids.length === 1) ok = (await run(() => data.deleteBoardItem(ids[0]))) !== undefined || !error;
+        else if (ids.length > 1) ok = (await run(() => data.deleteBoardItems(boardId!, ids))) !== undefined || !error;
+        if (!ok) return false;
+        for (const l of c.links) {
+          if (set.has(l.from_item_id) || set.has(l.to_item_id)) continue; // went with its item
+          if (await run(() => data.deleteBoardLink(l.id)) === undefined && error) return false;
+        }
+        if (!detail) return false;
+        const lids = new Set(c.links.map((l) => l.id));
+        detail = { ...detail, items: detail.items.filter((i) => !set.has(i.id)), links: detail.links.filter((l) => !lids.has(l.id) && !set.has(l.from_item_id) && !set.has(l.to_item_id)) };
+        confirmItemDelete = false;
+        return true;
+      }
+    }
+  }
+
+  async function stepHistory(direction: 'undo' | 'redo') {
+    if (undoBusy || !detail) return;
+    const cmd = direction === 'undo' ? history.undo() : history.redo();
+    syncHistory();
+    if (!cmd) { say(direction === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.'); return; }
+    undoBusy = true;
+    let ok = false;
+    try {
+      ok = await applyCommand(direction === 'undo' ? invert(cmd) : cmd);
+    } finally {
+      undoBusy = false;
+    }
+    if (!ok) {
+      // Leave the step where it was so the person can try again (the error says why it failed).
+      if (direction === 'undo') history.unundo(cmd); else history.unredo(cmd);
+      syncHistory();
+      return;
+    }
+    if (cmd.type === 'remove' || cmd.type === 'add') void run(refreshBoards);
+    say(`${direction === 'undo' ? 'Undid' : 'Redid'}: ${cmd.label}.`);
+  }
+  const undo = () => stepHistory('undo');
+  const redo = () => stepHistory('redo');
 
   // ---- view controls ----
   const zoomBy = (f: number) => { view = zoomAt(view, { width: stageW, height: stageH }, f); };
@@ -348,9 +527,13 @@
   });
 
   const inTextField = (t: EventTarget | null) => t instanceof Element && !!t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
+  /** Ctrl/Cmd+Z undo, Shift+Ctrl/Cmd+Z and Ctrl+Y redo, Ctrl/Cmd+A select all (a text field keeps its own shortcuts). */
   function windowKey(ev: KeyboardEvent) {
-    if (!detail || mode !== 'canvas' || inTextField(ev.target)) return;
-    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'a') { ev.preventDefault(); selectAll(); }
+    if (!detail || inTextField(ev.target) || !(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+    const k = ev.key.toLowerCase();
+    if (k === 'z') { ev.preventDefault(); void (ev.shiftKey ? redo() : undo()); }
+    else if (k === 'y' && !ev.shiftKey) { ev.preventDefault(); void redo(); }
+    else if (k === 'a' && !ev.shiftKey && mode === 'canvas') { ev.preventDefault(); selectAll(); }
   }
   const linksOfSelection = $derived(detail ? detail.links.filter((l) => selectedSet.has(l.from_item_id) || selectedSet.has(l.to_item_id)).length : 0);
 </script>
@@ -409,6 +592,10 @@
       <div class="group" role="group" aria-label="View">
         <button type="button" aria-pressed={mode === 'canvas'} onclick={() => (mode = 'canvas')}>Canvas</button>
         <button type="button" aria-pressed={mode === 'list'} onclick={() => (mode = 'list')}>List of items and connections</button>
+      </div>
+      <div class="group" role="group" aria-label="History">
+        <button type="button" disabled={!canUndo} onclick={() => void undo()} title={undoLabel ? `Undo ${undoLabel} (Ctrl/Cmd+Z)` : 'Nothing to undo'}>Undo</button>
+        <button type="button" disabled={!canRedo} onclick={() => void redo()} title={redoLabel ? `Redo ${redoLabel} (Shift+Ctrl/Cmd+Z or Ctrl+Y)` : 'Nothing to redo'}>Redo</button>
       </div>
       <div class="group" role="group" aria-label="Selection">
         <button type="button" onclick={selectAll} disabled={!detail.items.length}>Select all</button>

@@ -24,6 +24,7 @@ use crate::db::{DbError, DbResult};
 use assets::{Asset, AssetUsage, DeleteReport, MissingAlt};
 use book_states::{BookEntryState, BookState, SeriesBible};
 use book_styles::StyleState;
+use boards::{BoardItemRestore, BoardLinkRestore, BoardRestored};
 use boards::{BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove};
 use books::{BookSummary, BookUpdate, DeleteBookReport, DeleteImpact};
 use chapters::*;
@@ -650,6 +651,11 @@ pub fn move_board_items_cmd(db: State<Db>, board_id: String, moves: Vec<ItemMove
 #[tauri::command]
 pub fn delete_board_item_cmd(db: State<Db>, id: String) -> DbResult<()> {
     db.with(|c| boards::delete_item(c, &id))
+}
+
+#[tauri::command]
+pub fn restore_board_items_cmd(db: State<Db>, board_id: String, items: Vec<BoardItemRestore>, links: Vec<BoardLinkRestore>) -> DbResult<BoardRestored> {
+    db.with(|c| boards::restore_items(c, &board_id, &items, &links))
 }
 
 #[tauri::command]

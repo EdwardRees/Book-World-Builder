@@ -463,6 +463,13 @@ export interface BoardItemInput {
 export interface BoardItemUpdate {
   x?: number; y?: number; width?: number; height?: number; z?: number; text?: string | null; color?: BoardColor | null;
 }
+/** An item as it was, to put back with the same id (undo of a delete). */
+export interface BoardItemRestore {
+  id: string; kind: BoardItemKind; x: number; y: number; width: number; height: number; z: number;
+  text: string | null; color: BoardColor | null; entry_id: string | null; asset_id: string | null;
+}
+export interface BoardLinkRestore { id: string; from_item_id: string; to_item_id: string; label: string | null }
+export interface BoardRestored { items: BoardItem[]; links: BoardLink[] }
 export interface BoardUpdate { name?: string; view_cx?: number; view_cy?: number; view_zoom?: number }
 /** A position change; a resize also carries the new size. */
 export interface ItemMove { id: string; x: number; y: number; width?: number; height?: number }

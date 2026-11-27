@@ -9,7 +9,7 @@ import type {
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
   EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate,
   PinInput, PinUpdate, RegionInput, RegionUpdate,
-  BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, LayoutView, NodePosition,
+  BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardLink, BoardLinkRestore, BoardRecord, BoardRestored, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, LayoutView, NodePosition,
   BookEntryState, BookState, SeriesBible,
   CharacterKnowledge, Fact, FactEdit, FactKnowers, IronyGap, Knowledge, KnowledgeEdit,
   CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
@@ -231,6 +231,11 @@ export interface DataAdapter {
   deleteBoardItem(id: string): Promise<void>;
   /** Deletes several items of the board (and their connectors) in one transaction, all or nothing. */
   deleteBoardItems(boardId: string, ids: string[]): Promise<void>;
+  /**
+   * Puts items and connectors back with the ids, positions, sizes and stacking order they had (undo of a delete, redo of
+   * a create), validated like new ones and all or nothing. Refuses an id that is in use.
+   */
+  restoreBoardItems(boardId: string, items: BoardItemRestore[], links: BoardLinkRestore[]): Promise<BoardRestored>;
   /** Two different items of the board, once per pair (either direction). */
   createBoardLink(boardId: string, fromItemId: string, toItemId: string, label?: string | null): Promise<BoardLink>;
   updateBoardLink(id: string, label: string | null): Promise<BoardLink>;

@@ -134,6 +134,39 @@ pub struct ItemMove {
     pub height: Option<f64>,
 }
 
+/// An item as it was, to put back (undo of a delete, redo of a create): the same id and stacking order, and every
+/// stored field. The entry or image must still exist, in this board's world.
+#[derive(Debug, Deserialize, Clone)]
+pub struct BoardItemRestore {
+    pub id: String,
+    pub kind: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub z: i64,
+    pub text: Option<String>,
+    pub color: Option<String>,
+    pub entry_id: Option<String>,
+    pub asset_id: Option<String>,
+}
+
+/// A connector as it was, to put back. Both ends must be on the board once the items of the same call are back.
+#[derive(Debug, Deserialize, Clone)]
+pub struct BoardLinkRestore {
+    pub id: String,
+    pub from_item_id: String,
+    pub to_item_id: String,
+    pub label: Option<String>,
+}
+
+/// What `restore_items` put back, as the UI draws it (entry and image details joined in again).
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct BoardRestored {
+    pub items: Vec<BoardItem>,
+    pub links: Vec<BoardLink>,
+}
+
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub struct EntryBoardRef {
     pub id: String,
@@ -339,6 +372,14 @@ pub fn get_board(conn: &Connection, id: &str) -> DbResult<BoardDetail> {
 // ---------------------------------------------------------------
 
 pub fn create_item(conn: &Connection, board_id: &str, i: BoardItemInput) -> DbResult<BoardItem> {
+    insert_item(conn, board_id, i, None)
+}
+
+/// The shared insert behind `create_item` and `restore_items`. With `restore` (an id and a stacking order) the item
+/// keeps that id and z, and a note's colour is taken as given (null stays "default"); otherwise a new id is made, the
+/// item goes to the front and a note starts yellow. Every other rule (kind, limits, same world, one card per entry)
+/// is the same for both.
+fn insert_item(conn: &Connection, board_id: &str, i: BoardItemInput, restore: Option<(&str, i64)>) -> DbResult<BoardItem> {
     let world = board_world(conn, board_id)?;
     let kind = i.kind.trim().to_ascii_lowercase();
     if !KINDS.contains(&kind.as_str()) {
@@ -407,9 +448,12 @@ pub fn create_item(conn: &Connection, board_id: &str, i: BoardItemInput) -> DbRe
         check_size(v, "Height")?;
         h = v;
     }
-    let color = if kind == "note" && color.is_none() { Some("yellow".to_string()) } else { color };
-    let z: i64 = conn.query_row("SELECT coalesce(max(z), -1) + 1 FROM board_items WHERE board_id=?1", [board_id], |r| r.get(0))?;
-    let (id, ts) = (new_id(), now());
+    let color = if restore.is_none() && kind == "note" && color.is_none() { Some("yellow".to_string()) } else { color };
+    let (id, z) = match restore {
+        Some((id, z)) => (id.to_string(), z),
+        None => (new_id(), conn.query_row("SELECT coalesce(max(z), -1) + 1 FROM board_items WHERE board_id=?1", [board_id], |r| r.get(0))?),
+    };
+    let ts = now();
     conn.execute(
         "INSERT INTO board_items (id, board_id, kind, x, y, width, height, z, text, color, entry_id, asset_id, created_at, updated_at)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13)",
@@ -512,6 +556,60 @@ pub fn delete_items(conn: &Connection, board_id: &str, ids: &[String]) -> DbResu
     Ok(())
 }
 
+fn check_id(id: &str, what: &str) -> DbResult<()> {
+    if !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        Ok(())
+    } else {
+        Err(DbError::Invalid(format!("{what} id is not valid.")))
+    }
+}
+
+/// Puts items (and connectors) back with the ids, positions, sizes and stacking order they had: the undo of a delete
+/// and the redo of a create. Everything goes through the same checks as a new item or connector, in one transaction
+/// (all or nothing), and an id that is already in use is refused, so a stale undo cannot overwrite anything.
+pub fn restore_items(conn: &Connection, board_id: &str, items: &[BoardItemRestore], links: &[BoardLinkRestore]) -> DbResult<BoardRestored> {
+    board_world(conn, board_id)?;
+    if items.len() > MAX_BATCH || links.len() > MAX_BATCH {
+        return Err(DbError::Invalid(format!("At most {MAX_BATCH} items or connectors can be restored at once.")));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let mut done = BoardRestored { items: Vec::new(), links: Vec::new() };
+    for i in items {
+        check_id(&i.id, "Item")?;
+        check_size(i.width, "Width")?;
+        check_size(i.height, "Height")?;
+        if i.z.abs() > 1_000_000 {
+            return Err(DbError::Invalid("Stacking order is out of range.".into()));
+        }
+        let used: i64 = tx.query_row("SELECT count(*) FROM board_items WHERE id=?1", [&i.id], |r| r.get(0))?;
+        if used > 0 {
+            return Err(DbError::Invalid("That item already exists.".into()));
+        }
+        let input = BoardItemInput {
+            kind: i.kind.clone(),
+            x: i.x,
+            y: i.y,
+            width: Some(i.width),
+            height: Some(i.height),
+            text: i.text.clone(),
+            color: i.color.clone(),
+            entry_id: i.entry_id.clone(),
+            asset_id: i.asset_id.clone(),
+        };
+        done.items.push(insert_item(&tx, board_id, input, Some((&i.id, i.z)))?);
+    }
+    for l in links {
+        check_id(&l.id, "Connector")?;
+        let used: i64 = tx.query_row("SELECT count(*) FROM board_links WHERE id=?1", [&l.id], |r| r.get(0))?;
+        if used > 0 {
+            return Err(DbError::Invalid("That connector already exists.".into()));
+        }
+        done.links.push(insert_link(&tx, board_id, Some(&l.id), &l.from_item_id, &l.to_item_id, l.label.clone())?);
+    }
+    tx.commit()?;
+    Ok(done)
+}
+
 // ---------------------------------------------------------------
 // Connectors
 // ---------------------------------------------------------------
@@ -527,6 +625,11 @@ fn get_link(conn: &Connection, id: &str) -> DbResult<BoardLink> {
 }
 
 pub fn create_link(conn: &Connection, board_id: &str, from: &str, to: &str, label: Option<String>) -> DbResult<BoardLink> {
+    insert_link(conn, board_id, None, from, to, label)
+}
+
+/// The shared insert behind `create_link` and `restore_items` (which passes the id the connector had).
+fn insert_link(conn: &Connection, board_id: &str, restore_id: Option<&str>, from: &str, to: &str, label: Option<String>) -> DbResult<BoardLink> {
     board_world(conn, board_id)?;
     if from == to {
         return Err(DbError::Invalid("An item can't be connected to itself.".into()));
@@ -549,7 +652,7 @@ pub fn create_link(conn: &Connection, board_id: &str, from: &str, to: &str, labe
         Some(l) if !l.trim().is_empty() => Some(clean_name(&l, "Label", MAX_LABEL)?),
         _ => None,
     };
-    let id = new_id();
+    let id = restore_id.map(str::to_string).unwrap_or_else(new_id);
     conn.execute(
         "INSERT INTO board_links (id, board_id, from_item_id, to_item_id, label, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
         params![id, board_id, from, to, label, now()],

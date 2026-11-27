@@ -274,6 +274,148 @@ fn group_delete_is_atomic_scoped_to_the_board_and_removes_connectors() {
     assert!(err(delete_items(&c, &b.id, &many)).contains("At most"));
 }
 
+fn as_restore(i: &BoardItem) -> BoardItemRestore {
+    BoardItemRestore {
+        id: i.id.clone(),
+        kind: i.kind.clone(),
+        x: i.x,
+        y: i.y,
+        width: i.width,
+        height: i.height,
+        z: i.z,
+        text: i.text.clone(),
+        color: i.color.clone(),
+        entry_id: i.entry_id.clone(),
+        asset_id: i.asset_id.clone(),
+    }
+}
+
+fn link_restore(l: &BoardLink) -> BoardLinkRestore {
+    BoardLinkRestore { id: l.id.clone(), from_item_id: l.from_item_id.clone(), to_item_id: l.to_item_id.clone(), label: l.label.clone() }
+}
+
+#[test]
+fn restoring_a_deleted_group_brings_back_the_same_ids_positions_sizes_stacking_and_connectors() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let e = create_entry(&c, &w, "character", "Aria").unwrap();
+    let a = asset(&c, &w, "image/png", 100, 50);
+    let n = create_item(&c, &b.id, note(5.5, -7.0, "keep\nlines")).unwrap();
+    let plain = create_item(&c, &b.id, BoardItemInput { color: Some("".into()), ..note(1.0, 1.0, "plain") }).unwrap();
+    let k = create_item(&c, &b.id, card(&e.summary.id)).unwrap();
+    let p = create_item(&c, &b.id, picture(&a)).unwrap();
+    // A resized, re-coloured, re-stacked, colour-cleared state, so a default would show up as a difference.
+    update_item(&c, &n.id, BoardItemUpdate { width: Some(333.0), height: Some(77.0), z: Some(9), color: Some(Some("blue".into())), ..Default::default() }).unwrap();
+    update_item(&c, &plain.id, BoardItemUpdate { color: Some(None), ..Default::default() }).unwrap();
+    let l1 = create_link(&c, &b.id, &n.id, &k.id, Some("rivals".into())).unwrap();
+    let l2 = create_link(&c, &b.id, &p.id, &n.id, None).unwrap();
+    let before = get_board(&c, &b.id).unwrap();
+    assert_eq!(before.items.iter().find(|i| i.id == plain.id).unwrap().color, None);
+
+    let ids: Vec<String> = [&n, &plain, &k, &p].iter().map(|i| i.id.clone()).collect();
+    delete_items(&c, &b.id, &ids).unwrap();
+    assert!(get_board(&c, &b.id).unwrap().items.is_empty());
+
+    let items: Vec<BoardItemRestore> = before.items.iter().map(as_restore).collect();
+    let links: Vec<BoardLinkRestore> = before.links.iter().map(link_restore).collect();
+    let back = restore_items(&c, &b.id, &items, &links).unwrap();
+    assert_eq!((back.items.len(), back.links.len()), (4, 2));
+    let after = get_board(&c, &b.id).unwrap();
+    assert_eq!(after.items, before.items, "same ids, positions, sizes, stacking order, colours and joined details");
+    assert_eq!(after.links, before.links);
+    assert_eq!(after.items.iter().find(|i| i.id == plain.id).unwrap().color, None, "a cleared colour stays cleared");
+    assert_eq!(after.links.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), [l1.id.as_str(), l2.id.as_str()]);
+    assert_eq!(list_boards(&c, &w).unwrap()[0].item_count, 4);
+}
+
+#[test]
+fn restoring_a_single_connector_between_items_that_are_still_there() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let a = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    let a2 = create_item(&c, &b.id, note(1.0, 1.0, "b")).unwrap();
+    let l = create_link(&c, &b.id, &a.id, &a2.id, Some("x".into())).unwrap();
+    delete_link(&c, &l.id).unwrap();
+    let r = restore_items(&c, &b.id, &[], &[link_restore(&l)]).unwrap();
+    assert_eq!(r.links, vec![l.clone()]);
+    assert!(err(restore_items(&c, &b.id, &[], &[link_restore(&l)])).contains("already exists"));
+}
+
+#[test]
+fn restore_is_validated_like_a_new_item_and_all_or_nothing() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let other = create_board(&c, &w, "Other").unwrap();
+    let a = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    let foreign = create_item(&c, &other.id, note(0.0, 0.0, "f")).unwrap();
+    let ok = BoardItemRestore { id: "good-1".into(), ..as_restore(&a) };
+    let with = |f: &dyn Fn(&mut BoardItemRestore)| {
+        let mut i = BoardItemRestore { id: "bad-1".into(), ..as_restore(&a) };
+        f(&mut i);
+        i
+    };
+    // An id that is in use (here and on another board) is refused: a stale undo cannot overwrite anything.
+    assert!(err(restore_items(&c, &b.id, &[as_restore(&a)], &[])).contains("already exists"));
+    assert!(err(restore_items(&c, &b.id, &[BoardItemRestore { id: foreign.id.clone(), ..as_restore(&a) }], &[])).contains("already exists"));
+    for bad_id in ["", "has space", "a/b", "ünï", &"x".repeat(65)] {
+        assert!(err(restore_items(&c, &b.id, &[with(&|i| i.id = bad_id.into())], &[])).contains("not valid"), "{bad_id:?}");
+    }
+    assert!(err(restore_items(&c, &b.id, &[with(&|i| i.width = 5.0)], &[])).contains("Width"));
+    assert!(err(restore_items(&c, &b.id, &[with(&|i| i.height = f64::NAN)], &[])).contains("Height"));
+    assert!(err(restore_items(&c, &b.id, &[with(&|i| i.x = 1e9)], &[])).contains("between"));
+    assert!(err(restore_items(&c, &b.id, &[with(&|i| i.z = 5_000_000)], &[])).contains("Stacking"));
+    assert!(err(restore_items(&c, &b.id, &[with(&|i| i.kind = "weird".into())], &[])).contains("kind"));
+    assert!(err(restore_items(&c, &b.id, &[with(&|i| i.color = Some("neon".into()))], &[])).contains("Colour"));
+    assert!(err(restore_items(&c, &b.id, &[with(&|i| i.text = Some("x".repeat(5001)))], &[])).contains("too long"));
+    assert!(err(restore_items(&c, &b.id, &[with(&|i| i.entry_id = Some("e".into()))], &[])).contains("Only an entry card"));
+    assert!(err(restore_items(&c, "nope", &[], &[])).contains("not found"));
+
+    // An entry or image that is gone (or from another world) cannot come back as a card or picture.
+    let e = create_entry(&c, &w, "character", "Aria").unwrap();
+    let card_item = create_item(&c, &b.id, card(&e.summary.id)).unwrap();
+    let snapshot = as_restore(&card_item);
+    delete_item(&c, &card_item.id).unwrap();
+    delete_entry(&c, &e.summary.id).unwrap();
+    assert!(err(restore_items(&c, &b.id, &[snapshot], &[])).contains("not found"));
+    let img = asset(&c, &w, "image/png", 10, 10);
+    let pic = create_item(&c, &b.id, picture(&img)).unwrap();
+    let snapshot = as_restore(&pic);
+    delete_item(&c, &pic.id).unwrap();
+    c.execute("DELETE FROM assets WHERE id=?1", [&img]).unwrap();
+    assert!(err(restore_items(&c, &b.id, &[snapshot], &[])).contains("not found"));
+
+    // A connector to an item that is not on the board rejects the items restored before it.
+    let dangling = BoardLinkRestore { id: "link-1".into(), from_item_id: "good-1".into(), to_item_id: foreign.id.clone(), label: None };
+    assert!(err(restore_items(&c, &b.id, &[ok.clone()], &[dangling])).contains("on this board"));
+    assert_eq!(get_board(&c, &b.id).unwrap().items.len(), 1, "rolled back");
+    // A duplicate pair is refused too, in either direction.
+    let a2 = create_item(&c, &b.id, note(1.0, 1.0, "b")).unwrap();
+    create_link(&c, &b.id, &a.id, &a2.id, None).unwrap();
+    let again = BoardLinkRestore { id: "link-2".into(), from_item_id: a2.id.clone(), to_item_id: a.id.clone(), label: None };
+    assert!(err(restore_items(&c, &b.id, &[], &[again])).contains("already connected"));
+    // The cap on a board still holds for restored items.
+    let many: Vec<BoardItemRestore> = (0..1001).map(|i| BoardItemRestore { id: format!("m{i}"), ..ok.clone() }).collect();
+    assert!(err(restore_items(&c, &b.id, &many, &[])).contains("At most"));
+    // And a good restore of a new id works, with the front stacking kept as given.
+    let r = restore_items(&c, &b.id, &[BoardItemRestore { z: -3, ..ok }], &[]).unwrap();
+    assert_eq!((r.items[0].id.as_str(), r.items[0].z), ("good-1", -3));
+}
+
+#[test]
+fn restored_items_count_against_the_item_limit() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "Full").unwrap();
+    for i in 0..MAX_ITEMS {
+        c.execute(
+            "INSERT INTO board_items (id, board_id, kind, x, y, width, height, z, created_at, updated_at) VALUES (?1,?2,'note',0,0,50,50,?3,'t','t')",
+            params![format!("i{i}"), b.id, i],
+        )
+        .unwrap();
+    }
+    let one = BoardItemRestore { id: "extra".into(), kind: "note".into(), x: 0.0, y: 0.0, width: 50.0, height: 50.0, z: 0, text: None, color: None, entry_id: None, asset_id: None };
+    assert!(err(restore_items(&c, &b.id, &[one], &[])).contains("at most"));
+}
+
 #[test]
 fn deleting_an_entry_removes_its_cards_and_connectors_but_not_notes() {
     let (c, w) = setup();

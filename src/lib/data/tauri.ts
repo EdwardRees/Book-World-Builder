@@ -134,6 +134,7 @@ export const tauriAdapter: DataAdapter = {
   moveBoardItems: (boardId, moves) => invoke('move_board_items_cmd', { boardId, moves }),
   deleteBoardItem: (id) => invoke('delete_board_item_cmd', { id }),
   deleteBoardItems: (boardId, ids) => invoke('delete_board_items_cmd', { boardId, ids }),
+  restoreBoardItems: (boardId, items, links) => invoke('restore_board_items_cmd', { boardId, items, links }),
   createBoardLink: (boardId, fromItemId, toItemId, label = null) => invoke('create_board_link_cmd', { boardId, fromItemId, toItemId, label }),
   updateBoardLink: (id, label) => invoke('update_board_link_cmd', { id, label }),
   deleteBoardLink: (id) => invoke('delete_board_link_cmd', { id }),
