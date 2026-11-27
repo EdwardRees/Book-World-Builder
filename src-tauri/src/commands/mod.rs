@@ -13,6 +13,7 @@ pub mod settings;
 pub mod tags;
 pub mod templates;
 pub mod themes;
+pub mod timeline;
 
 use crate::db::{DbError, DbResult};
 use assets::{Asset, AssetUsage, DeleteReport, MissingAlt};
@@ -34,6 +35,7 @@ use relationships::*;
 use search::{ManuscriptFind, SearchResults, SearchScope};
 use tags::{IndexEntry, IndexSort, Tag};
 use templates::{Template, TemplateInput, TemplateUpdate};
+use timeline::{AgeInfo, CalendarInput, CalendarRecord, LifeDates, TimelineEvent, TimelineEventInput};
 use rusqlite::Connection;
 use std::sync::Mutex;
 use tauri::State;
@@ -808,4 +810,67 @@ pub fn inspect_backup_cmd(db: State<Db>, dir: State<AppDir>, source: crate::back
 pub fn restore_backup_cmd(db: State<Db>, dir: State<AppDir>, source: crate::backup::BackupRef) -> DbResult<crate::backup::RestoreReport> {
     let mut conn = db.0.lock().map_err(|_| DbError::Invalid("database lock poisoned".into()))?;
     crate::backup::restore_backup(&mut conn, &dir.0, &source)
+}
+
+// ---- Timeline and calendars ----
+
+#[tauri::command]
+pub fn list_calendars_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<CalendarRecord>> {
+    db.with(|c| timeline::list_calendars(c, &world_id))
+}
+
+#[tauri::command]
+pub fn create_calendar_cmd(db: State<Db>, world_id: String, input: CalendarInput) -> DbResult<CalendarRecord> {
+    db.with(|c| timeline::create_calendar(c, &world_id, input))
+}
+
+#[tauri::command]
+pub fn update_calendar_cmd(db: State<Db>, id: String, input: CalendarInput) -> DbResult<CalendarRecord> {
+    db.with(|c| timeline::update_calendar(c, &id, input))
+}
+
+#[tauri::command]
+pub fn delete_calendar_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| timeline::delete_calendar(c, &id))
+}
+
+#[tauri::command]
+pub fn list_timeline_cmd(db: State<Db>, world_id: String, calendar_id: Option<String>, entry_id: Option<String>) -> DbResult<Vec<TimelineEvent>> {
+    db.with(|c| timeline::list_timeline(c, &world_id, calendar_id.as_deref(), entry_id.as_deref()))
+}
+
+#[tauri::command]
+pub fn create_timeline_event_cmd(db: State<Db>, world_id: String, input: TimelineEventInput) -> DbResult<TimelineEvent> {
+    db.with(|c| timeline::create_timeline_event(c, &world_id, input))
+}
+
+#[tauri::command]
+pub fn update_timeline_event_cmd(db: State<Db>, id: String, input: TimelineEventInput) -> DbResult<TimelineEvent> {
+    db.with(|c| timeline::update_timeline_event(c, &id, input))
+}
+
+#[tauri::command]
+pub fn delete_timeline_event_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| timeline::delete_timeline_event(c, &id))
+}
+
+#[tauri::command]
+pub fn get_life_dates_cmd(db: State<Db>, entry_id: String) -> DbResult<LifeDates> {
+    db.with(|c| timeline::get_life_dates(c, &entry_id))
+}
+
+#[tauri::command]
+pub fn set_life_dates_cmd(
+    db: State<Db>,
+    entry_id: String,
+    calendar_id: Option<String>,
+    born: Option<crate::calendar::Date>,
+    died: Option<crate::calendar::Date>,
+) -> DbResult<LifeDates> {
+    db.with(|c| timeline::set_life_dates(c, &entry_id, calendar_id.as_deref(), born, died))
+}
+
+#[tauri::command]
+pub fn entry_age_cmd(db: State<Db>, entry_id: String, as_of: crate::calendar::Date, calendar_id: Option<String>) -> DbResult<Option<AgeInfo>> {
+    db.with(|c| timeline::entry_age(c, &entry_id, &as_of, calendar_id.as_deref()))
 }

@@ -21,6 +21,7 @@ const report = (checks: AuditCheckResult[]): AuditReport => ({
 describe('findingLink', () => {
   it('opens entries and the entry holding a broken wiki link in the world view', () => {
     expect(findingLink({ kind: 'entry', entry_id: 'a b' })).toMatchObject({ type: 'href', href: '/world?entry=a%20b' });
+    expect(findingLink({ kind: 'timeline_event', event_id: 'ev' })).toEqual({ type: 'href', href: '/timeline', label: 'Open the timeline' });
     expect(findingLink({ kind: 'wiki_link', entry_id: 'e1', text: 'X' })).toMatchObject({ type: 'href', href: '/world?entry=e1' });
   });
   it('sends assets to the chapter that uses them, else the entry, else nowhere', () => {

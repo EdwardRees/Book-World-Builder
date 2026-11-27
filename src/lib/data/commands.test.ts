@@ -1,0 +1,20 @@
+import { describe, expect, it } from 'vitest';
+
+/** Every invoke('name') in the adapter must be registered in generate_handler!, and every registered command used. */
+describe('Tauri command registration', () => {
+  const [adapter] = Object.values(import.meta.glob<string>('./tauri.ts', { query: '?raw', import: 'default', eager: true }));
+  const [lib] = Object.values(import.meta.glob<string>('../../../src-tauri/src/lib.rs', { query: '?raw', import: 'default', eager: true }));
+  const invoked = new Set([...adapter.matchAll(/invoke\('([a-z_0-9]+)'/g)].map((m) => m[1]));
+  const block = lib.slice(lib.indexOf('generate_handler!['), lib.indexOf(']', lib.indexOf('generate_handler![')));
+  const registered = new Set([...block.matchAll(/^\s+([a-z_0-9]+),/gm)].map((m) => m[1]));
+
+  it('registers every command the adapter invokes', () => {
+    expect([...invoked].filter((n) => !registered.has(n))).toEqual([]);
+  });
+  it('has no registered command the adapter never calls (apart from get_book)', () => {
+    expect([...registered].filter((n) => !invoked.has(n))).toEqual([]);
+  });
+  it('includes the timeline commands', () => {
+    for (const n of ['list_calendars_cmd', 'list_timeline_cmd', 'set_life_dates_cmd', 'entry_age_cmd']) expect(registered.has(n)).toBe(true);
+  });
+});

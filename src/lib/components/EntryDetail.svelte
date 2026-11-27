@@ -10,6 +10,7 @@
   import EntryPicker from '$lib/components/EntryPicker.svelte';
   import { wikiHref } from '$lib/wiki';
   import InfoboxForm from '$lib/components/InfoboxForm.svelte';
+  import LifeDates from '$lib/components/LifeDates.svelte';
   import TagEditor from '$lib/components/TagEditor.svelte';
   import { resolveTemplate, templatesForType, allTemplates, templateFor } from '$lib/templates';
   import type { WikiTarget } from '$lib/wiki/suggest';
@@ -190,6 +191,11 @@
     }
   }
 
+  /** Re-reads the entry after something outside the infobox changed its fields (structured life dates). */
+  async function reloadEntry() {
+    try { entry = await data.getEntry(entryId); } catch (e) { error = String(e); }
+  }
+
   const update = (u: EntryUpdate, refresh = false) => apply(() => data.updateEntry(entryId, u), refresh);
 
   function textInput(field: 'name' | 'subtype' | 'summary', e: Event) {
@@ -338,6 +344,9 @@
         </select>
       </label>
       <p class="hint">Changing the template never deletes anything you filled in. <a href="/world/templates">Manage templates</a></p>
+      {#if entry.type === 'character'}
+        <LifeDates entryId={entry.id} worldId={entry.world_id} onchanged={reloadEntry} />
+      {/if}
       {#if template}
         <InfoboxForm {template} fields={entry.fields} {allEntries} onchange={(f) => update({ fields: f })} />
         {#if template.sections.length}

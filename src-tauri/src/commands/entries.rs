@@ -537,6 +537,7 @@ pub fn update_entry(conn: &Connection, id: &str, u: EntryUpdate) -> DbResult<Ent
     let fields = match u.fields {
         Some(f) => {
             validate_fields(&f)?;
+            super::timeline::validate_life_fields(&tx, &world_id, &f)?;
             f
         }
         None => cur.fields.clone(),

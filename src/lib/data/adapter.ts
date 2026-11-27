@@ -12,6 +12,7 @@ import type {
   CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
+  AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
   Asset, AssetUsage, ThemeList, BookInfo, BookStyle, BookUpdate, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
@@ -219,6 +220,32 @@ export interface DataAdapter {
   listDismissedFindings(worldId: string): Promise<AuditDismissal[]>;
   /** Forgets dismissals whose problem no longer exists (only on request). Returns how many were removed. */
   pruneDismissals(worldId: string): Promise<number>;
+
+  // ---- Timeline and calendars ----
+  /** The world's calendars, default first. A world without one gets the built-in "Gregorian-like" calendar. */
+  listCalendars(worldId: string): Promise<CalendarRecord[]>;
+  /** Adds a calendar. Rejects invalid months, days, eras or a duplicate name with a readable reason. */
+  createCalendar(worldId: string, input: CalendarInput): Promise<CalendarRecord>;
+  /** Rejects a change that would leave an existing event or birth/death date invalid (removed era, shorter month). */
+  updateCalendar(id: string, input: CalendarInput): Promise<CalendarRecord>;
+  /** Refuses the default calendar and any calendar still used by events or birth/death dates. */
+  deleteCalendar(id: string): Promise<void>;
+  /**
+   * Events of one calendar (default: the default calendar) in story-time order, optionally only those an entry
+   * takes part in or is linked to. This is in-world chronology; manuscript order is unaffected.
+   */
+  listTimeline(worldId: string, opts?: { calendarId?: string | null; entryId?: string | null }): Promise<TimelineEvent[]>;
+  /** Linked entry must be of type event, participants and chapter in the same world; end may not precede start. */
+  createTimelineEvent(worldId: string, input: TimelineEventInput): Promise<TimelineEvent>;
+  /** Replaces the whole event, including participants. */
+  updateTimelineEvent(id: string, input: TimelineEventInput): Promise<TimelineEvent>;
+  deleteTimelineEvent(id: string): Promise<void>;
+  /** Structured birth and death of a character (stored beside the free-text born/died fields). */
+  getLifeDates(entryId: string): Promise<LifeDates>;
+  /** Sets or clears (null) both dates in the calendar (default: the world's default). Characters only. */
+  setLifeDates(entryId: string, born: StoryDate | null, died: StoryDate | null, calendarId?: string | null): Promise<LifeDates>;
+  /** Age as of a date; null without a birth date or when the date is in another calendar. A range when imprecise. */
+  entryAge(entryId: string, asOf: StoryDate, calendarId?: string | null): Promise<AgeInfo | null>;
 
   // ---- Export ----
   /**

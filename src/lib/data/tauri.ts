@@ -134,6 +134,18 @@ export const tauriAdapter: DataAdapter = {
   listDismissedFindings: (worldId) => invoke('list_dismissed_findings_cmd', { worldId }),
   pruneDismissals: (worldId) => invoke('prune_dismissals_cmd', { worldId }),
 
+  listCalendars: (worldId) => invoke('list_calendars_cmd', { worldId }),
+  createCalendar: (worldId, input) => invoke('create_calendar_cmd', { worldId, input }),
+  updateCalendar: (id, input) => invoke('update_calendar_cmd', { id, input }),
+  deleteCalendar: (id) => invoke('delete_calendar_cmd', { id }),
+  listTimeline: (worldId, { calendarId = null, entryId = null } = {}) => invoke('list_timeline_cmd', { worldId, calendarId, entryId }),
+  createTimelineEvent: (worldId, input) => invoke('create_timeline_event_cmd', { worldId, input }),
+  updateTimelineEvent: (id, input) => invoke('update_timeline_event_cmd', { id, input }),
+  deleteTimelineEvent: (id) => invoke('delete_timeline_event_cmd', { id }),
+  getLifeDates: (entryId) => invoke('get_life_dates_cmd', { entryId }),
+  setLifeDates: (entryId, born, died, calendarId = null) => invoke('set_life_dates_cmd', { entryId, calendarId, born, died }),
+  entryAge: (entryId, asOf, calendarId = null) => invoke('entry_age_cmd', { entryId, asOf, calendarId }),
+
   exportDocx: (bookId, destPath, options) => invoke('export_docx_cmd', { bookId, destPath, options }),
 
   backupStatus: () => invoke('backup_status_cmd'),

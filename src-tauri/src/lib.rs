@@ -1,5 +1,6 @@
 mod audit;
 mod backup;
+mod calendar;
 mod commands;
 mod db;
 mod export;
@@ -167,6 +168,17 @@ pub fn run() {
             create_backup_cmd,
             inspect_backup_cmd,
             restore_backup_cmd,
+            list_calendars_cmd,
+            create_calendar_cmd,
+            update_calendar_cmd,
+            delete_calendar_cmd,
+            list_timeline_cmd,
+            create_timeline_event_cmd,
+            update_timeline_event_cmd,
+            delete_timeline_event_cmd,
+            get_life_dates_cmd,
+            set_life_dates_cmd,
+            entry_age_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

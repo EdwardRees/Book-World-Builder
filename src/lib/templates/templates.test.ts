@@ -96,6 +96,8 @@ describe('field values', () => {
     const t = builtinById('builtin:character')!;
     expect(orphanFields({ role: 'x', legacy: 'y', _internal: 'z', empty: '' }, t)).toEqual([['legacy', 'y']]);
     expect(orphanFields({ a: 1 }, null)).toEqual([['a', '1']]);
+    // Structured birth/death live under reserved keys and never show up as stray details.
+    expect(orphanFields({ _born: { calendar_id: 'c', year: 1 }, _died: { calendar_id: 'c', year: 2 } }, t)).toEqual([]);
     expect(humanizeKey('first_appearance')).toBe('First appearance');
   });
 });

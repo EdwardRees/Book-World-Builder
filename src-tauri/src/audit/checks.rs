@@ -21,6 +21,7 @@ pub const ISOLATED_ENTRY: &str = "isolated_entry";
 pub const MISSING_ALT: &str = "missing_alt";
 pub const AMBIGUOUS_ALIASES: &str = "ambiguous_aliases";
 pub const SYSTEM_NO_LIMITS: &str = "system_no_limits";
+pub const TIMELINE_ORDER: &str = "timeline_order";
 
 /// Entry types that are not expected to be named in the prose (ideas, rules, miscellany), so
 /// `unmentioned_entry` does not report them.
@@ -384,3 +385,16 @@ pub fn ambiguous_aliases(conn: &Connection, world_id: &str) -> DbResult<Vec<Find
         Target::AmbiguousReview { count: n },
     )])
 }
+
+/// Timeline events that end before they start and characters recorded as dying before they were born (only when
+/// certain; overlapping imprecise dates are fine). Subjects: `event:<id>` and `life:<entry id>`.
+pub fn timeline_order(conn: &Connection, world_id: &str) -> DbResult<Vec<Finding>> {
+    Ok(crate::commands::timeline::order_problems(conn, world_id)?
+        .into_iter()
+        .map(|p| {
+            let target = if p.is_event { Target::TimelineEvent { event_id: p.id } } else { Target::Entry { entry_id: p.id } };
+            finding(TIMELINE_ORDER, p.subject, SEVERITY_WARNING, p.title, p.message, target)
+        })
+        .collect())
+}
+

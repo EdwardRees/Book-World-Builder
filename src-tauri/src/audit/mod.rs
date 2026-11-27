@@ -26,6 +26,7 @@ pub const CHECKS: &[(&str, &str)] = &[
     (checks::ISOLATED_ENTRY, "Entries with no connections"),
     (checks::AMBIGUOUS_ALIASES, "Ambiguous aliases"),
     (checks::SYSTEM_NO_LIMITS, "Systems with no limits"),
+    (checks::TIMELINE_ORDER, "Timeline dates out of order"),
 ];
 
 /// A chapter, for "where it occurs" lists. `count` is the occurrences in that chapter (0 when n/a).
@@ -52,6 +53,8 @@ pub enum Target {
     NameCandidate { name: String, count: i64, chapters: Vec<ChapterRef> },
     /// The existing ambiguous-alias review.
     AmbiguousReview { count: i64 },
+    /// An event on the timeline page.
+    TimelineEvent { event_id: String },
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -131,6 +134,7 @@ fn run_check(conn: &Connection, check_id: &str, world_id: &str) -> DbResult<Vec<
         checks::ISOLATED_ENTRY => checks::isolated_entry(conn, world_id),
         checks::AMBIGUOUS_ALIASES => checks::ambiguous_aliases(conn, world_id),
         checks::SYSTEM_NO_LIMITS => checks::system_no_limits(conn, world_id),
+        checks::TIMELINE_ORDER => checks::timeline_order(conn, world_id),
         other => Err(DbError::Invalid(format!("unknown audit check '{other}'"))),
     }
 }

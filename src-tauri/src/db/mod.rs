@@ -4,6 +4,7 @@ use std::path::Path;
 pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0001_init", include_str!("migrations/0001_init.sql")),
     ("0002_wiki", include_str!("migrations/0002_wiki.sql")),
+    ("0003_timeline", include_str!("migrations/0003_timeline.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -57,8 +58,13 @@ fn configure(conn: &Connection) -> DbResult<()> {
 
 /// Applies pending migrations, tracked with `PRAGMA user_version`.
 pub fn migrate(conn: &Connection) -> DbResult<()> {
+    migrate_to(conn, MIGRATIONS.len())
+}
+
+/// Applies pending migrations up to and including the first `target` ones (tests use this to build an old database).
+pub(crate) fn migrate_to(conn: &Connection, target: usize) -> DbResult<()> {
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
-    for (i, (name, sql)) in MIGRATIONS.iter().enumerate().skip(current) {
+    for (i, (name, sql)) in MIGRATIONS.iter().enumerate().take(target).skip(current) {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(sql)?;
         if *name == "0002_wiki" {
@@ -72,7 +78,7 @@ pub fn migrate(conn: &Connection) -> DbResult<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -89,5 +95,74 @@ mod tests {
         assert_eq!(n, 1);
         let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(v as usize, MIGRATIONS.len());
+    }
+
+    /// A database as the previous release left it (version 2), with a character whose free-text born/died must survive.
+    pub(crate) fn v2_database_with_data() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrate_to(&conn, 2).unwrap();
+        conn.execute_batch(
+            "INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w','My World','t','t');
+             INSERT INTO books (id, world_id, title, created_at, updated_at) VALUES ('b','w','Book','t','t');
+             INSERT INTO chapters (id, book_id, position, title, created_at, updated_at) VALUES ('c','b',1,'One','t','t');
+             INSERT INTO entries (id, world_id, type, name, slug, fields, created_at, updated_at)
+               VALUES ('e','w','character','Aria','aria','{\"born\":\"Year 5 of the Reach\",\"died\":\"Year 80\",\"role\":\"Queen\"}','t','t');",
+        )
+        .unwrap();
+        conn
+    }
+
+    /// Manual check against a COPY of a real database: `WF_SANITY_DB=/path/copy.db cargo test real_database -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_database_copy_migrates_with_a_clean_integrity_check() {
+        let Ok(path) = std::env::var("WF_SANITY_DB") else { return };
+        let count = |c: &Connection, t: &str| c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        let v0: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let before = (count(&conn, "entries"), count(&conn, "chapters"), count(&conn, "worlds"));
+        open(std::path::Path::new(&path)).map(drop).unwrap();
+        let v1: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let after = (count(&conn, "entries"), count(&conn, "chapters"), count(&conn, "worlds"));
+        let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+        println!("user_version {v0} -> {v1}; (entries, chapters, worlds) {before:?} -> {after:?}; integrity_check {check}");
+        assert_eq!((v1 as usize, check.as_str(), before), (MIGRATIONS.len(), "ok", after));
+    }
+
+    #[test]
+    fn migration_0003_applies_to_a_v2_database_and_keeps_every_row() {
+        let conn = v2_database_with_data();
+        let has = |t: &str| -> bool {
+            conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [t], |r| r.get::<_, i64>(0)).unwrap() == 1
+        };
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        assert!(!has("calendars") && !has("timeline_events"));
+        let snapshot = |c: &Connection| -> Vec<String> {
+            ["SELECT id||name||slug||fields||body||created_at FROM entries", "SELECT id||book_id||position||title FROM chapters", "SELECT id||name FROM worlds"]
+                .iter()
+                .flat_map(|q| c.prepare(q).unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(|x| x.unwrap()).collect::<Vec<_>>())
+                .collect()
+        };
+        let before = snapshot(&conn);
+        assert_eq!(before.len(), 3);
+
+        migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
+        assert!(has("calendars") && has("timeline_events") && has("timeline_event_participants"));
+        assert_eq!(snapshot(&conn), before, "existing data is untouched");
+        assert_eq!(conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+        assert_eq!(conn.prepare("PRAGMA foreign_key_check").unwrap().query_map([], |_| Ok(())).unwrap().count(), 0);
+        let fields: String = conn.query_row("SELECT fields FROM entries WHERE id='e'", [], |r| r.get(0)).unwrap();
+        assert!(fields.contains("Year 5 of the Reach"));
+
+        // The new tables work with the old data, and running again changes nothing.
+        let cal = crate::commands::timeline::ensure_default_calendar(&conn, "w").unwrap();
+        assert!(cal.is_default);
+        migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM calendars", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        // A world delete cascades through the new tables.
+        conn.execute("DELETE FROM worlds WHERE id='w'", []).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM calendars", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 }

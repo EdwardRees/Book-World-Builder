@@ -432,7 +432,7 @@ export interface PlaceConnections { residents: PlaceOccupant[]; rulers: PlaceOcc
 export type AuditSeverity = 'warning' | 'info';
 export type AuditCheckId =
   | 'broken_links' | 'date_order' | 'missing_alt' | 'alias_collision' | 'unknown_name_candidate'
-  | 'unmentioned_entry' | 'isolated_entry' | 'ambiguous_aliases';
+  | 'unmentioned_entry' | 'isolated_entry' | 'ambiguous_aliases' | 'system_no_limits' | 'timeline_order';
 /** A chapter with how often a name occurs in it (count is 0 when not applicable). */
 export interface AuditChapterRef {
   chapter_id: string; kind: ChapterKind; number_label: string | null; title: string; count: number;
@@ -443,7 +443,8 @@ export type AuditTarget =
   | { kind: 'wiki_link'; entry_id: string; text: string }
   | { kind: 'asset'; asset_id: string; entry_id: string | null; chapter_id: string | null }
   | { kind: 'name_candidate'; name: string; count: number; chapters: AuditChapterRef[] }
-  | { kind: 'ambiguous_review'; count: number };
+  | { kind: 'ambiguous_review'; count: number }
+  | { kind: 'timeline_event'; event_id: string };
 export interface AuditFinding {
   check_id: AuditCheckId;
   /** Stable id or text the dismissal keys on. */
@@ -473,3 +474,37 @@ export interface AuditReport {
   stale_dismissal_count: number;
 }
 export interface AuditDismissal { check_id: AuditCheckId; subject_key: string; dismissed_at: string }
+
+// ---- Timeline and calendars ----
+/** A story-time date. `era` is an era id; month and day may be null (imprecise); a day needs a month. */
+export interface StoryDate { era: string | null; year: number; month: number | null; day: number | null }
+export interface CalendarMonth { name: string; days: number }
+export interface CalendarEra { id: string; name: string; direction: 'up' | 'down'; offset: number }
+export interface CalendarRecord {
+  id: string; world_id: string; name: string; months: CalendarMonth[]; weekdays: string[]; eras: CalendarEra[];
+  is_default: boolean; created_at: string; updated_at: string;
+}
+/** An era with a blank id is new (the backend assigns one). */
+export interface CalendarInput {
+  name: string; months: CalendarMonth[]; weekdays: string[]; eras: CalendarEra[]; is_default?: boolean;
+}
+export interface TimelineEntryRef { id: string; name: string; type: EntryType }
+export interface TimelineEvent {
+  id: string; world_id: string; calendar_id: string; title: string; summary: string | null;
+  start: StoryDate; end: StoryDate | null;
+  /** Formatted range, e.g. "3 Mirrel 3019 Third Age". */
+  label: string;
+  /** Year heading the event is grouped under, e.g. "3019 Third Age". */
+  group: string;
+  entry: TimelineEntryRef | null;
+  chapter_id: string | null;
+  participants: TimelineEntryRef[];
+  updated_at: string;
+}
+export interface TimelineEventInput {
+  calendar_id?: string | null; title: string; summary?: string | null; start: StoryDate; end?: StoryDate | null;
+  entry_id?: string | null; chapter_id?: string | null; participant_ids: string[];
+}
+export interface LifeDate { calendar_id: string; date: StoryDate; label: string }
+export interface LifeDates { born: LifeDate | null; died: LifeDate | null }
+export interface AgeInfo { min: number; max: number; status: 'alive' | 'after_death' | 'before_birth'; text: string }

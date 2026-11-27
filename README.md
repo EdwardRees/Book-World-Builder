@@ -16,6 +16,7 @@ V1 is built (all 17 steps of the IDEA.md build order). It has automated test cov
 - **Spell-check and autocorrect**: bundled Hunspell-compatible dictionary. Names and glossary terms are never "corrected".
 - **Import and export**: DOCX and ODT import with chapter detection and a review screen. DOCX export.
 - **World entries**: aliases, templates (including a System / Rule template with structured Costs, Limits and Exceptions lists), tags, chapter breakdowns, relationships, memberships, and a mention index with highlights in the reading view.
+- **Timeline and calendars**: in-world events in story-time order (separate from chapter order) on the Timeline page, with custom calendars (ordered months, optional weekday names and eras), imprecise dates (a year alone is fine), participants, optional links to an event entry and a chapter, and a filter by entry. Characters can carry structured birth and death dates (beside the free-text fields) that give ages as of any event.
 - **Views**: relationship graph, family tree, maps (pins, regions, paths), place hierarchy and place pages.
 - **Wiki**: in-app wiki with `[[links]]`, backlinks, broken-link report, and alias-aware search.
 - **Tools**: world audit, glossary, progress page, themes (JSON files), backup and restore.
@@ -55,6 +56,7 @@ The database is created on first launch as `worldforge.db` in the app data direc
 - **Migrations**: ordered list in `src-tauri/src/db/mod.rs`, tracked with `PRAGMA user_version`. Add a new SQL file and append it; never edit an applied one.
 - **Mention scanner parity**: the scanner exists in Rust and TypeScript (`src/lib/mentions.ts`). Shared JSON fixtures (`mentions-parity.json`, `wikilinks-parity.json`) keep the two in step; change both together.
 - **Pure wiki components**: `src/lib/wiki/` components take props and callbacks only. A test forbids importing stores, data, or Tauri there.
+- **Calendars and dates**: the pure `calendar` module (validate, compare, format, age) is Rust-only; the UI gets formatted labels and ages from commands. Eras have stable ids and share one year line; the default calendar is created lazily per world. Structured life dates are stored in an entry's `fields` under `_born` and `_died`.
 - **Story order** is (book series order, chapter position). "As of chapter N" queries use inclusive bounds where NULL means open.
 
 ## Conventions
@@ -67,13 +69,13 @@ The database is created on first launch as `worldforge.db` in the app data direc
 
 ```
 src/routes/        pages: write, read, import, world, wiki, graph, atlas, family,
-                   glossary, progress, audit, export, backup
+                   timeline, glossary, progress, audit, export, backup
 src/lib/data/      adapter + Tauri implementation
 src/lib/editor/    TipTap extensions
 src/lib/wiki/      pure wiki components
 src/lib/templates/ built-in entry templates (JSON)
 src/lib/themes/    theme loading and validation
-src-tauri/src/     Rust: db, commands, mentions, import, export, spell, audit, backup
+src-tauri/src/     Rust: db, commands, calendar, mentions, import, export, spell, audit, backup
 ```
 
 ## Known gaps
@@ -83,6 +85,7 @@ src-tauri/src/     Rust: db, commands, mentions, import, export, spell, audit, b
 - Import does not bring over footnotes, images, or comments. Tables become plain paragraphs. Chapter detection rules are untuned on real manuscripts.
 - Re-importing an exported DOCX loses some formatting (numbered lists become bullets, scene-break styles reset).
 - Maps are the minimal useful version.
+- Calendars have no leap years, year-zero rules or weekday calculation (weekday names are display only). Months are referenced by position, so reordering months changes what stored dates mean. Birth and death use the calendar they were entered in; ages across two calendars are not computed. The timeline is a list (no visual time axis) and is not part of the published wiki. The timeline and calendar screens have automated tests only, not a manual pass.
 
 ## Licenses
 

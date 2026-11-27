@@ -426,3 +426,85 @@ fn stale_scratch_files_are_cleaned_up() {
     assert!(backups_dir(&e.data).join("auto-20260101T000000Z.zip").exists());
     assert!(e.data.join("assets").is_dir() && e.data.join("worldforge.db").is_file());
 }
+
+#[test]
+fn restore_round_trip_includes_calendars_events_and_life_dates() {
+    use crate::calendar::Date;
+    use crate::commands::entries::{create_entry, get_entry};
+    use crate::commands::timeline::*;
+    let mut e = env();
+    let aria = create_entry(&e.conn, &e.world_id, "character", "Aria").unwrap().summary.id;
+    let fight = create_entry(&e.conn, &e.world_id, "event", "The Fight").unwrap().summary.id;
+    let ch = e.chapter("One", "text");
+    let cal = ensure_default_calendar(&e.conn, &e.world_id).unwrap();
+    let mut input = TimelineEventInput { title: "Battle".into(), start: Date { era: Some("ce".into()), year: 1200, month: Some(3), day: None }, ..Default::default() };
+    input.entry_id = Some(fight.clone());
+    input.chapter_id = Some(ch.clone());
+    input.participant_ids = vec![aria.clone()];
+    let event = create_timeline_event(&e.conn, &e.world_id, input).unwrap();
+    set_life_dates(&e.conn, &aria, None, Some(Date::year(1180)), None).unwrap();
+    let zip = e.dest("tl.zip");
+    let info = create_backup(&e.conn, &e.data, &zip, "manual").unwrap();
+    assert_eq!(info.manifest.schema_version as usize, MIGRATIONS.len());
+    let fp = content_fingerprint(&e.conn).unwrap();
+
+    // Wreck the timeline, then restore.
+    delete_timeline_event(&e.conn, &event.id).unwrap();
+    set_life_dates(&e.conn, &aria, None, None, None).unwrap();
+    e.conn.execute("UPDATE calendars SET name='Changed'", []).unwrap();
+    assert_ne!(content_fingerprint(&e.conn).unwrap(), fp);
+    e.restore(&zip).unwrap();
+
+    assert_eq!(content_fingerprint(&e.conn).unwrap(), fp, "every row of every table, new ones included, is back");
+    let t = list_timeline(&e.conn, &e.world_id, None, None).unwrap();
+    assert_eq!(t.len(), 1);
+    assert_eq!((t[0].label.as_str(), t[0].chapter_id.as_deref()), ("March 1200 CE", Some(ch.as_str())));
+    assert_eq!(t[0].participants[0].id, aria);
+    assert_eq!(t[0].entry.as_ref().unwrap().id, fight);
+    assert_eq!(get_life_dates(&e.conn, &aria).unwrap().born.unwrap().calendar_id, cal.id);
+    assert_eq!(get_entry(&e.conn, &aria).unwrap().fields["_born"]["year"], 1180);
+    assert_eq!(list_calendars(&e.conn, &e.world_id).unwrap()[0].name, "Gregorian-like");
+    assert_eq!(e.conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+}
+
+#[test]
+fn a_version_2_backup_still_restores_and_is_upgraded() {
+    let mut e = env();
+    e.chapter("Current", "x");
+    // A database exactly as the previous release wrote it: only migrations 1 and 2, one chapter, free-text born.
+    let old = e.t.0.join("old.db");
+    {
+        let c = Connection::open(&old).unwrap();
+        c.pragma_update(None, "foreign_keys", "ON").unwrap();
+        crate::db::migrate_to(&c, 2).unwrap();
+        c.execute("INSERT INTO worlds (id, name, created_at, updated_at) VALUES (?1,'Old World','t','t')", [&e.world_id]).unwrap();
+        c.execute("INSERT INTO books (id, world_id, title, created_at, updated_at) VALUES (?1,?2,'Old Book','t','t')", [&e.book_id, &e.world_id]).unwrap();
+        c.execute("INSERT INTO book_styles (book_id, config, updated_at) VALUES (?1,'{}','t')", [&e.book_id]).unwrap();
+        c.execute("INSERT INTO chapters (id, book_id, position, title, created_at, updated_at) VALUES ('oc',?1,1,'Old chapter','t','t')", [&e.book_id]).unwrap();
+        c.execute(
+            "INSERT INTO entries (id, world_id, type, name, slug, fields, created_at, updated_at) VALUES ('oe',?1,'character','Elder','elder','{\"born\":\"long ago\"}','t','t')",
+            [&e.world_id],
+        )
+        .unwrap();
+        c.pragma_update(None, "journal_mode", "DELETE").unwrap();
+        assert_eq!(c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+    }
+    let bytes = std::fs::read(&old).unwrap();
+    let p = tampered(&e, "v2.zip", |en| {
+        en.iter_mut().find(|(n, _)| n == "worldforge.db").unwrap().1 = bytes.clone();
+        set_manifest(en, |m| m["schema_version"] = json!(2));
+    });
+    let before = e.titles();
+    assert_eq!(before, ["Current"]);
+    e.restore(&p).unwrap();
+    assert_eq!(e.titles(), ["Old chapter"]);
+    assert_eq!(e.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
+    assert_eq!(e.conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+    // The new tables exist and work on the restored data; the free text survived.
+    let cal = crate::commands::timeline::ensure_default_calendar(&e.conn, &e.world_id).unwrap();
+    assert!(cal.is_default);
+    let fields: String = e.conn.query_row("SELECT fields FROM entries WHERE id='oe'", [], |r| r.get(0)).unwrap();
+    assert!(fields.contains("long ago"));
+    // And inspect (no restore) accepts it too.
+    assert_eq!(inspect_backup(&e.conn, &e.data, &e.file_ref(&p)).unwrap().manifest.schema_version, 2);
+}
