@@ -11,7 +11,7 @@
   import { tick, untrack } from 'svelte';
   import type { CalendarRecord, TimelineEvent } from '$lib/types';
   import {
-    ROW_HEIGHT, ZOOM_STEP, axisTicks, ensureVisible, eventExtent, fitView, laneEvents, layoutLanes, panView, placeBands, scaleLabel, stepForKey, stepId, toX, zoomView
+    ROW_HEIGHT, ZOOM_STEP, labelWidth, axisTicks, ensureVisible, eventExtent, fitView, laneEvents, layoutLanes, panView, placeBands, scaleLabel, stepForKey, stepId, toX, zoomView
   } from '$lib/timelineAxis';
   import type { AxisView, LaneMode } from '$lib/timelineAxis';
 
@@ -193,7 +193,7 @@
                 <button type="button" class="ev" class:range={it.range} class:uncertain={it.event.uncertain} class:sel={it.event.id === selectedId}
                         data-ev={it.event.id} tabindex={it.primary && it.event.id === activeId ? 0 : -1} aria-current={it.event.id === selectedId ? 'true' : undefined}
                         aria-label={label(it.event)}
-                        style="left:{it.x}px; top:{it.row * ROW_HEIGHT}px; width:{Math.max(it.w, 24)}px"
+                        style="left:{it.x}px; top:{it.row * ROW_HEIGHT}px; width:{Math.max(it.w, labelWidth(it.event.title), 24)}px"
                         onclick={() => { selectedId = it.event.id; onopen(it.event.id); }}>
                   <span class="shape" style="width:{it.w}px"></span>
                   <span class="name">{it.event.title}</span>
