@@ -79,6 +79,7 @@ code { background: var(--surface); border: 1px solid var(--divider); border-radi
 .hero .sub { font-size: 1.1rem; color: var(--muted); max-width: 40rem; }
 .cta-row { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; margin: 1.5rem 0 0.75rem; }
 .fine { font-size: 0.9rem; color: var(--muted); margin: 0; }
+.fine.spaced { margin-top: 1.5rem; }
 .hero-shot { margin: 2.25rem 0 0; }
 .shot-frame { border: 1px solid var(--divider); border-radius: 10px; overflow: hidden; box-shadow: 0 18px 40px -18px var(--shadow); background: var(--surface); }
 .hero-shot figcaption, .gallery figcaption { font-size: 0.95rem; color: var(--muted); margin-top: 0.6rem; }

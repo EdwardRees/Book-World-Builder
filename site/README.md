@@ -22,13 +22,16 @@ npx serve site
 
 Opening `site/index.html` directly from disk also works.
 
-## Deploy to GitHub Pages
+## Deploy to Vercel
 
-`.github/workflows/pages.yml` deploys the `site/` folder with `actions/upload-pages-artifact` and `actions/deploy-pages` on every push to `main` that touches `site/**` (or run it by hand from the Actions tab).
+The site is deployed by Vercel's Git integration, so there is no deploy workflow in this repository. In the Vercel project:
 
-One-time setup in the GitHub repository: **Settings, Pages, Build and deployment, Source: GitHub Actions**. The page is then served at `https://<owner>.github.io/<repository>/`. All links in the page are relative, so it works under that sub-path or on a custom domain.
+- **Root Directory**: `site`
+- **Framework Preset**: Other. Build Command and Install Command: leave empty (`site/vercel.json` already sets them to none). Output Directory: `.`
 
-The whole `site/` folder is published, including `tools/` and this README. They are harmless, but move them out of `site/` if you would rather not serve them.
+Every push to the production branch deploys, and other branches and pull requests get preview URLs. To limit builds to site changes, set **Settings, Git, Ignored Build Step** to `git diff --quiet HEAD^ HEAD -- site/`.
+
+`site/vercel.json` adds clean URLs, security headers (a strict Content Security Policy that allows only same-origin images and CSS, so **no inline styles or scripts: put new styles in `style.css`**) and long-lived caching for `img/`. `site/.vercelignore` keeps `tools/` and this README out of the deployment. Links are relative, so a custom domain needs no changes. Deploy by hand with `npx vercel --prod` from `site/` if you ever need to.
 
 ## Editing the page
 
