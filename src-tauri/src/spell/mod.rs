@@ -54,7 +54,7 @@ impl Speller {
             return Some(d.clone());
         }
         let b = DICTIONARIES.iter().find(|b| b.id == id)?;
-        let started = std::time::Instant::now();
+        let started = crate::clock::Stopwatch::start();
         let dict = match Dictionary::new(b.aff, b.dic) {
             Ok(d) => d,
             Err(e) => {
@@ -62,7 +62,7 @@ impl Speller {
                 return None;
             }
         };
-        eprintln!("spell: loaded dictionary {id} in {} ms", started.elapsed().as_millis());
+        eprintln!("spell: loaded dictionary {id} in {} ms", started.elapsed_ms());
         let d = Arc::new(dict);
         map.insert(id, d.clone());
         Some(d)

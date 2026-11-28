@@ -711,6 +711,7 @@ fn write_state(data_dir: &Path, st: &State) -> DbResult<()> {
 /// Hash of every row of every table: unchanged data gives an unchanged fingerprint, and (unlike
 /// `max(updated_at)`) deletions and edits to tables without timestamps are noticed. Cost is one scan
 /// of the database, done on a background thread at most once a day.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 pub fn content_fingerprint(conn: &Connection) -> DbResult<String> {
     use rusqlite::types::ValueRef;
     let mut tables: Vec<String> = conn
@@ -779,6 +780,7 @@ pub fn status(data_dir: &Path) -> BackupStatus {
 }
 
 /// Removes scratch folders and partial files left by a crash. Call before any backup or restore runs.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 pub fn cleanup_stale(data_dir: &Path) {
     if let Ok(rd) = std::fs::read_dir(data_dir) {
         for e in rd.flatten() {
@@ -798,6 +800,7 @@ pub fn cleanup_stale(data_dir: &Path) {
 
 /// Writes an automatic backup unless one was already made today (UTC) or nothing changed since the
 /// last one, then rotates to `keep`. Returns the new backup, if any.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 pub fn auto_backup_if_needed(live: &Connection, data_dir: &Path, keep: usize, now: chrono::DateTime<chrono::Utc>) -> DbResult<Option<BackupInfo>> {
     let st = read_state(data_dir);
     let today = now.format("%Y-%m-%d").to_string();

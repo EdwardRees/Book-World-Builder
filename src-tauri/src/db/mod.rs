@@ -43,6 +43,7 @@ pub fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 pub fn open(path: &Path) -> DbResult<Connection> {
     let conn = Connection::open(path)?;
     configure(&conn)?;
@@ -50,7 +51,7 @@ pub fn open(path: &Path) -> DbResult<Connection> {
     Ok(conn)
 }
 
-#[cfg(test)]
+#[allow(dead_code)] // the web build opens its own in-memory connection; desktop uses this only in tests
 pub fn open_in_memory() -> DbResult<Connection> {
     let conn = Connection::open_in_memory()?;
     configure(&conn)?;
@@ -58,8 +59,10 @@ pub fn open_in_memory() -> DbResult<Connection> {
     Ok(conn)
 }
 
-fn configure(conn: &Connection) -> DbResult<()> {
+pub(crate) fn configure(conn: &Connection) -> DbResult<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
+    // The browser's SQLite has no WAL (it answers `memory`), so only the desktop build asks for it.
+    #[cfg(not(target_family = "wasm"))]
     conn.pragma_update(None, "journal_mode", "WAL")?;
     Ok(())
 }

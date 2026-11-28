@@ -210,6 +210,7 @@ pub fn list_themes(dir: &Path) -> ThemeList {
 
 /// Writes copies of the built-in themes to `themes/examples/` (never overwriting) so they can be copied up
 /// a level and edited. Failures are ignored: examples are a convenience.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 pub fn seed_examples(dir: &Path) {
     let ex = dir.join("examples");
     if std::fs::create_dir_all(&ex).is_err() {

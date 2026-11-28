@@ -1,17 +1,25 @@
 mod audit;
 mod backup;
 mod calendar;
+mod clock;
 mod commands;
 mod db;
+mod dispatch;
 mod export;
 mod import;
 mod mentions;
 mod spell;
+#[cfg(feature = "web")]
+mod web;
 
+#[cfg(feature = "desktop")]
 use commands::*;
+#[cfg(feature = "desktop")]
 use std::sync::Mutex;
+#[cfg(feature = "desktop")]
 use tauri::Manager;
 
+#[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()

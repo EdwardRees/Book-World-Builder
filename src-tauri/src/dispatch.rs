@@ -1,0 +1,232 @@
+//! The command table. `wf_commands!` (used once, in `commands/mod.rs`) declares every command a single time and
+//! generates, from that one declaration:
+//!   - the plain function (`cmd_impl::<name>`), taking the shared state by reference,
+//!   - the `#[tauri::command]` wrapper of the same name (desktop build only),
+//!   - a row in `COMMAND_NAMES` and an arm in `dispatch_command`, the JSON entry point the web build uses.
+//!
+//! So adding a command is writing one ordinary function inside the macro invocation; the table cannot drift from
+//! the functions. Shared state is recognised by the argument's name (`db`, `dir`, `speller`); every other argument
+//! is read from the JSON object under its camelCase key, the way Tauri's `invoke` names them.
+
+// On the desktop build only the tests use the JSON entry point; the web build uses all of it.
+#![cfg_attr(feature = "desktop", allow(dead_code))]
+
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+/// A command's argument from the JSON object: camelCase key (what the frontend sends), snake_case as a fallback.
+/// A missing key reads as `null`, so `Option` arguments are `None` and required ones fail with a clear message.
+pub fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
+    let camel = snake_to_camel(name);
+    let v = args.get(&camel).or_else(|| args.get(name)).cloned().unwrap_or(Value::Null);
+    serde_json::from_value(v).map_err(|e| format!("Invalid argument `{camel}`: {e}"))
+}
+
+pub fn snake_to_camel(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut upper = false;
+    for c in s.chars() {
+        if c == '_' {
+            upper = true;
+        } else if upper {
+            out.extend(c.to_uppercase());
+            upper = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub fn into_json<T: serde::Serialize, E: std::fmt::Display>(r: Result<T, E>) -> Result<Value, String> {
+    let v = r.map_err(|e| e.to_string())?;
+    serde_json::to_value(v).map_err(|e| e.to_string())
+}
+
+pub const UNAVAILABLE_ON_WEB: &str = "This isn't available in the web version yet.";
+
+/// The type a context argument has in the plain function.
+macro_rules! wf_impl_ty {
+    (db, $t:ty) => { &$crate::commands::Db };
+    (dir, $t:ty) => { &$crate::commands::AppDir };
+    (speller, $t:ty) => { &::std::sync::Arc<$crate::spell::Speller> };
+    ($o:ident, $t:ty) => { $t };
+}
+
+/// The type a context argument has in the Tauri wrapper.
+#[cfg(feature = "desktop")]
+macro_rules! wf_tauri_ty {
+    (db, $t:ty) => { ::tauri::State<'_, $crate::commands::Db> };
+    (dir, $t:ty) => { ::tauri::State<'_, $crate::commands::AppDir> };
+    (speller, $t:ty) => { ::tauri::State<'_, ::std::sync::Arc<$crate::spell::Speller>> };
+    ($o:ident, $t:ty) => { $t };
+}
+
+/// How the Tauri wrapper hands an argument on to the plain function.
+#[cfg(feature = "desktop")]
+macro_rules! wf_pass {
+    (db, $a:ident) => { &*$a };
+    (dir, $a:ident) => { &*$a };
+    (speller, $a:ident) => { &*$a };
+    ($o:ident, $a:ident) => { $a };
+}
+
+/// Where the JSON entry point gets an argument from.
+macro_rules! wf_extract {
+    (db, $ctx:ident, $args:ident, $t:ty) => { &$ctx.db };
+    (dir, $ctx:ident, $args:ident, $t:ty) => { &$ctx.dir };
+    (speller, $ctx:ident, $args:ident, $t:ty) => { &$ctx.speller };
+    ($o:ident, $ctx:ident, $args:ident, $t:ty) => { $crate::dispatch::arg::<$t>($args, stringify!($o))? };
+}
+
+/// True for the arguments that mean the command reads or writes files on disk.
+macro_rules! wf_is_os_arg {
+    (path) => { true };
+    (dest_path) => { true };
+    (dir) => { true };
+    ($o:ident) => { false };
+}
+
+macro_rules! wf_commands {
+    ($(
+        $(#[$m:meta])*
+        pub fn $name:ident($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty $body:block
+    )*) => {
+        /// The plain functions: no Tauri types, so every build can call them.
+        #[allow(unused_imports)]
+        mod cmd_impl {
+            use super::*;
+            $(
+                $(#[$m])*
+                pub fn $name($($arg: $crate::dispatch::wf_impl_ty!($arg, $ty)),*) -> $ret $body
+            )*
+        }
+
+        $(
+            #[cfg(feature = "desktop")]
+            #[::tauri::command]
+            pub fn $name($($arg: $crate::dispatch::wf_tauri_ty!($arg, $ty)),*) -> $ret {
+                cmd_impl::$name($($crate::dispatch::wf_pass!($arg, $arg)),*)
+            }
+        )*
+
+        /// Every command declared above, with whether it needs the operating system's files (so the web build
+        /// answers it with an error for now).
+        #[allow(dead_code)] // read by the tests
+        pub const COMMAND_NAMES: &[(&str, bool)] = &[
+            $( (stringify!($name), false $(|| $crate::dispatch::wf_is_os_arg!($arg))*) ),*
+        ];
+
+        /// `None` when `name` is not one of the commands above.
+        #[allow(unused_variables)]
+        #[cfg_attr(feature = "desktop", allow(dead_code))]
+        fn dispatch_command(ctx: &Ctx, name: &str, args: &::serde_json::Value) -> Option<Result<::serde_json::Value, String>> {
+            Some(match name {
+                $(
+                    stringify!($name) => {
+                        if false $(|| $crate::dispatch::wf_is_os_arg!($arg))* {
+                            Err($crate::dispatch::UNAVAILABLE_ON_WEB.to_string())
+                        } else {
+                            (|| -> Result<::serde_json::Value, String> {
+                                $( let $arg = $crate::dispatch::wf_extract!($arg, ctx, args, $ty); )*
+                                $crate::dispatch::into_json(cmd_impl::$name($($arg),*))
+                            })()
+                        }
+                    }
+                )*
+                _ => return None,
+            })
+        }
+    };
+}
+
+pub(crate) use wf_commands;
+pub(crate) use wf_extract;
+pub(crate) use wf_impl_ty;
+pub(crate) use wf_is_os_arg;
+#[cfg(feature = "desktop")]
+pub(crate) use wf_pass;
+#[cfg(feature = "desktop")]
+pub(crate) use wf_tauri_ty;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::{Ctx, DESKTOP_ONLY, COMMAND_NAMES, dispatch};
+    use serde_json::json;
+
+    fn ctx() -> Ctx {
+        Ctx {
+            db: crate::commands::Db(std::sync::Mutex::new(crate::db::open_in_memory().unwrap())),
+            dir: crate::commands::AppDir(std::path::PathBuf::from("/nonexistent-worldforge-web")),
+            speller: std::sync::Arc::new(crate::spell::Speller::new()),
+        }
+    }
+
+    #[test]
+    fn snake_to_camel_matches_tauri() {
+        assert_eq!(snake_to_camel("world_id"), "worldId");
+        assert_eq!(snake_to_camel("as_of_chapter_id"), "asOfChapterId");
+        assert_eq!(snake_to_camel("id"), "id");
+    }
+
+    /// The names inside `tauri::generate_handler![...]` in lib.rs.
+    fn registered() -> Vec<String> {
+        let src = include_str!("lib.rs");
+        let start = src.find("generate_handler![").expect("generate_handler! in lib.rs") + "generate_handler![".len();
+        let end = start + src[start..].find(']').unwrap();
+        src[start..end]
+            .split(',')
+            .map(|s| s.trim().rsplit("::").next().unwrap().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn every_desktop_command_is_in_the_dispatch_table_or_on_the_desktop_only_list() {
+        let table: Vec<&str> = COMMAND_NAMES.iter().map(|(n, _)| *n).collect();
+        for name in registered() {
+            assert!(table.contains(&name.as_str()) || DESKTOP_ONLY.contains(&name.as_str()), "{name} is registered with Tauri but is neither in the dispatch table nor DESKTOP_ONLY");
+        }
+    }
+
+    #[test]
+    fn every_dispatch_command_is_registered_with_tauri() {
+        let reg = registered();
+        for (n, _) in COMMAND_NAMES {
+            assert!(reg.iter().any(|r| r == n), "{n} is in the dispatch table but not registered in lib.rs generate_handler!");
+        }
+        for n in DESKTOP_ONLY {
+            assert!(reg.iter().any(|r| r == n), "{n} is DESKTOP_ONLY but not registered");
+        }
+        let mut sorted: Vec<&str> = COMMAND_NAMES.iter().map(|(n, _)| *n).collect();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), COMMAND_NAMES.len(), "duplicate command names");
+    }
+
+    #[test]
+    fn dispatch_answers_unknown_desktop_only_and_file_commands_with_clear_errors() {
+        let c = ctx();
+        assert!(dispatch(&c, "no_such_cmd", &json!({})).unwrap_err().contains("Unknown command"));
+        assert!(dispatch(&c, "print_window_cmd", &json!({})).unwrap_err().contains("desktop app"));
+        assert_eq!(dispatch(&c, "export_docx_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
+        assert_eq!(dispatch(&c, "import_asset_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
+        let needs_os = COMMAND_NAMES.iter().filter(|(_, os)| *os).count();
+        // Phase 4 replaces these with byte-based variants; update the number as they move over.
+        assert_eq!(needs_os, 24, "commands taking `dir`, `path` or `dest_path` (unavailable on the web for now)");
+    }
+
+    #[test]
+    fn dispatch_runs_commands_with_camel_case_arguments() {
+        let c = ctx();
+        let book = dispatch(&c, "get_book", &json!({})).unwrap();
+        let world_id = book["world_id"].as_str().expect("book has a world_id").to_string();
+        let created = dispatch(&c, "create_book_cmd", &json!({ "worldId": world_id, "title": "Second", "subtitle": null })).unwrap();
+        assert_eq!(created["title"], "Second");
+        let books = dispatch(&c, "list_books_cmd", &json!({ "worldId": world_id })).unwrap();
+        assert_eq!(books.as_array().unwrap().len(), 2);
+        let err = dispatch(&c, "list_books_cmd", &json!({})).unwrap_err();
+        assert!(err.contains("worldId"), "{err}");
+    }
+}
