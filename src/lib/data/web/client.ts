@@ -14,9 +14,9 @@ export interface WebCoreClient {
   invoke(name: string, args?: Record<string, unknown>): Promise<any>;
 }
 
+/** Why this browser cannot run the core, or null. (Whether Workers exist is checked where the Worker is created.) */
 export function unsupportedReason(): string | null {
   if (typeof WebAssembly === 'undefined') return 'This browser does not support WebAssembly, which WorldForge needs. Please use a current version of Chrome, Edge, Firefox or Safari.';
-  if (typeof Worker === 'undefined') return 'This browser does not support Web Workers, which WorldForge needs. Please use a current version of Chrome, Edge, Firefox or Safari.';
   return null;
 }
 

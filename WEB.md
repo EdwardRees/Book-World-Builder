@@ -1,7 +1,7 @@
-# WorldForge web build (Phase 1: the wasm core)
+# WorldForge web build (Phases 1-2: the wasm core and the in-browser UI)
 
 The Rust core also compiles to `wasm32-unknown-unknown` and runs in a browser (or node) without Tauri. It exposes three
-functions through wasm-bindgen. Everything is in memory; persistence (OPFS) and the UI adapter come in later phases.
+functions through wasm-bindgen. Everything is in memory; persistence (OPFS) comes in a later phase.
 
 | Export | What it does |
 | --- | --- |
@@ -32,7 +32,7 @@ Using the script (build + wasm-bindgen into `src-tauri/target/web-pkg`):
 
 ```sh
 src-tauri/web-tests/build.sh nodejs   # for the node smoke test
-src-tauri/web-tests/build.sh web      # ES module output for a browser
+src-tauri/web-tests/build.sh web      # ES module output for a browser; also copied to static/wasm (git-ignored)
 ```
 
 Or by hand, from `src-tauri/`:
@@ -65,3 +65,32 @@ A command that takes `dir`, `path` or `dest_path` needs files on disk, and the w
 available in the web version yet." (24 commands today: imports, exports, backup/restore, assets, themes). Phase 4
 adds byte-based versions. `open_themes_folder_cmd`, `open_print_window_cmd` and `print_window_cmd` are desktop-only
 (`DESKTOP_ONLY`).
+
+## Running the UI in a browser (Phase 2)
+
+```sh
+src-tauri/web-tests/build.sh web   # once, and after any Rust change: writes static/wasm/
+pnpm dev                           # open http://127.0.0.1:1420 in a normal browser
+```
+
+If `wasm-bindgen` is not on your PATH but wasm-pack has cached it, put that folder on PATH
+(`~/Library/Caches/.wasm-pack/wasm-bindgen-*`). Without `static/wasm` the app shows "The editor engine is missing".
+A desktop build made while `static/wasm` exists would bundle it; delete the folder first.
+
+How it fits together:
+
+- `src/lib/data/make.ts`: `makeAdapter(invoke)`, the single mapping from `DataAdapter` methods to command names.
+  `tauri.ts` passes Tauri's `invoke`; `wasm.ts` passes the worker client's.
+- `src/lib/data/web/core.ts`: the worker's message handler (init, call), free of the Worker API; one request at a time.
+  `worker.ts` loads `/wasm/worldforge_lib.js` and wires it to `postMessage`; `client.ts` is the promise RPC (errors
+  reject with the Rust error string, like Tauri's invoke).
+- `src/lib/data/index.ts` picks the adapter: Tauri when `__TAURI_INTERNALS__` is in `window`, otherwise wasm. The root
+  layout shows "Loading WorldForge..." until the core is ready, and a plain error (with "Try again") if it cannot start.
+- `src/lib/dialogs.ts` wraps the Tauri file pickers; in a browser they report "This isn't available in the web version yet."
+
+Not yet in the browser: everything that needs files (the 24 commands above plus the three desktop-only ones): importing
+.docx/.odt, inserting images and covers, exports (docx, odt, epub, wiki, CSV, family image), print/PDF, backup/restore
+and custom themes (built-in themes only). The database is in memory: reloading the page loses everything (Phase 3).
+
+Tests: `src-tauri/web-tests/build.sh nodejs && pnpm test` runs `src/lib/data/web/wasm.test.ts` against the real core
+(it skips with a warning if the nodejs build is missing).
