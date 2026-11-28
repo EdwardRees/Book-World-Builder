@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WorldForge: write your book beside your world</title>
+  <meta name="description" content="WorldForge is a desktop app for authors that keeps your manuscript and your world-building notes together, linked, and on your own computer.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#fbfaf7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#17161a" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="#main"><img src="img/icon.svg" alt="" width="32" height="32"> WorldForge</a>
+      <nav class="site-nav" aria-label="Page sections">
+        <ul>
+          <li><a href="#what">What it is</a></li>
+          <li><a href="#features">Features</a></li>
+          <li><a href="#screens">Screens</a></li>
+          <li><a href="#download">Download</a></li>
+          <li><a href="#limits">Known limits</a></li>
+        </ul>
+      </nav>
+      <a class="header-gh" href="https://github.com/EdwardRees/Book-World-Builder">GitHub</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap">
+        <div class="hero-copy">
+          <p class="kicker">A desktop app for authors</p>
+          <h1 id="hero-title">WorldForge</h1>
+          <p class="pitch">Write your book beside the world it happens in.</p>
+          <p class="sub">Your chapters, characters, places, timelines and secrets live in one linked workspace, and everything stays on your own computer.</p>
+          <div class="cta-row">
+            <a class="btn large" href="#download">Download WorldForge</a>
+            <a class="btn large secondary" href="#features">See what it does</a>
+          </div>
+          <p class="fine">For macOS and Windows. Open source under the MIT licence.</p>
+        </div>
+        <figure class="hero-shot">
+          <div class="shot-frame">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="img/hero-dark.png">
+              <img src="img/hero-light.png" width="1600" height="1000"
+                   alt="WorldForge's reading view showing the opening of a chapter. Character, place, group and thing names in the text are underlined and tinted in different colours, and a side list shows the characters in the chapter.">
+            </picture>
+          </div>
+          <figcaption>The reading view highlights every name from your world as you read, even when a character is called by a nickname or a title. (Sample story: all names and text are invented.)</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="band" id="what" aria-labelledby="what-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="what-title">What it is</h2>
+        </div>
+        <p class="lead">If your story has a big cast or a big world, you probably keep chapters in one program and character sheets, maps and timelines somewhere else. WorldForge puts them side by side and connects them, so the notes and the book never drift apart.</p>
+        <ul class="cards">
+          <li class="card">
+            <h3>Your book and your world, together</h3>
+            <p>Write chapters in a clean editor. Beside them, keep entries for every character, place, group and object, with the details you would otherwise lose in a folder of documents.</p>
+          </li>
+          <li class="card">
+            <h3>It knows who you are talking about</h3>
+            <p>Give a character a nickname, a title or a former name and the app understands they are the same person. Names are found in your chapters, so you can open a character and see where they appear, or search by any of their names.</p>
+          </li>
+          <li class="card">
+            <h3>Yours alone</h3>
+            <p>Your work is stored in a file on your own machine. Nothing leaves it. The app makes a backup every day it is running, and you can make and restore your own.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="band alt" id="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="features-title">What you can do with it</h2>
+          <p>Everything below is in version 2.0. Some of it has had less real-world testing than the rest; see <a href="#limits">Known limits</a>.</p>
+        </div>
+        <div class="feature-grid">
+
+          <article class="feature" aria-labelledby="f-write">
+            <h3 id="f-write">Write</h3>
+            <p class="tag">Draft, revise and read your book.</p>
+            <ul>
+              <li>A chapter editor with an outline, word counts, autosave and revision history.</li>
+              <li>Move blocks of text around with a drag handle or the keyboard.</li>
+              <li>Special blocks for letters and text-message threads.</li>
+              <li>A reading view that highlights character, place, group and thing names, and lists who is in each chapter.</li>
+              <li>Built-in spell-check that never &ldquo;corrects&rdquo; your names or glossary terms.</li>
+              <li>Several books in one world, and a cover image for each book if you want one.</li>
+              <li>A progress page for word counts.</li>
+            </ul>
+          </article>
+
+          <article class="feature" aria-labelledby="f-world">
+            <h3 id="f-world">World database</h3>
+            <p class="tag">A linked set of notes about everything in your story.</p>
+            <ul>
+              <li>Entries for characters, places, groups, families, items, events, concepts and rule systems, from ready-made templates you can adapt.</li>
+              <li>Aliases, nicknames and titles, with every mention found in your chapters and searchable by any name.</li>
+              <li>Tags, chapter breakdowns (summary, point of view, location) and notes.</li>
+              <li>Relationships and group memberships, optionally limited to the chapters where they hold.</li>
+              <li>A series bible: how each entry stands in each book, as a table you can export to a spreadsheet.</li>
+              <li>A glossary, and an audit that points out broken links, clashing aliases and other loose ends.</li>
+            </ul>
+          </article>
+
+          <article class="feature" aria-labelledby="f-views">
+            <h3 id="f-views">Maps, graph, family, timeline and boards</h3>
+            <p class="tag">See how everything fits together.</p>
+            <ul>
+              <li>A relationship graph you can pan, zoom and rearrange.</li>
+              <li>Family trees with partners, adoptions and step-relations, which you can export as an image.</li>
+              <li>Maps with pins, regions and paths, plus a place hierarchy (a first, simple version).</li>
+              <li>A timeline in your world&rsquo;s own calendar, with imprecise dates, eras, a zoomable axis, and a view of &ldquo;everything up to chapter N&rdquo;. Characters&rsquo; ages are worked out for you.</li>
+              <li>Free-form boards for sticky notes, entry cards and images, joined by labelled connectors, with undo and redo.</li>
+              <li>Every drag has a keyboard or form alternative.</li>
+            </ul>
+          </article>
+
+          <article class="feature" aria-labelledby="f-lens">
+            <h3 id="f-lens">Story lens and a spoiler-aware wiki</h3>
+            <p class="tag">Keep track of who knows what, and when.</p>
+            <ul>
+              <li>Record secrets, lies and rumours, and which character learns each one in which chapter.</li>
+              <li>Ask &ldquo;what does she know by chapter 12?&rdquo;, &ldquo;who knows this?&rdquo;, or &ldquo;what does the reader know that she does not?&rdquo;.</li>
+              <li>An in-app wiki with <code>[[links]]</code>, backlinks and a broken-link report.</li>
+              <li>Publish a wiki as plain web pages that open offline. You choose a spoiler horizon (everything, the end of a book, or a chapter), and entries revealed later are left out entirely.</li>
+            </ul>
+          </article>
+
+          <article class="feature" aria-labelledby="f-io">
+            <h3 id="f-io">Import and export</h3>
+            <p class="tag">Bring a manuscript in; send a book out.</p>
+            <ul>
+              <li>Import Word (.docx) and OpenDocument (.odt) manuscripts. The app proposes chapters, tells you why it split where it did, and lets you correct it before anything is saved.</li>
+              <li>Export to Word (.docx), OpenDocument (.odt) and EPUB, with an e-reader preview inside the app.</li>
+              <li>Print or save as PDF through your system&rsquo;s print dialog, using your book style: trim size, margins, fonts, chapter headings and front and back matter.</li>
+              <li>Publish the world wiki as a folder or a .zip of web pages.</li>
+            </ul>
+          </article>
+
+          <article class="feature" aria-labelledby="f-themes">
+            <h3 id="f-themes">Themes</h3>
+            <p class="tag">Make it comfortable to look at all day.</p>
+            <ul>
+              <li>Light, Dark and High contrast themes built in.</li>
+              <li>A theme editor for colours, fonts, corner radius, spacing and text size, with a live preview.</li>
+              <li>Contrast badges tell you whether each colour pairing meets WCAG guidelines. They are advice and never stop you saving.</li>
+              <li>Share a theme as a small JSON file.</li>
+            </ul>
+          </article>
+
+          <article class="feature" aria-labelledby="f-privacy">
+            <h3 id="f-privacy">Privacy and backups</h3>
+            <p class="tag">Local-first, on purpose.</p>
+            <ul>
+              <li>Your world is stored in a database on your own computer. Nothing leaves your machine.</li>
+              <li>A daily automatic backup while the app runs, and manual backups whenever you like.</li>
+              <li>Restoring a backup checks the file first and saves a safety backup of what you had.</li>
+              <li>Uninstalling the app leaves your data where it was.</li>
+            </ul>
+          </article>
+
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="screens" aria-labelledby="screens-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="screens-title">Screens</h2>
+          <p>These are screenshots of the real app, filled with an invented fantasy world (&ldquo;Veyra&rdquo;). Select an image to open it full size.</p>
+        </div>
+        <ul class="gallery">
+
+          <li>
+            <figure>
+              <a class="shot" href="img/entry.png"><div class="shot-frame"><img src="img/entry.png" width="1600" height="1000" loading="lazy"
+                alt="The entry editor for a character: a list of the world's entries grouped by type on the left, then the character's name, type, subtitle and summary, with a large illustrated portrait and its alt text on the right."></div></a>
+              <figcaption><strong>A world entry</strong>Every character, place and thing gets its own entry, with a summary, a template of details and a picture.</figcaption>
+            </figure>
+          </li>
+
+          <li>
+            <figure>
+              <a class="shot" href="img/graph.png"><div class="shot-frame"><img src="img/graph.png" width="1600" height="1180" loading="lazy"
+                alt="The relationship graph: circles for characters, squares for groups and a diamond for a family, joined by labelled lines and arrows, with controls for story point, filters and zoom above."></div></a>
+              <figcaption><strong>Relationship graph</strong>Characters, groups and families as a web you can drag around. Move the story point to see the connections as they were at a chapter.</figcaption>
+            </figure>
+          </li>
+
+          <li>
+            <figure>
+              <a class="shot" href="img/timeline.png"><div class="shot-frame"><img src="img/timeline.png" width="1600" height="830" loading="lazy"
+                alt="The timeline axis zoomed to a few years, showing events as markers and bars along a year line, with the details of one selected event underneath."></div></a>
+              <figcaption><strong>Timeline</strong>Events on a zoomable axis in your world&rsquo;s own calendar, separate from the order of your chapters.</figcaption>
+            </figure>
+          </li>
+
+          <li>
+            <figure>
+              <a class="shot" href="img/board.png"><div class="shot-frame"><img src="img/board.png" width="1600" height="1000" loading="lazy"
+                alt="A board: coloured sticky notes, entry cards for characters and an item, and an illustration, joined by labelled connectors with arrowheads."></div></a>
+              <figcaption><strong>Boards</strong>Sticky notes, entry cards and pictures on a free-form canvas, with labelled connectors.</figcaption>
+            </figure>
+          </li>
+
+          <li>
+            <figure>
+              <a class="shot" href="img/lens.png"><div class="shot-frame"><img src="img/lens.png" width="1600" height="1000" loading="lazy"
+                alt="The Story lens page showing irony gaps: a table of facts the reader knows by the end of the story that one character does not know, or only believes or suspects, with the chapter where the reader learns each."></div></a>
+              <figcaption><strong>Story lens</strong>Who knows what, as of any chapter. Here: what the reader knows that one character does not.</figcaption>
+            </figure>
+          </li>
+
+          <li>
+            <figure>
+              <a class="shot" href="img/export.png"><div class="shot-frame"><img src="img/export.png" width="1600" height="1180" loading="lazy"
+                alt="The Export page: a list of the book's ten chapters with checkboxes, and below it a phone-shaped e-reader preview of the EPUB showing the heading and first paragraphs of chapter one, with text size and light, sepia and dark buttons."></div></a>
+              <figcaption><strong>Export and e-reader preview</strong>Choose chapters and a format, and preview the EPUB in a phone-shaped reader before you save it.</figcaption>
+            </figure>
+          </li>
+
+          <li>
+            <figure>
+              <a class="shot" href="img/themes.png"><div class="shot-frame"><img src="img/themes.png" width="1600" height="1000" loading="lazy"
+                alt="The theme editor: a list of themes and colour controls on the left, a live preview in a dark theme on the right, and a row of contrast checks all marked as passing."></div></a>
+              <figcaption><strong>Theme editor</strong>Edit colours and fonts with a live preview (here previewing the Dark theme) and contrast checks.</figcaption>
+            </figure>
+          </li>
+
+        </ul>
+      </div>
+    </section>
+
+    <section class="band alt" id="download" aria-labelledby="download-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="download-title">Download</h2>
+          <p>Choose your system. The buttons open the latest release on GitHub, where the installers are listed.</p>
+        </div>
+
+        <div class="dl-grid">
+          <div class="dl-card">
+            <h3>macOS</h3>
+            <p class="req">macOS 11 or later. Builds for Apple Silicon and for Intel Macs (a .dmg for each).</p>
+            <div class="btns">
+              <a class="btn" href="https://github.com/EdwardRees/Book-World-Builder/releases/latest">Apple Silicon (.dmg)</a>
+              <a class="btn secondary" href="https://github.com/EdwardRees/Book-World-Builder/releases/latest">Intel (.dmg)</a>
+            </div>
+          </div>
+          <div class="dl-card">
+            <h3>Windows</h3>
+            <p class="req">Windows 10 or 11. An installer as a .exe or as an .msi.</p>
+            <div class="btns">
+              <a class="btn" href="https://github.com/EdwardRees/Book-World-Builder/releases/latest">Installer (.exe)</a>
+              <a class="btn secondary" href="https://github.com/EdwardRees/Book-World-Builder/releases/latest">Installer (.msi)</a>
+            </div>
+          </div>
+        </div>
+        <p class="fine">Linux builds come from the same release process, and you can build from source on any system Tauri supports. See the <a href="https://github.com/EdwardRees/Book-World-Builder#getting-started">README</a>.</p>
+
+        <div class="callout" role="note">
+          <h3>The downloads are not signed yet</h3>
+          <p>Signing needs paid developer certificates, which the project does not have yet, so macOS and Windows will warn you the first time you open WorldForge. That is expected for an unsigned app. Here is what to do.</p>
+        </div>
+
+        <details>
+          <summary>macOS: &ldquo;WorldForge cannot be opened&rdquo;</summary>
+          <div>
+            <p>macOS&rsquo;s Gatekeeper says the app &ldquo;cannot be opened&rdquo; because it is not signed. Either of these gets past it:</p>
+            <ol>
+              <li>Put WorldForge in your Applications folder, then <strong>right-click</strong> the app and choose <strong>Open</strong>.</li>
+              <li>Or, in Terminal, remove the quarantine mark: <code>xattr -dr com.apple.quarantine /Applications/WorldForge.app</code></li>
+            </ol>
+          </div>
+        </details>
+        <details>
+          <summary>Windows: SmartScreen warns about the installer</summary>
+          <div>
+            <p>SmartScreen warns about installers that are not signed.</p>
+            <ol>
+              <li>Run the installer. When the warning appears, select <strong>More info</strong>.</li>
+              <li>Select <strong>Run anyway</strong>.</li>
+            </ol>
+            <p>WorldForge uses the WebView2 component, which comes with Windows 11.</p>
+          </div>
+        </details>
+
+        <p class="soon"><strong>A web version is coming.</strong> There is nothing to try yet and no date to share.</p>
+        <p class="fine">Where your data lives: in the app data folder for <code>com.worldforge.app</code> (on Windows <code>%APPDATA%\com.worldforge.app</code>; on macOS <code>~/Library/Application Support/com.worldforge.app</code>). A new version opens and updates the same data, but it is wise to back that folder up before a major upgrade. There is no automatic updating yet, so check this page or the releases for new versions.</p>
+      </div>
+    </section>
+
+    <section class="band" id="limits" aria-labelledby="limits-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="limits-title">Known limits</h2>
+          <p>WorldForge is new. It has automated tests, but it has not yet had a full manual pass in the real app. Here is what we know.</p>
+        </div>
+        <ul class="limits">
+          <li><strong>Windows is untried by hand.</strong> It is built and tested automatically on Windows, but nobody has clicked through it on a real Windows machine yet. Please report anything that looks off.</li>
+          <li><strong>Several screens have only been tested by machine.</strong> That includes the graph, family tree, timeline, boards, story lens, theme editor and the published wiki. Real mouse dragging, touch and small windows are the least checked.</li>
+          <li><strong>Check your exports.</strong> Word export was verified in LibreOffice only, not Microsoft Word or Google Docs. ODT and EPUB export have not been opened in a real word processor or e-reader.</li>
+          <li><strong>PDF goes through your system&rsquo;s print dialog.</strong> The app does not write the PDF itself, cannot number the pages of a contents list, and cannot make chapters start on right-hand pages. Page numbers and paper size may behave differently on macOS and Windows.</li>
+          <li><strong>Import is tuned on test manuscripts.</strong> It has not been run on a wide range of real ones, so expect to correct some chapter splits. The review screen shows why each split was made. Tables, footnotes and comments are simplified into text and notes.</li>
+          <li><strong>Maps are the simple version.</strong> Pins, regions and paths, with room to grow.</li>
+          <li><strong>The published wiki leaves out hidden entries but does not rewrite your prose.</strong> A hidden name that you typed into a visible page stays there. The preview warns where it finds one. Reader-chosen spoiler settings are not built: the horizon is fixed when you publish.</li>
+          <li><strong>&ldquo;WorldForge&rdquo; is a working name</strong>, and the downloads are unsigned (see above).</li>
+        </ul>
+        <p class="fine" style="margin-top:1.5rem">The full, detailed list is in the <a href="https://github.com/EdwardRees/Book-World-Builder#known-gaps">README under &ldquo;Known gaps&rdquo;</a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p><strong>WorldForge</strong>, a local-first desktop app for authors. Released under the <a href="https://github.com/EdwardRees/Book-World-Builder/blob/main/LICENSE">MIT licence</a>.</p>
+      <ul aria-label="Project links">
+        <li><a href="https://github.com/EdwardRees/Book-World-Builder">Source on GitHub</a></li>
+        <li><a href="https://github.com/EdwardRees/Book-World-Builder/releases/latest">Latest release</a></li>
+        <li><a href="https://github.com/EdwardRees/Book-World-Builder/blob/main/CHANGELOG.md">Changelog</a></li>
+        <li><a href="https://github.com/EdwardRees/Book-World-Builder/blob/main/THIRD_PARTY_NOTICES.md">Third-party notices</a></li>
+      </ul>
+      <p>Screenshots show an invented sample world. This page uses no cookies, scripts or external resources.</p>
+    </div>
+  </footer>
+</body>
+</html>
