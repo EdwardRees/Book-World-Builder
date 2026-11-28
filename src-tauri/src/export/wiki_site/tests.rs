@@ -634,6 +634,7 @@ fn site_paths_are_validated() {
 }
 
 #[test]
+#[cfg(unix)] // uses a Unix symlink
 fn folder_export_needs_a_new_or_empty_folder_and_never_overwrites() {
     let f = fixture();
     let b = build(&f, &opts(ch(&f.ch1)));

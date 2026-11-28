@@ -381,6 +381,7 @@ fn span_of(cal: &Calendar, d: &Date) -> Span {
 
 /// Age of someone born on `born` at `as_of`, as a range when the dates are imprecise. Needs a birth date.
 /// Never guesses: an imprecise birth or as-of date widens the range instead.
+#[cfg(test)]
 pub fn age_at(cal: &Calendar, born: &Date, died: Option<&Date>, as_of: &Date) -> Age {
     age_core(span_of(cal, born), died.map(|d| span_of(cal, d)), span_of(cal, as_of))
 }
@@ -440,6 +441,7 @@ impl MonthRemap {
         self.map.get((old as usize).wrapping_sub(1)).copied().flatten()
     }
     /// True when the old month stays at the same position, so a stored date keeps its meaning.
+    #[cfg(test)]
     pub fn is_stable(&self, old: u32) -> bool {
         self.new_position(old) == Some(old)
     }

@@ -566,6 +566,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[cfg(unix)] // uses a Unix symlink
     fn resolver_refuses_symlinks_that_escape() {
         let (_c, _w, t, data) = setup();
         let secret = t.file("secret.txt", b"top secret");

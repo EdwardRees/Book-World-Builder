@@ -58,6 +58,18 @@ pnpm tauri dev      # run the desktop app with hot reload
 
 The database is created on first launch as `worldforge.db` in the app data directory. A daily automatic backup is made while the app runs.
 
+## Platforms and installing
+
+macOS (11+) and Windows (10/11, uses the built-in WebView2) are the supported desktop targets; Linux builds come from the same release workflow. Release builds are produced per OS by `.github/workflows/release.yml` (tag `vX.Y.Z`), and CI runs the full test suite on macOS and Windows. Windows-specific notes:
+
+- Windows needs the [MSVC build tools](https://tauri.app/start/prerequisites/#windows) and WebView2 (preinstalled on Windows 11) to build from source.
+- Installers are an NSIS `.exe` and an `.msi`. They are unsigned until you add a certificate, so SmartScreen shows "More info", then "Run anyway".
+- Data lives in `%APPDATA%\com.worldforge.app`; on macOS in `~/Library/Application Support/com.worldforge.app`.
+- Printing to PDF uses the system print dialog ("Microsoft Print to PDF" on Windows).
+- Not yet tried on a real Windows machine: the code avoids OS-specific paths and CI compiles and tests it there, but nobody has clicked through it. Please report anything that looks off.
+
+Release and signing steps are in [RELEASING.md](RELEASING.md).
+
 ## Common commands
 
 | Command | What it does |

@@ -1,8 +1,10 @@
 [package]
 name = "worldforge"
-version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+version = "2.0.0"
+description = "Manuscript editor with a linked world-building database"
+authors = ["Edward Rees"]
+license = "MIT"
+repository = "https://github.com/EdwardRees/Book-World-Builder"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

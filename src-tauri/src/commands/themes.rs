@@ -814,6 +814,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // uses a Unix symlink
     fn import_file_confines_the_untrusted_path() {
         let t = tmp();
         let dir = t.0.join("themes");

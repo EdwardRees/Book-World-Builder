@@ -358,6 +358,7 @@ fn automatic_backup_runs_once_a_day_only_when_changed_and_rotates() {
 }
 
 #[test]
+#[cfg(unix)] // uses a Unix symlink
 fn named_backups_resolve_only_inside_the_backups_folder() {
     let e = env();
     e.chapter("Alpha", "words");
