@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 /** Every invoke('name') in the adapter must be registered in generate_handler!, and every registered command used. */
 describe('Tauri command registration', () => {
-  const [adapter] = Object.values(import.meta.glob<string>('./tauri.ts', { query: '?raw', import: 'default', eager: true }));
+  const [adapter] = Object.values(import.meta.glob<string>('./make.ts', { query: '?raw', import: 'default', eager: true }));
   const [lib] = Object.values(import.meta.glob<string>('../../../src-tauri/src/lib.rs', { query: '?raw', import: 'default', eager: true }));
   const invoked = new Set([...adapter.matchAll(/invoke\('([a-z_0-9]+)'/g)].map((m) => m[1]));
   const block = lib.slice(lib.indexOf('generate_handler!['), lib.indexOf(']', lib.indexOf('generate_handler![')));
