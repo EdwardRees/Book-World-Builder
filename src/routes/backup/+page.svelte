@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { beforeNavigate } from '$app/navigation';
-  import { open, save } from '@tauri-apps/plugin-dialog';
+  import { open, save } from '$lib/dialogs';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import type { BackupFile, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport } from '$lib/types';

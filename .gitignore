@@ -8,3 +8,6 @@ node_modules
 !.env.example
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# Web build output (src-tauri/web-tests/build.sh web)
+/static/wasm

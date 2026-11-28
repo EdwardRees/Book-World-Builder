@@ -5,7 +5,7 @@
    * in Rust on save/import; this page only talks to the adapter and the theme store.
    */
   import { beforeNavigate, goto } from '$app/navigation';
-  import { open, save } from '@tauri-apps/plugin-dialog';
+  import { open, save } from '$lib/dialogs';
   import { data } from '$lib/data';
   import { themeStore } from '$lib/stores/theme.svelte';
   import { VARIABLE_NAMES, type ThemeDef } from '$lib/themes';

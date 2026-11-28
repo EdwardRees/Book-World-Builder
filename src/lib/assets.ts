@@ -1,4 +1,4 @@
-import { open } from '@tauri-apps/plugin-dialog';
+import { open } from '$lib/dialogs';
 import { data } from '$lib/data';
 import type { Asset } from '$lib/types';
 

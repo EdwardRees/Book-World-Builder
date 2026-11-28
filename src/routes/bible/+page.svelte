@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
-  import { save } from '@tauri-apps/plugin-dialog';
+  import { save } from '$lib/dialogs';
   import { BIBLE_CSV_NAME, bibleTable, bibleText, cellFor, cellState, cellSummary, filterBible, sortBible, type BibleSortKey, type SortDir } from '$lib/bible';
   import { ENTRY_TYPES, chapterRefLabel, typeLabel } from '$lib/world';
   import type { EntryType, SeriesBible } from '$lib/types';

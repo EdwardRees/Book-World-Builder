@@ -2,7 +2,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { save } from '@tauri-apps/plugin-dialog';
+  import { save } from '$lib/dialogs';
   import { data } from '$lib/data';
   import { assetUrl } from '$lib/assets';
   import { manuscript } from '$lib/stores/manuscript.svelte';

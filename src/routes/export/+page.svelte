@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { goto } from '$app/navigation';
-  import { save } from '@tauri-apps/plugin-dialog';
+  import { save } from '$lib/dialogs';
   import { data } from '$lib/data';
   import { manuscript, chapterLabel } from '$lib/stores/manuscript.svelte';
   import { chapterRefLabel } from '$lib/world';

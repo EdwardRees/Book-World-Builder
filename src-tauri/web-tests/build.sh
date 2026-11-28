@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the web (wasm) core and runs the wasm-bindgen CLI over it. See WEB.md.
-# Output: src-tauri/target/web-pkg (git-ignored with the rest of target/).
+# Output: nodejs -> src-tauri/target/web-pkg; web -> src-tauri/target/web-pkg-web, copied to ../static/wasm for the
+# browser UI (git-ignored).
 # Usage: web-tests/build.sh [nodejs|web]   (default nodejs, for the node smoke test)
 set -eu
 cd "$(dirname "$0")/.."
@@ -24,10 +25,17 @@ if ! command -v wasm-bindgen >/dev/null 2>&1 || ! wasm-bindgen --version | grep 
 fi
 
 OUT=target/web-pkg
+[ "$TARGET" = web ] && OUT=target/web-pkg-web
 rm -rf "$OUT"
 wasm-bindgen --target "$TARGET" --out-dir "$OUT" target/wasm32-unknown-unknown/release/worldforge_lib.wasm
 if [ "$TARGET" = nodejs ]; then
   # The repo's root package.json says "type": "module"; the nodejs glue is CommonJS.
   printf '{"type":"commonjs"}\n' > "$OUT/package.json"
+fi
+if [ "$TARGET" = web ]; then
+  rm -rf ../static/wasm
+  mkdir -p ../static/wasm
+  cp "$OUT"/worldforge_lib.js "$OUT"/worldforge_lib_bg.wasm ../static/wasm/
+  echo "Copied to static/wasm"
 fi
 ls -l "$OUT"/*.wasm

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { open, save } from '@tauri-apps/plugin-dialog';
+  import { open, save } from '$lib/dialogs';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { BUILTIN_THEMES, type ThemeDef } from '$lib/themes';

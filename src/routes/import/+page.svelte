@@ -1,6 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { open } from '@tauri-apps/plugin-dialog';
+  import { open } from '$lib/dialogs';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { blockLabel, describeCounts, mergeChapters, needsCheck, splitChapter, summarize, toReview, wordCount, type ReviewChapter } from '$lib/import';

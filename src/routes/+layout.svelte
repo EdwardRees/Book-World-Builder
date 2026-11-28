@@ -12,8 +12,12 @@
   import SideNav from '$lib/components/SideNav.svelte';
   import { goto } from '$app/navigation';
   import { NAV, areaTarget, locate } from '$lib/nav';
+  import { dataReady, inTauri } from '$lib/data';
 
   let { children } = $props();
+
+  // In a browser the wasm core loads first (instant on desktop); nothing talks to the data layer until it is ready.
+  let boot = $state<'loading' | 'ready' | { error: string }>(inTauri ? 'ready' : 'loading');
 
   // The book style follows the active book (switching books, or opening a chapter of another book).
   $effect(() => {
@@ -50,9 +54,15 @@
     const onMq = () => { narrow = mq.matches; sheetOpen = false; };
     mq.addEventListener('change', onMq);
     themeStore.applyCached();
-    void themeStore.load();
-    void settings.load();
-    void manuscript.init();
+    dataReady().then(
+      () => {
+        boot = 'ready';
+        void themeStore.load();
+        void settings.load();
+        void manuscript.init();
+      },
+      (e) => { boot = { error: e instanceof Error ? e.message : String(e) }; }
+    );
     const onHide = () => void manuscript.flush();
     window.addEventListener('beforeunload', onHide);
     window.addEventListener('blur', onHide);
@@ -64,7 +74,17 @@
   });
 </script>
 
-{#if page.url.pathname.startsWith('/print')}
+{#if boot !== 'ready'}
+  <main class="boot">
+    {#if boot === 'loading'}
+      <p role="status">Loading WorldForge…</p>
+    {:else}
+      <h1>WorldForge could not start</h1>
+      <p role="alert">{boot.error}</p>
+      <p><button type="button" onclick={() => location.reload()}>Try again</button></p>
+    {/if}
+  </main>
+{:else if page.url.pathname.startsWith('/print')}
   {@render children()}
 {:else}
 <div class="app">
@@ -89,6 +109,8 @@
 {/if}
 
 <style>
+  .boot { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; padding: 2rem; text-align: center; }
+  .boot h1 { font-size: 1.25rem; margin: 0; }
   .app { display: flex; flex-direction: column; height: 100vh; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--divider); background: var(--surface); }
   .grow { flex: 1; }
