@@ -1093,7 +1093,9 @@ pub const DESKTOP_ONLY: &[&str] = &["open_themes_folder_cmd", "open_print_window
 ///   are (images and themes come from the database).
 /// - `WEB_UNSUPPORTED`: answered with "not available in the web version yet" (the desktop backup zip: the browser has
 ///   its own backup of the database file).
-#[cfg_attr(feature = "desktop", allow(dead_code))]
+// WEB_BYTES and WEB_DIR_OK are documentation the tests check (the dispatch tests read them); no non-test code does, in
+// the desktop or the wasm build, so the dead-code lint is silenced outside tests.
+#[cfg_attr(not(test), allow(dead_code))]
 pub const WEB_BYTES: &[&str] = &[
     "preview_import_cmd",
     "import_asset_cmd",
@@ -1106,7 +1108,7 @@ pub const WEB_BYTES: &[&str] = &[
     "import_theme_file_cmd",
     "export_theme_file_cmd",
 ];
-#[cfg_attr(feature = "desktop", allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub const WEB_DIR_OK: &[&str] = &[
     "asset_data_url_cmd",
     "delete_asset_cmd",

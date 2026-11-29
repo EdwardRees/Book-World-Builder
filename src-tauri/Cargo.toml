@@ -63,3 +63,9 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# The browser (wasm) build is sized for download, not speed: see WEB.md, "Phase 6". Built by web-tests/build.sh with
+# `--profile web`. Desktop builds never use it.
+[profile.web]
+inherits = "release"
+opt-level = "s"
