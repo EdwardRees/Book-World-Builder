@@ -422,6 +422,15 @@ pub fn csv_text(header: &[String], rows: &[Vec<String>]) -> DbResult<String> {
 /// be an absolute path to a `.csv` file in an existing folder (no `..`, not a folder or link). A UTF-8 byte order
 /// mark goes in front so spreadsheets read accents correctly. NUL bytes are refused. Returns the bytes written.
 pub fn write_bible_csv(dest: &std::path::Path, header: &[String], rows: &[Vec<String>]) -> DbResult<u64> {
+    let bytes = bible_csv_bytes(header, rows)?;
+    crate::export::check_dest_ext(dest, "csv")?;
+    crate::export::write_atomic(dest, &bytes)?;
+    Ok(bytes.len() as u64)
+}
+
+/// The CSV file's bytes (byte order mark, escaped cells), validated; what `write_bible_csv` writes. The browser build
+/// downloads these directly.
+pub fn bible_csv_bytes(header: &[String], rows: &[Vec<String>]) -> DbResult<Vec<u8>> {
     if header.iter().chain(rows.iter().flatten()).any(|c| c.contains('\0')) {
         return Err(DbError::Invalid("That table is not valid CSV text.".into()));
     }
@@ -429,11 +438,9 @@ pub fn write_bible_csv(dest: &std::path::Path, header: &[String], rows: &[Vec<St
     if text.len() > MAX_CSV_BYTES {
         return Err(DbError::Invalid("That table is too large to save.".into()));
     }
-    crate::export::check_dest_ext(dest, "csv")?;
     let mut bytes = vec![0xEF, 0xBB, 0xBF];
     bytes.extend_from_slice(text.as_bytes());
-    crate::export::write_atomic(dest, &bytes)?;
-    Ok(bytes.len() as u64)
+    Ok(bytes)
 }
 
 #[cfg(test)]

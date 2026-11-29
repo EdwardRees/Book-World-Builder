@@ -1622,6 +1622,23 @@ pub fn export_wiki_site(conn: &Connection, images: &mut dyn ImageSource, world_i
     })
 }
 
+/// Builds the site as one zip in memory (the browser build's export; there are no folders there). `path` in the
+/// result is the zip's file name.
+pub fn export_wiki_site_zip(conn: &Connection, images: &mut dyn ImageSource, world_id: &str, opts: &WikiSiteOptions, theme: &Theme) -> DbResult<(WikiExportResult, Vec<u8>)> {
+    let built = build_site(conn, world_id, opts, theme, images)?;
+    let zip = site_zip_bytes(&built.files)?;
+    let result = WikiExportResult {
+        path: "wiki.zip".into(),
+        kind: "zip".into(),
+        files: built.report.files,
+        bytes: zip.len() as u64,
+        included: built.report.included,
+        withheld: built.report.withheld,
+        warnings: built.report.warnings,
+    };
+    Ok((result, zip))
+}
+
 /// A theme by id: the built-in ones, then the author's theme files. Unknown ids are refused (no fallback to values
 /// from the request).
 pub fn resolve_theme(data_dir: &Path, id: &str) -> DbResult<Theme> {

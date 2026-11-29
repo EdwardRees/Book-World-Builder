@@ -11,6 +11,8 @@ mod mentions;
 mod spell;
 #[cfg(feature = "web")]
 mod web;
+#[cfg_attr(feature = "desktop", allow(dead_code))]
+mod web_files;
 
 #[cfg(feature = "desktop")]
 use commands::*;

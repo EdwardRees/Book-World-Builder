@@ -87,6 +87,13 @@ macro_rules! wf_is_os_arg {
     ($o:ident) => { false };
 }
 
+/// True for the arguments that name a file: such a command cannot run as it is in the browser (see `WEB_BYTES`).
+macro_rules! wf_is_file_arg {
+    (path) => { true };
+    (dest_path) => { true };
+    ($o:ident) => { false };
+}
+
 macro_rules! wf_commands {
     ($(
         $(#[$m:meta])*
@@ -124,7 +131,7 @@ macro_rules! wf_commands {
             Some(match name {
                 $(
                     stringify!($name) => {
-                        if false $(|| $crate::dispatch::wf_is_os_arg!($arg))* {
+                        if $crate::commands::WEB_UNSUPPORTED.contains(&stringify!($name)) || (false $(|| $crate::dispatch::wf_is_file_arg!($arg))*) {
                             Err($crate::dispatch::UNAVAILABLE_ON_WEB.to_string())
                         } else {
                             (|| -> Result<::serde_json::Value, String> {
@@ -143,6 +150,7 @@ macro_rules! wf_commands {
 pub(crate) use wf_commands;
 pub(crate) use wf_extract;
 pub(crate) use wf_impl_ty;
+pub(crate) use wf_is_file_arg;
 pub(crate) use wf_is_os_arg;
 #[cfg(feature = "desktop")]
 pub(crate) use wf_pass;
@@ -212,9 +220,32 @@ mod tests {
         assert!(dispatch(&c, "print_window_cmd", &json!({})).unwrap_err().contains("desktop app"));
         assert_eq!(dispatch(&c, "export_docx_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
         assert_eq!(dispatch(&c, "import_asset_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
-        let needs_os = COMMAND_NAMES.iter().filter(|(_, os)| *os).count();
-        // Phase 4 replaces these with byte-based variants; update the number as they move over.
-        assert_eq!(needs_os, 24, "commands taking `dir`, `path` or `dest_path` (unavailable on the web for now)");
+        assert_eq!(dispatch(&c, "list_themes_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
+        assert_eq!(dispatch(&c, "restore_backup_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
+    }
+
+    #[test]
+    fn every_command_that_needs_files_has_a_web_answer() {
+        use crate::commands::{WEB_BYTES, WEB_DIR_OK, WEB_UNSUPPORTED};
+        let needs_os: Vec<&str> = COMMAND_NAMES.iter().filter(|(_, os)| *os).map(|(n, _)| *n).collect();
+        assert_eq!(needs_os.len(), 24, "commands taking `dir`, `path` or `dest_path`");
+        for n in &needs_os {
+            let lists = [WEB_BYTES, WEB_DIR_OK, WEB_UNSUPPORTED].iter().filter(|l| l.contains(n)).count();
+            assert_eq!(lists, 1, "{n} must be in exactly one of WEB_BYTES, WEB_DIR_OK, WEB_UNSUPPORTED");
+        }
+        for n in WEB_BYTES.iter().chain(WEB_DIR_OK).chain(WEB_UNSUPPORTED) {
+            assert!(needs_os.contains(n), "{n} is listed for the web but does not take a file or the app folder");
+        }
+        // Every command with a path argument has a byte-based twin or is unsupported; none is silently dropped.
+        for n in WEB_BYTES {
+            assert!(crate::web_files::call(&ctx(), n, &json!({}), &[]).is_some(), "{n} has no byte-based twin in web_files");
+        }
+        // The directory-only commands really run with the browser's empty folder.
+        let browser = Ctx { dir: crate::commands::AppDir(std::path::PathBuf::new()), ..ctx() };
+        for n in WEB_DIR_OK {
+            let r = dispatch(&browser, n, &json!({}));
+            assert!(r.as_ref().err().is_none_or(|e| e.contains("Invalid argument")), "{n}: {r:?}");
+        }
     }
 
     #[test]

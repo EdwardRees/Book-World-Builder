@@ -9,7 +9,7 @@ pub mod style;
 pub mod styles;
 pub mod wiki_site;
 
-use crate::commands::assets::{images_missing_alt, resolve_asset_path, sniff_mime, MissingAlt, MAX_ASSET_BYTES};
+use crate::commands::assets::{images_missing_alt, read_asset_bytes, sniff_mime, MissingAlt};
 use crate::commands::book_styles::get_style_settings;
 use crate::commands::books::get_book_style;
 use crate::db::{new_id, DbError, DbResult};
@@ -17,7 +17,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
@@ -102,12 +102,7 @@ impl<'a> DbImages<'a> {
             .query_row("SELECT rel_path, alt_text, width, height FROM assets WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .optional()
             .ok()??;
-        let path = resolve_asset_path(self.data_dir, &rel).ok()?;
-        let mut bytes = Vec::new();
-        std::fs::File::open(path).ok()?.take(MAX_ASSET_BYTES + 1).read_to_end(&mut bytes).ok()?;
-        if bytes.len() as u64 > MAX_ASSET_BYTES {
-            return None;
-        }
+        let bytes = read_asset_bytes(self.conn, self.data_dir, id, &rel).ok()?;
         let (_, ext) = sniff_mime(&bytes)?;
         let size = imagesize::blob_size(&bytes).ok();
         let dim = |stored: Option<i64>, sniffed: Option<usize>| stored.filter(|v| *v > 0).map(|v| v as u32).or(sniffed.map(|v| v as u32));
@@ -259,20 +254,52 @@ fn export_file(
     build: impl FnOnce() -> DbResult<(Vec<u8>, Vec<String>)>,
 ) -> DbResult<ExportResult> {
     check_dest_ext(dest, ext)?;
+    let (mut result, bytes) = export_gate(conn, book_id, chapter_ids, allow_missing_alt, build)?;
+    if let Some(bytes) = bytes {
+        write_atomic(dest, &bytes)?;
+        result.path = Some(dest.to_string_lossy().into_owned());
+    }
+    Ok(result)
+}
+
+/// The alt-text gate and the build, with no file involved: the result (`saved: false` and no bytes when alt text blocks
+/// the export) and the built file. The path-based exports write the bytes; the browser build hands them to a download.
+fn export_gate(
+    conn: &Connection,
+    book_id: &str,
+    chapter_ids: Option<&[String]>,
+    allow_missing_alt: bool,
+    build: impl FnOnce() -> DbResult<(Vec<u8>, Vec<String>)>,
+) -> DbResult<(ExportResult, Option<Vec<u8>>)> {
     let chapters = load_chapters(conn, book_id, chapter_ids)?;
     let missing: Vec<MissingAlt> = images_missing_alt(conn, book_id)?
         .into_iter()
         .filter(|m| chapters.iter().any(|c| c.id == m.chapter_id))
         .collect();
     if !missing.is_empty() && !allow_missing_alt {
-        return Ok(ExportResult { saved: false, chapters: chapters.len(), missing_alt: missing, ..Default::default() });
+        return Ok((ExportResult { saved: false, chapters: chapters.len(), missing_alt: missing, ..Default::default() }, None));
     }
     let (bytes, mut warnings) = build()?;
-    write_atomic(dest, &bytes)?;
     if !missing.is_empty() {
         warnings.push(format!("{} image group(s) were exported without alt text.", missing.len()));
     }
-    Ok(ExportResult { saved: true, path: Some(dest.to_string_lossy().into_owned()), bytes: bytes.len() as u64, chapters: chapters.len(), missing_alt: missing, warnings })
+    let result = ExportResult { saved: true, path: None, bytes: bytes.len() as u64, chapters: chapters.len(), missing_alt: missing, warnings };
+    Ok((result, Some(bytes)))
+}
+
+/// `export_docx_to_file` without the file: the result (its `path` is empty) and the .docx bytes (None when alt text blocks).
+pub fn export_docx_to_memory(conn: &Connection, data_dir: &Path, book_id: &str, opts: &ExportOptions) -> DbResult<(ExportResult, Option<Vec<u8>>)> {
+    export_gate(conn, book_id, opts.chapter_ids.as_deref(), opts.allow_missing_alt, || export_docx_bytes(conn, data_dir, book_id, opts).map(|b| (b.bytes, b.warnings)))
+}
+
+/// `export_odt_to_file` without the file; see `export_docx_to_memory`.
+pub fn export_odt_to_memory(conn: &Connection, data_dir: &Path, book_id: &str, opts: &ExportOptions) -> DbResult<(ExportResult, Option<Vec<u8>>)> {
+    export_gate(conn, book_id, opts.chapter_ids.as_deref(), opts.allow_missing_alt, || export_odt_bytes(conn, data_dir, book_id, opts).map(|b| (b.bytes, b.warnings)))
+}
+
+/// `export_epub_to_file` without the file; see `export_docx_to_memory`.
+pub fn export_epub_to_memory(conn: &Connection, data_dir: &Path, book_id: &str, opts: &EpubOptions) -> DbResult<(ExportResult, Option<Vec<u8>>)> {
+    export_gate(conn, book_id, opts.chapter_ids.as_deref(), opts.allow_missing_alt, || export_epub_bytes(conn, data_dir, book_id, opts).map(|b| (b.bytes, b.warnings)))
 }
 
 /// The whole DOCX export: validate, check alt text for the chosen chapters, build, write atomically.

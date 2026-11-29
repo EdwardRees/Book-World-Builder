@@ -1066,6 +1066,44 @@ pub fn irony_gaps_cmd(db: State<Db>, entry_id: String, as_of_chapter_id: Option<
 #[cfg_attr(feature = "desktop", allow(dead_code))]
 pub const DESKTOP_ONLY: &[&str] = &["open_themes_folder_cmd", "open_print_window_cmd", "print_window_cmd"];
 
+/// Commands that name a file (`path`, `dest_path`) or the app folder (`dir`). The browser build has neither, so
+/// every one of them is in exactly one of these three lists (a test enforces it):
+///
+/// - `WEB_BYTES`: has a byte-based twin in `web_files` (the file's bytes in, or the built file's bytes out), reached
+///   through `dispatch_bytes`. Called through plain `dispatch` they answer "not available".
+/// - `WEB_DIR_OK`: uses `dir` only for images and custom themes; with the browser's empty folder they work as they
+///   are (images come from the database, there are no custom themes).
+/// - `WEB_UNSUPPORTED`: answered with "not available in the web version yet" (print and custom themes: Phase 5;
+///   the desktop backup zip: the browser has its own backup of the database file).
+#[cfg_attr(feature = "desktop", allow(dead_code))]
+pub const WEB_BYTES: &[&str] = &[
+    "preview_import_cmd",
+    "import_asset_cmd",
+    "export_docx_cmd",
+    "export_odt_cmd",
+    "export_epub_cmd",
+    "export_wiki_site_cmd",
+    "export_bible_csv_cmd",
+    "export_family_image_cmd",
+];
+#[cfg_attr(feature = "desktop", allow(dead_code))]
+pub const WEB_DIR_OK: &[&str] = &["asset_data_url_cmd", "delete_asset_cmd", "epub_preview_cmd", "wiki_site_preview_cmd"];
+#[cfg_attr(feature = "desktop", allow(dead_code))]
+pub const WEB_UNSUPPORTED: &[&str] = &[
+    "print_document_cmd",
+    "list_themes_cmd",
+    "save_theme_cmd",
+    "delete_theme_cmd",
+    "import_theme_json_cmd",
+    "import_theme_file_cmd",
+    "get_theme_json_cmd",
+    "export_theme_file_cmd",
+    "backup_status_cmd",
+    "create_backup_cmd",
+    "inspect_backup_cmd",
+    "restore_backup_cmd",
+];
+
 /// Runs the command `name` with its arguments as a JSON object (camelCase keys, as the frontend's `invoke` sends them)
 /// and returns its result as JSON. Errors are the same user-facing strings the desktop app's invoke rejects with.
 #[cfg_attr(feature = "desktop", allow(dead_code))]

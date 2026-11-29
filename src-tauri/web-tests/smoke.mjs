@@ -74,4 +74,41 @@ assert.throws(() => wf.restore_db(new Uint8Array()), /empty/);
 assert.equal(call('get_entry_cmd', { id: entry.id }).name, 'Mira Vance');
 await assert.rejects(() => wf.opfs_init(), (e) => typeof e === 'string' && e.startsWith('UNAVAILABLE:'));
 
+// Phase 4: files in and out as bytes. An export comes back as a built file, an import takes the file's bytes.
+const callBytes = (name, args = {}, input = new Uint8Array()) => {
+  const r = wf.dispatch_bytes(name, JSON.stringify(args), input);
+  return { value: r.json === '' ? undefined : JSON.parse(r.json), bytes: r.bytes };
+};
+const here2 = process.env.WF_SMOKE_OUT; // optional: write the files out so a browser test can upload them
+const ids = call('get_book');
+const docx = callBytes('export_docx_cmd', { bookId: ids.book_id, options: {} });
+assert.equal(docx.value.saved, true);
+assert.equal(Buffer.from(docx.bytes.slice(0, 2)).toString(), 'PK', 'a zip container');
+assert.equal(docx.bytes.length, docx.value.bytes);
+const imported = callBytes('preview_import_cmd', { worldId: ids.world_id, name: 'round.docx' }, docx.bytes);
+assert.ok(imported.value.chapters.length >= 1, 'the exported chapters are proposed again');
+assert.match(JSON.stringify(imported.value.chapters), /zephyrine/);
+// an image is stored in the database, shown, and is part of the exported database file
+const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+const asset = callBytes('import_asset_cmd', { worldId: ids.world_id, name: 'pixel.png' }, PNG).value;
+assert.equal(asset.mime_type, 'image/png');
+assert.match(call('asset_data_url_cmd', { id: asset.id }), /^data:image\/png;base64,/);
+wf.restore_db(wf.export_db());
+assert.match(call('asset_data_url_cmd', { id: asset.id }), /^data:image\/png;base64,/, 'the image survives a backup round trip');
+// the wiki is one zip; the e-reader preview needs no file at all
+const wiki = callBytes('export_wiki_site_cmd', { worldId: ids.world_id, options: { horizon: { kind: 'everything' }, theme: 'light' } });
+assert.equal(wiki.value.kind, 'zip');
+assert.equal(Buffer.from(wiki.bytes.slice(0, 2)).toString(), 'PK');
+assert.ok(call('epub_preview_cmd', { bookId: ids.book_id, chapterIds: null }).pages.length >= 1);
+// ordinary commands also work through dispatch_bytes; plain dispatch still refuses the path-based ones
+assert.equal(callBytes('get_book').value.book_id, ids.book_id);
+assert.match(fails('export_docx_cmd', {}), /isn't available in the web version/);
+assert.throws(() => wf.dispatch_bytes('preview_import_cmd', JSON.stringify({ worldId: ids.world_id, name: 'x.pdf' }), new Uint8Array([1])), /Only .docx and .odt/);
+if (here2) {
+  const fs = await import('node:fs');
+  fs.writeFileSync(path.join(here2, 'smoke.docx'), docx.bytes);
+  fs.writeFileSync(path.join(here2, 'smoke.png'), PNG);
+  fs.writeFileSync(path.join(here2, 'smoke.db'), wf.export_db());
+}
+
 console.log(`web smoke test passed (${bytes.length} byte database)`);

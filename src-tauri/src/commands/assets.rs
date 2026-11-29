@@ -100,6 +100,34 @@ pub fn resolve_asset_path(data_dir: &Path, rel_path: &str) -> DbResult<PathBuf> 
     Ok(full)
 }
 
+/// Where the app keeps image bytes. The desktop app has an app data folder and stores files in it. The browser build
+/// has no files: it passes an empty data folder, and every image lives in the `asset_blobs` table instead (so it is
+/// part of the database and of any backup of it). Rows stored that way have a `db/<id>.<ext>` `rel_path`, which
+/// `resolve_asset_path` refuses, so such a row can never reach the file system.
+pub fn blob_mode(data_dir: &Path) -> bool {
+    data_dir.as_os_str().is_empty()
+}
+
+/// The bytes of an asset: from the database when stored there, otherwise from its file in the assets folder.
+/// `rel` is the asset's stored `rel_path`. Reads are capped at `MAX_ASSET_BYTES`; anything larger is not found.
+pub fn read_asset_bytes(conn: &Connection, data_dir: &Path, id: &str, rel: &str) -> DbResult<Vec<u8>> {
+    let missing = || DbError::NotFound(format!("image file for asset {id}"));
+    let blob: Option<Vec<u8>> = conn.query_row("SELECT bytes FROM asset_blobs WHERE asset_id=?1", [id], |r| r.get(0)).optional()?;
+    if let Some(b) = blob {
+        return if b.len() as u64 > MAX_ASSET_BYTES { Err(missing()) } else { Ok(b) };
+    }
+    if blob_mode(data_dir) {
+        return Err(missing());
+    }
+    let path = resolve_asset_path(data_dir, rel)?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).map_err(|_| missing())?.take(MAX_ASSET_BYTES + 1).read_to_end(&mut bytes).map_err(|_| missing())?;
+    if bytes.len() as u64 > MAX_ASSET_BYTES {
+        return Err(missing());
+    }
+    Ok(bytes)
+}
+
 fn world_exists(conn: &Connection, world_id: &str) -> DbResult<()> {
     let n: i64 = conn.query_row("SELECT count(*) FROM worlds WHERE id=?1", [world_id], |r| r.get(0))?;
     if n == 0 {
@@ -161,6 +189,11 @@ pub fn import_asset_bytes(conn: &Connection, data_dir: &Path, world_id: &str, na
         )
         .optional()?;
     if let Some((asset, rel)) = existing {
+        if blob_mode(data_dir) {
+            // Heal missing bytes (an asset row that came from a desktop database has none here).
+            conn.execute("INSERT OR IGNORE INTO asset_blobs (asset_id, bytes) VALUES (?1, ?2)", params![asset.id, bytes])?;
+            return Ok(asset);
+        }
         // Heal a missing file (e.g. the folder was cleaned) so the asset displays again.
         let path = resolve_asset_path(data_dir, &rel)?;
         if !path.exists() {
@@ -175,6 +208,19 @@ pub fn import_asset_bytes(conn: &Connection, data_dir: &Path, world_id: &str, na
         Err(_) => (None, None),
     };
     let id = new_id();
+    if blob_mode(data_dir) {
+        let rel = format!("db/{id}.{ext}");
+        conn.execute(
+            "INSERT INTO assets (id, world_id, rel_path, file_name, mime_type, byte_size, sha256, width, height, alt_text, created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'',?10)",
+            params![id, world_id, rel, name, mime, bytes.len() as i64, sha, width, height, now()],
+        )?;
+        if let Err(e) = conn.execute("INSERT INTO asset_blobs (asset_id, bytes) VALUES (?1, ?2)", params![id, bytes]) {
+            let _ = conn.execute("DELETE FROM assets WHERE id=?1", [&id]);
+            return Err(e.into());
+        }
+        return get_asset(conn, &id);
+    }
     let rel = format!("{ASSETS_SUBDIR}/{id}.{ext}");
     std::fs::create_dir_all(assets_dir(data_dir)).map_err(|e| DbError::Invalid(e.to_string()))?;
     let dest = resolve_asset_path(data_dir, &rel)?;
@@ -223,8 +269,7 @@ pub fn asset_data_url(conn: &Connection, data_dir: &Path, id: &str) -> DbResult<
         .query_row("SELECT mime_type, rel_path FROM assets WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?
         .ok_or_else(|| DbError::NotFound(format!("asset {id}")))?;
-    let path = resolve_asset_path(data_dir, &rel)?;
-    let bytes = std::fs::read(&path).map_err(|_| DbError::NotFound(format!("image file for asset {id}")))?;
+    let bytes = read_asset_bytes(conn, data_dir, id, &rel)?;
     Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
@@ -333,6 +378,11 @@ pub fn delete_asset(conn: &Connection, data_dir: &Path, id: &str, force: bool) -
         return Ok(DeleteReport { deleted: false, usage });
     }
     let rel: String = conn.query_row("SELECT rel_path FROM assets WHERE id=?1", [id], |r| r.get(0))?;
+    if rel.starts_with("db/") || blob_mode(data_dir) {
+        // Stored in the database: the row's cascade removes the bytes. There is no file.
+        conn.execute("DELETE FROM assets WHERE id=?1", [id])?;
+        return Ok(DeleteReport { deleted: true, usage });
+    }
     let path = resolve_asset_path(data_dir, &rel)?;
     conn.execute("DELETE FROM assets WHERE id=?1", [id])?;
     match std::fs::remove_file(&path) {

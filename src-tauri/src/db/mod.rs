@@ -13,6 +13,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0009_board_link_direction", include_str!("migrations/0009_board_link_direction.sql")),
     ("0010_book_cover", include_str!("migrations/0010_book_cover.sql")),
     ("0011_facts_fts", include_str!("migrations/0011_facts_fts.sql")),
+    ("0012_asset_blobs", include_str!("migrations/0012_asset_blobs.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -354,7 +355,7 @@ pub(crate) mod tests {
 
         migrate(&conn).unwrap();
         assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
-        assert_eq!(MIGRATIONS.len(), 11);
+        assert!(MIGRATIONS.len() >= 11);
         assert!(columns(&conn).contains(&"direction".to_string()));
         assert_eq!(snapshot(&conn), before, "existing connectors are untouched");
         let dirs: Vec<String> = conn.prepare("SELECT direction FROM board_links ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
@@ -398,7 +399,7 @@ pub(crate) mod tests {
 
         migrate(&conn).unwrap();
         assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
-        assert_eq!(MIGRATIONS.len(), 11);
+        assert!(MIGRATIONS.len() >= 11);
         assert!(has("facts") && has("fact_knowledge") && has("view_layouts"));
         assert!(has("entry_book_states"));
         assert_eq!(snapshot(&conn), before, "existing data is untouched");
@@ -440,6 +441,25 @@ pub(crate) mod tests {
         conn.execute("DELETE FROM assets WHERE id='a'", []).unwrap();
         assert_eq!(conn.query_row("SELECT cover_asset_id IS NULL FROM books WHERE id='b1'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
         assert_eq!(conn.query_row("SELECT count(*) FROM books", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        migrate(&conn).unwrap(); // running again changes nothing
+    }
+
+    #[test]
+    fn migration_0012_adds_asset_blobs_that_follow_their_asset() {
+        let conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrate_to(&conn, 11).unwrap();
+        conn.execute_batch(
+            "INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w','World','t','t');
+             INSERT INTO assets (id, world_id, rel_path, file_name, mime_type, byte_size, sha256, alt_text, created_at) VALUES ('a','w','assets/a.png','a.png','image/png',1,'h','','t');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
+        assert_eq!(conn.query_row("SELECT count(*) FROM assets", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "existing assets are untouched");
+        conn.execute("INSERT INTO asset_blobs (asset_id, bytes) VALUES ('a', x'89504e47')", []).unwrap();
+        conn.execute("DELETE FROM assets WHERE id='a'", []).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM asset_blobs", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "deleting an asset deletes its bytes");
         migrate(&conn).unwrap(); // running again changes nothing
     }
 

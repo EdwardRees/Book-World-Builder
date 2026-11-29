@@ -95,6 +95,30 @@ pub fn dispatch(name: &str, args_json: &str) -> Result<String, String> {
     })
 }
 
+/// The answer of `dispatch_bytes`: the command's result as JSON, and the file it built (empty unless it is an export).
+#[wasm_bindgen(getter_with_clone)]
+pub struct Reply {
+    pub json: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Like `dispatch`, for the commands that read or write a file on the desktop. `input` is the picked file's bytes (the
+/// file's name goes in `args_json`); an export returns the built file in `bytes`. Any other command is run exactly as
+/// `dispatch` would run it, with empty `bytes`, so the host can send everything through here.
+#[wasm_bindgen]
+pub fn dispatch_bytes(name: &str, args_json: &str, input: &[u8]) -> Result<Reply, String> {
+    let args: serde_json::Value = if args_json.trim().is_empty() { serde_json::Value::Null } else { serde_json::from_str(args_json).map_err(|e| format!("Invalid arguments: {e}"))? };
+    CTX.with(|c| {
+        let c = c.borrow();
+        let ctx = c.as_ref().ok_or_else(|| "No book is open yet.".to_string())?;
+        let reply = match crate::web_files::call(ctx, name, &args, input) {
+            Some(r) => r?,
+            None => crate::web_files::Reply { json: crate::commands::dispatch(ctx, name, &args)?, bytes: Vec::new() },
+        };
+        Ok(Reply { json: serde_json::to_string(&reply.json).map_err(|e| e.to_string())?, bytes: reply.bytes })
+    })
+}
+
 /// The whole database as a SQLite file (what `open` accepts).
 #[wasm_bindgen]
 pub fn export_db() -> Result<Vec<u8>, String> {

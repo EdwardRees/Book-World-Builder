@@ -821,6 +821,14 @@ const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 /// base64 of the PNG bytes). The destination must be an absolute path ending in the matching extension.
 /// Returns the number of bytes written. The write is atomic, like the DOCX export's.
 pub fn write_family_image(dest: &std::path::Path, format: &str, data: &str) -> DbResult<u64> {
+    let bytes = family_image_bytes(format, data)?;
+    crate::export::check_dest_ext(dest, format)?;
+    crate::export::write_atomic(dest, &bytes)?;
+    Ok(bytes.len() as u64)
+}
+
+/// The image file's bytes, validated (`format` as for `write_family_image`). The browser build downloads these directly.
+pub fn family_image_bytes(format: &str, data: &str) -> DbResult<Vec<u8>> {
     use base64::Engine;
     let bytes: Vec<u8> = match format {
         "svg" => {
@@ -844,9 +852,7 @@ pub fn write_family_image(dest: &std::path::Path, format: &str, data: &str) -> D
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(DbError::Invalid("That image is too large to save.".into()));
     }
-    crate::export::check_dest_ext(dest, format)?;
-    crate::export::write_atomic(dest, &bytes)?;
-    Ok(bytes.len() as u64)
+    Ok(bytes)
 }
 
 
