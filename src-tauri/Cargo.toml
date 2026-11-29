@@ -21,7 +21,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # `--no-default-features --features web --target wasm32-unknown-unknown`.
 default = ["desktop"]
 desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-plugin-dialog", "dep:tauri-build", "rusqlite/bundled"]
-web = ["dep:wasm-bindgen", "dep:sqlite-wasm-rs","chrono/wasmbind", "uuid/js"]
+web = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures","dep:sqlite-wasm-rs", "dep:sqlite-wasm-vfs", "chrono/wasmbind", "uuid/js"]
 
 [[bin]]
 name = "worldforge"
@@ -36,8 +36,11 @@ tauri = { version = "2", features = [], optional = true }
 tauri-plugin-opener = { version = "2", optional = true }
 tauri-plugin-dialog = { version = "2.8.4", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
 # rusqlite picks this crate for wasm32-unknown-unknown by itself; naming it here turns on its JS host glue (clock, randomness).
 sqlite-wasm-rs = { version = ">=0.6.3, <0.7.0", default-features = false, features = ["wasm-bindgen"], optional = true }
+# OPFS persistence for the browser build: SQLite on the "sahpool" VFS (needs a dedicated worker).
+sqlite-wasm-vfs = { version = "0.3", features = ["sahpool"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.43.0", features = ["backup", "serialize"] }

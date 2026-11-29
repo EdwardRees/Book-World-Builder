@@ -67,6 +67,32 @@ pub(crate) fn configure(conn: &Connection) -> DbResult<()> {
     Ok(())
 }
 
+/// A migrated in-memory connection from `bytes` (a database file; empty means a new database). Anything that is not
+/// a SQLite database is rejected with a message fit to show. Used by the web build (open from bytes, restore).
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub fn connection_from_bytes(bytes: &[u8]) -> Result<Connection, String> {
+    let mut conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+    if !bytes.is_empty() {
+        let bad = |e: rusqlite::Error| format!("That file is not a WorldForge database: {e}");
+        conn.deserialize_read_exact(rusqlite::MAIN_DB, bytes, bytes.len(), false).map_err(bad)?;
+        // `deserialize` accepts any bytes; reading the schema is what shows whether they are a database.
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).map_err(bad)?;
+    }
+    configure(&conn).map_err(|e| e.to_string())?;
+    migrate(&conn).map_err(|e| e.to_string())?;
+    Ok(conn)
+}
+
+/// Replaces everything in `dst` with the contents of `src` in one SQLite backup step, so a failure leaves `dst` as it was.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub fn replace_contents(src: &Connection, dst: &mut Connection) -> Result<(), String> {
+    let backup = rusqlite::backup::Backup::new(src, dst).map_err(|e| e.to_string())?;
+    match backup.step(-1).map_err(|e| e.to_string())? {
+        rusqlite::backup::StepResult::Done => Ok(()),
+        _ => Err("The database is busy; nothing was changed. Please try again.".to_string()),
+    }
+}
+
 /// Applies pending migrations, tracked with `PRAGMA user_version`.
 pub fn migrate(conn: &Connection) -> DbResult<()> {
     migrate_to(conn, MIGRATIONS.len())
@@ -122,6 +148,40 @@ pub(crate) mod tests {
         )
         .unwrap();
         conn
+    }
+
+    #[test]
+    fn bytes_of_an_old_database_open_migrate_and_keep_their_data() {
+        let mut old = v2_database_with_data();
+        let bytes = old.serialize(rusqlite::MAIN_DB).unwrap().to_vec();
+        let conn = connection_from_bytes(&bytes).unwrap();
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
+        let name: String = conn.query_row("SELECT name FROM entries WHERE id='e'", [], |r| r.get(0)).unwrap();
+        assert_eq!(name, "Aria");
+        assert_eq!(connection_from_bytes(&[]).unwrap().query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
+    }
+
+    #[test]
+    fn bytes_that_are_not_a_database_are_rejected() {
+        let err = connection_from_bytes(b"this is definitely not a sqlite database file, just some text padding it out").unwrap_err();
+        assert!(err.contains("not a WorldForge database"), "{err}");
+    }
+
+    #[test]
+    fn replace_contents_swaps_a_file_database_for_the_source() {
+        let dir = std::env::temp_dir().join(format!("wf-replace-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("live.db");
+        let mut live = open(&path).unwrap();
+        live.execute("INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('mine','Mine','t','t')", []).unwrap();
+        let mut old = v2_database_with_data();
+        let src = connection_from_bytes(&old.serialize(rusqlite::MAIN_DB).unwrap()).unwrap();
+        replace_contents(&src, &mut live).unwrap();
+        let names: Vec<String> = live.prepare("SELECT name FROM worlds ORDER BY name").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+        assert_eq!(names, vec!["My World".to_string()]);
+        assert_eq!(live.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// Manual check against a COPY of a real database: `WF_SANITY_DB=/path/copy.db cargo test real_database -- --ignored --nocapture`.
