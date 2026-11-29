@@ -17,5 +17,7 @@ const handle = createHandler(async () => {
 });
 
 self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
-  self.postMessage(await handle(ev.data));
+  const res = await handle(ev.data);
+  if (res.type === 'exported') self.postMessage(res, [res.bytes]);
+  else self.postMessage(res);
 };

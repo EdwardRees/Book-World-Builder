@@ -1,9 +1,22 @@
 import { makeAdapter } from './make';
-import { createClient } from './web/client';
+import { BootError, createClient, type InitOptions } from './web/client';
+import { acquirePageLock } from '../web/lock';
+import { probeOpfs } from '../web/opfs';
+
+/**
+ * Decides how the worker opens the database. If OPFS is usable, this page must first win the single-tab lock (a second
+ * tab must never open the database). If OPFS is not usable, the app runs in memory and says so.
+ */
+export async function beforeInit(): Promise<InitOptions> {
+  const probe = await probeOpfs();
+  if (!probe.ok) return { persistent: false, reason: probe.reason };
+  if ((await acquirePageLock()) === 'busy') throw new BootError('WorldForge is already open in another tab.', 'locked');
+  return { persistent: true };
+}
 
 /** The in-browser core: the Rust core compiled to wasm, in a Web Worker (see WEB.md). */
 export const webCore = createClient(() => {
   if (typeof Worker === 'undefined') throw new Error('This browser does not support Web Workers, which WorldForge needs. Please use a current version of Chrome, Edge, Firefox or Safari.');
   return new Worker(new URL('./web/worker.ts', import.meta.url), { type: 'module' }) as never;
-});
+}, beforeInit);
 export const wasmAdapter = makeAdapter(webCore.invoke);

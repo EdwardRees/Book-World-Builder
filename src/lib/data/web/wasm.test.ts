@@ -12,6 +12,7 @@ import { makeAdapter } from '../make';
 import { createClient, type WorkerLike } from './client';
 import { createHandler, type WasmCore } from './core';
 import type { DataAdapter } from '../adapter';
+import { fakeCore } from './fake';
 
 const glue = fileURLToPath(new URL('../../../../src-tauri/target/web-pkg/worldforge_lib.js', import.meta.url));
 const built = existsSync(glue);
@@ -186,7 +187,7 @@ describe('the client', () => {
     let attempts = 0;
     const handle = createHandler(async () => {
       if (++attempts === 1) throw new Error('boom');
-      return { open() {}, dispatch: () => '123', export_db: () => new Uint8Array() };
+      return fakeCore({ dispatch: () => '123' });
     });
     const c = createClient(() => fakeWorker(handle));
     await expect(c.ready()).rejects.toThrow('boom');
@@ -194,7 +195,7 @@ describe('the client', () => {
   });
 
   it('rejects with the thrown string when a command fails', async () => {
-    const handle = createHandler(async () => ({ open() {}, dispatch() { throw 'Nope.'; }, export_db: () => new Uint8Array() }));
+    const handle = createHandler(async () => fakeCore({ dispatch() { throw 'Nope.'; } }));
     const c = createClient(() => fakeWorker(handle));
     await expect(c.invoke('x')).rejects.toBe('Nope.');
   });
