@@ -1,5 +1,6 @@
 import { makeAdapter } from './make';
 import { downloadFile } from '../files';
+import { printHtml } from '../webPrint';
 import { BootError, createClient, type InitOptions } from './web/client';
 import { acquirePageLock } from '../web/lock';
 import { probeOpfs } from '../web/opfs';
@@ -20,4 +21,4 @@ export const webCore = createClient(() => {
   if (typeof Worker === 'undefined') throw new Error('This browser does not support Web Workers, which WorldForge needs. Please use a current version of Chrome, Edge, Firefox or Safari.');
   return new Worker(new URL('./web/worker.ts', import.meta.url), { type: 'module' }) as never;
 }, beforeInit);
-export const wasmAdapter = makeAdapter(webCore.invoke, { call: webCore.callBytes, download: downloadFile });
+export const wasmAdapter = makeAdapter(webCore.invoke, { call: webCore.callBytes, download: downloadFile, print: (html, title) => printHtml(html, title) });

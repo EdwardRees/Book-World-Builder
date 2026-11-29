@@ -6,8 +6,9 @@
    */
   import { beforeNavigate, goto } from '$app/navigation';
   import { open, save } from '$lib/dialogs';
-  import type { OpenTarget } from '$lib/files';
+  import { ensureExt, savedWhere, type OpenTarget } from '$lib/files';
   import { data } from '$lib/data';
+  import { inTauri } from '$lib/env';
   import { themeStore } from '$lib/stores/theme.svelte';
   import { VARIABLE_NAMES, type ThemeDef } from '$lib/themes';
   import { evaluatePairs } from '$lib/themes/contrast';
@@ -194,10 +195,10 @@
       return;
     }
     if (!path) return;
-    // Custom themes are files on disk; the browser version has none yet (a later phase).
-    if (typeof path !== 'string') { importError = "Custom themes aren't available in the web version yet."; return; }
-    if (!path.toLowerCase().endsWith('.json')) { importError = 'Choose a .json file.'; return; }
-    await finishImport(() => data.importThemeFile(path as string));
+    // A path on the desktop, the picked file's bytes in a browser (the data layer takes either).
+    const name = typeof path === 'string' ? path : path.name;
+    if (!name.toLowerCase().endsWith('.json')) { importError = 'Choose a .json file.'; return; }
+    await finishImport(() => data.importThemeFile(path as OpenTarget));
   }
   const openExport = () =>
     run(async () => {
@@ -212,10 +213,9 @@
     try {
       let dest = await save({ defaultPath: `${ex.id}.json`, filters: [{ name: 'Theme', extensions: ['json'] }] });
       if (!dest) return;
-      if (typeof dest !== 'string') throw "Custom themes aren't available in the web version yet.";
-      if (!dest.toLowerCase().endsWith('.json')) dest += '.json';
+      dest = ensureExt(dest, 'json');
       await data.exportThemeFile(ex.id, dest);
-      ex.status = `Saved to ${dest}`;
+      ex.status = `Saved ${savedWhere(dest)}`;
     } catch (e) {
       ex.error = msg(e);
     }
@@ -300,7 +300,7 @@
 </main>
 
 {#if confirm?.kind === 'delete'}
-  <ConfirmDialog title="Delete this theme?" message={`“${selected.name}” will be deleted from your themes folder. This cannot be undone.${themeStore.activeId === selected.id ? ' It is the app theme now, so the app will switch to Light.' : ''}`}
+  <ConfirmDialog title="Delete this theme?" message={`“${selected.name}” will be deleted ${inTauri ? 'from your themes folder' : 'from this browser'}. This cannot be undone.${themeStore.activeId === selected.id ? ' It is the app theme now, so the app will switch to Light.' : ''}`}
                  confirmLabel="Delete theme" danger onconfirm={() => void doDelete()} oncancel={() => (confirm = null)} />
 {:else if confirm?.kind === 'reset'}
   <ConfirmDialog title="Reset this theme?" message="Your edits to this theme will be replaced by how it looked when you opened this page. Nothing is saved until you press Save."

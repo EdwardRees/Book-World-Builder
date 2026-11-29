@@ -104,6 +104,26 @@ assert.ok(call('epub_preview_cmd', { bookId: ids.book_id, chapterIds: null }).pa
 assert.equal(callBytes('get_book').value.book_id, ids.book_id);
 assert.match(fails('export_docx_cmd', {}), /isn't available in the web version/);
 assert.throws(() => wf.dispatch_bytes('preview_import_cmd', JSON.stringify({ worldId: ids.world_id, name: 'x.pdf' }), new Uint8Array([1])), /Only .docx and .odt/);
+
+// Phase 5: custom themes live in the database (so the backup carries them), print builds the HTML, spelling has a dictionary
+const theme = call('save_theme_cmd', { id: null, name: 'Dusk', variables: { '--bg': '#102030', '--fg': '#f0f0f0' } });
+assert.equal(theme.id, 'dusk');
+assert.deepEqual(call('list_themes_cmd').themes.map((t) => t.id), ['dusk']);
+assert.match(fails('save_theme_cmd', { id: 'dark', name: 'Dark', variables: { '--bg': '#000000' } }), /built-in/);
+assert.ok(fails('save_theme_cmd', { id: null, name: 'Evil', variables: { '--bg': 'url(http://x)' } }).length > 0);
+const themeFile = callBytes('export_theme_file_cmd', { id: 'dusk' });
+assert.match(Buffer.from(themeFile.bytes).toString(), /"--bg": "#102030"/);
+assert.equal(callBytes('import_theme_file_cmd', { name: 'dusk.json' }, themeFile.bytes).value.id, 'dusk-2');
+call('delete_theme_cmd', { id: 'dusk-2' });
+wf.restore_db(wf.export_db());
+assert.deepEqual(call('list_themes_cmd').themes.map((t) => t.id), ['dusk'], 'themes survive a backup round trip');
+const printDoc = call('print_document_cmd', { bookId: ids.book_id, options: { chapter_ids: null, toc: true, page_numbers: true } });
+assert.match(printDoc.html, /<html[\s\S]*zephyrine[\s\S]*<\/html>/);
+assert.match(printDoc.html, /@page/);
+assert.deepEqual(call('spell_check_cmd', { bookId: ids.book_id, words: ['house', 'recieve'] }), { supported: true, misspelled: ['recieve'] });
+call('create_glossary_term_cmd', { worldId: ids.world_id, input: { term: 'recieve', ignore_spellcheck: true, protect_from_autocorrect: false } });
+assert.deepEqual(call('spell_check_cmd', { bookId: ids.book_id, words: ['recieve'] }).misspelled, [], 'an added word is remembered');
+
 if (here2) {
   const fs = await import('node:fs');
   fs.writeFileSync(path.join(here2, 'smoke.docx'), docx.bytes);

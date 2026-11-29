@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import { save } from '$lib/dialogs';
   import { data } from '$lib/data';
+  import { inTauri } from '$lib/env';
   import { ensureExt, isWebSave } from '$lib/files';
   import { manuscript, chapterLabel } from '$lib/stores/manuscript.svelte';
   import { chapterRefLabel } from '$lib/world';
@@ -208,8 +209,9 @@
       highlights and other app-only marks are never written.</p>
   {:else if format === 'pdf'}
     <p class="lead">Print the book from this book’s <a href="/export/style">Book style</a> (trim size, mirrored margins, fonts, chapter
-      headings, front and back matter). A separate window opens with only the book, then the system print dialog, where you choose a
-      printer or “Save as PDF”. The app does not write the PDF itself. See the README for what each platform’s print engine supports.</p>
+      headings, front and back matter). {#if inTauri}A separate window opens with only the book, then the system print dialog, where you choose a
+      printer or “Save as PDF”.{:else}Your browser’s print dialog opens with only the book in it, where you choose a printer or “Save as PDF”.
+      If nothing opens, allow pop-ups for this site and try again.{/if} The app does not write the PDF itself. See the README for what each platform’s print engine supports.</p>
   {:else}
     <p class="lead">Write the book as a reflowable EPUB 3 file. It uses this book’s <a href="/export/style">Book style</a>
       (font, paragraph style, scene-break symbol, chapter headings, title page, front and back matter); page size and
@@ -329,7 +331,9 @@
       <span id="export-help" class="muted">
         {#if selected.length === 0}Select at least one chapter.
         {:else if blockedByAlt}Add alt text to the images listed above, or choose “Export anyway”.
-        {:else}You will choose where to save the file next.{/if}
+        {:else if inTauri}You will choose where to save the file next.
+        {:else if format === 'pdf'}Your browser’s print dialog opens next: choose a printer, or “Save as PDF”.
+        {:else}The file will be saved to your browser’s Downloads folder.{/if}
       </span>
     </div>
   </form>

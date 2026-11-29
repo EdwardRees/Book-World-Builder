@@ -175,12 +175,12 @@ export interface DataAdapter {
   deleteTheme(id: string): Promise<void>;
   /** Validates pasted theme JSON and stores it under a unique id (never replaces a theme). */
   importThemeJson(text: string): Promise<UserTheme>;
-  /** Imports a `.json` file chosen with the open dialog; the path is re-checked in Rust. */
-  importThemeFile(path: string): Promise<UserTheme>;
+  /** Imports a `.json` file chosen with the open dialog (a path on the desktop, the file's bytes in a browser); validated in Rust. */
+  importThemeFile(path: OpenTarget): Promise<UserTheme>;
   /** The saved theme (built-in or user) as pretty JSON. */
   getThemeJson(id: string): Promise<string>;
   /** Writes the saved theme's JSON to an absolute `.json` path from the save dialog. */
-  exportThemeFile(id: string, destPath: string): Promise<void>;
+  exportThemeFile(id: string, destPath: SaveTarget): Promise<void>;
 
   // ---- Assets (images) ----
   /** Stores an image (png/jpeg/gif/webp, 25 MB max): copied into the app folder on the desktop, kept in the database in a browser. Identical bytes return the existing asset. */

@@ -1,9 +1,10 @@
+import { inTauri } from '../env';
 import type { DataAdapter } from './adapter';
 import { tauriAdapter } from './tauri';
 import { wasmAdapter, webCore } from './wasm';
 
 /** True inside the desktop app's webview. */
-export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+export { inTauri };
 
 /** The desktop app talks to the Rust backend through Tauri; a plain browser runs the same core as wasm in a worker. */
 export const data: DataAdapter = inTauri ? tauriAdapter : wasmAdapter;

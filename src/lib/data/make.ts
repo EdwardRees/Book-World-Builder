@@ -10,6 +10,8 @@ export interface FileBridge {
   call(name: string, args: Record<string, unknown>, input?: Uint8Array): Promise<{ value: any; bytes: Uint8Array }>;
   /** Hands a built file to the user as a download. */
   download(bytes: Uint8Array, filename: string, mime?: string): void;
+  /** Opens the browser's print dialog for a complete HTML document (rejects with a plain message, e.g. when pop-ups are blocked). */
+  print?(html: string, title?: string): Promise<void>;
 }
 
 const NO_FILES = "This isn't available in the web version yet.";
@@ -130,9 +132,12 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     saveTheme: (id, name, variables) => invoke('save_theme_cmd', { id, name, variables }),
     deleteTheme: (id) => invoke('delete_theme_cmd', { id }),
     importThemeJson: (text) => invoke('import_theme_json_cmd', { text }),
-    importThemeFile: (path) => invoke('import_theme_file_cmd', { path }),
+    importThemeFile: (path) => (isWebFile(path) ? readWeb('import_theme_file_cmd', {}, path) : invoke('import_theme_file_cmd', { path })),
     getThemeJson: (id) => invoke('get_theme_json_cmd', { id }),
-    exportThemeFile: (id, destPath) => invoke('export_theme_file_cmd', { id, destPath }),
+    exportThemeFile: async (id, destPath) => {
+      if (isWebSave(destPath)) await writeWeb('export_theme_file_cmd', { id }, destPath);
+      else await invoke('export_theme_file_cmd', { id, destPath });
+    },
 
     importAsset: (worldId, path) => (isWebFile(path) ? readWeb('import_asset_cmd', { worldId }, path) : invoke('import_asset_cmd', { worldId, path })),
     getAsset: (id) => invoke('get_asset_cmd', { id }),
@@ -242,7 +247,13 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
       isWebSave(destPath) ? writeWeb('export_epub_cmd', { bookId, options }, destPath).then((r) => named(r, destPath)) : invoke('export_epub_cmd', { bookId, destPath, options }),
     epubPreview: (bookId, chapterIds) => invoke('epub_preview_cmd', { bookId, chapterIds }),
     printDocument: (bookId, options) => invoke('print_document_cmd', { bookId, options }),
-    openPrintWindow: (bookId, options) => invoke('open_print_window_cmd', { bookId, options }),
+    // Desktop: a separate window shows only the book, then the system print dialog. Browser: the same document goes
+    // into a hidden frame and the browser's print dialog opens (see webPrint.ts); there is no separate window.
+    openPrintWindow: async (bookId, options) => {
+      if (!files?.print) return invoke('open_print_window_cmd', { bookId, options });
+      const doc = await invoke('print_document_cmd', { bookId, options });
+      await files.print(doc.html, doc.title);
+    },
     printWindow: () => invoke('print_window_cmd'),
     wikiSitePreview: (worldId, options) => invoke('wiki_site_preview_cmd', { worldId, options }),
     exportWikiSite: (worldId, destPath, options) =>

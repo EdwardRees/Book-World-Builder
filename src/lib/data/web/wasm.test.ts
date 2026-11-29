@@ -131,16 +131,8 @@ describe.skipIf(!built)('the wasm core through the adapter', () => {
     for (const n of names) expect(got).toContain(n);
   });
 
-  /** Every adapter method behind a command the web build still cannot do (custom themes and print: a later phase; the desktop backup zip and shell: not in a browser), with throwaway arguments. */
+  /** Every adapter method behind a command that can never run in a browser (the desktop backup zip and the desktop shell), with throwaway arguments. */
   const unavailable: Record<string, (d: DataAdapter) => Promise<unknown>> = {
-    list_themes_cmd: (d) => d.listThemes(),
-    save_theme_cmd: (d) => d.saveTheme(null, 'T', {}),
-    delete_theme_cmd: (d) => d.deleteTheme('t'),
-    import_theme_json_cmd: (d) => d.importThemeJson('{}'),
-    import_theme_file_cmd: (d) => d.importThemeFile('/x.json'),
-    get_theme_json_cmd: (d) => d.getThemeJson('t'),
-    export_theme_file_cmd: (d) => d.exportThemeFile('t', '/x.json'),
-    print_document_cmd: (d) => d.printDocument('b', {} as never),
     backup_status_cmd: (d) => d.backupStatus(),
     create_backup_cmd: (d) => d.createBackup('/x.zip'),
     inspect_backup_cmd: (d) => d.inspectBackup({} as never),
@@ -151,7 +143,7 @@ describe.skipIf(!built)('the wasm core through the adapter', () => {
   };
 
   it('the commands that stay unavailable reject with the "not available" message', async () => {
-    expect(Object.keys(unavailable).length).toBe(15); // 12 file-based (themes, print, desktop backup zip) + 3 desktop-only
+    expect(Object.keys(unavailable).length).toBe(7); // 4 desktop backup-zip commands + 3 desktop-only (themes and print work since Phase 5)
     for (const [name, call] of Object.entries(unavailable)) {
       const err = await call(data).then(() => null, (e) => e);
       expect(err, name).toMatch(UNAVAILABLE);
@@ -260,6 +252,102 @@ describe.skipIf(!built)('files in and out through the wasm core (Phase 4)', () =
     await data.exportFamilyImage(dest('tree.svg'), 'svg', '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
     expect(downloads[1].name).toBe('tree.svg');
     await expect(data.exportFamilyImage(dest('tree.svg'), 'svg', 'not svg')).rejects.toMatch(/isn.t an SVG/);
+  });
+});
+
+describe.skipIf(!built)('themes, print and spelling through the wasm core (Phase 5)', () => {
+  const printed: { html: string; title?: string }[] = [];
+  const downloads: { name: string; bytes: Uint8Array }[] = [];
+  let data: DataAdapter;
+  let client: ReturnType<typeof freshAdapter>['client'];
+  let worldId: string;
+  let bookId: string;
+  const vars = { '--bg': '#102030', '--fg': '#f0f0f0' };
+
+  beforeAll(async () => {
+    const handle = createHandler(async () => createRequire(import.meta.url)(glue) as WasmCore);
+    client = createClient(() => fakeWorker(handle));
+    data = makeAdapter(client.invoke, {
+      call: client.callBytes,
+      download: (bytes, name) => void downloads.push({ name, bytes }),
+      print: async (html, title) => void printed.push({ html, title })
+    });
+    await client.ready();
+    const book = await data.getBook();
+    worldId = book.world_id;
+    bookId = book.book_id;
+    const ch = await data.createChapter({ bookId, kind: 'chapter', numberLabel: '1', title: 'The Gate' });
+    await data.saveChapterContent(ch.id, JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Mira crossed the river.' }] }] }));
+  });
+
+  it('creates, lists, updates, exports, imports and deletes custom themes (stored in the database)', async () => {
+    expect((await data.listThemes()).themes).toEqual([]);
+    const t = await data.saveTheme(null, 'Dusk', vars);
+    expect(t.id).toBe('dusk');
+    const list = await data.listThemes();
+    expect(list.themes.map((x) => x.name)).toEqual(['Dusk']);
+    expect(list.dir).toBe('');
+    expect((await data.saveTheme('dusk', 'Dusk II', { '--bg': '#000000' })).name).toBe('Dusk II');
+    expect(JSON.parse(await data.getThemeJson('dusk')).variables['--bg']).toBe('#000000');
+    await expect(data.saveTheme('dark', 'Dark', vars)).rejects.toMatch(/built-in/);
+    await expect(data.saveTheme(null, 'Evil', { '--bg': 'url(http://x)' })).rejects.toBeTruthy();
+    // export as a download, import the same file (picked from disk) back
+    downloads.length = 0;
+    await data.exportThemeFile('dusk', { webSave: true, name: 'dusk.json' });
+    expect(downloads[0].name).toBe('dusk.json');
+    const imported = await data.importThemeFile({ webFile: true, name: 'dusk.json', bytes: downloads[0].bytes });
+    expect(imported.id).toBe('dusk-2');
+    expect((await data.importThemeJson(await data.getThemeJson('dusk'))).id).toBe('dusk-3');
+    await expect(data.importThemeFile({ webFile: true, name: 'dusk.txt', bytes: downloads[0].bytes })).rejects.toMatch(/\.json/);
+    await expect(data.importThemeFile({ webFile: true, name: 'x.json', bytes: new TextEncoder().encode('{') })).rejects.toBeTruthy();
+    await data.deleteTheme('dusk-2');
+    await data.deleteTheme('dusk-3');
+    expect((await data.listThemes()).themes.map((x) => x.id)).toEqual(['dusk']);
+  });
+
+  it('keeps themes in a database backup and restores them', async () => {
+    const file = await client.exportDb();
+    const handle = createHandler(async () => createRequire(import.meta.url)(glue) as WasmCore);
+    const other = createClient(() => fakeWorker(handle));
+    await other.ready();
+    const otherData = makeAdapter(other.invoke);
+    expect((await otherData.listThemes()).themes).toEqual([]);
+    await other.restoreDb(file);
+    expect((await otherData.listThemes()).themes.map((x) => x.id)).toEqual(['dusk']);
+    // a custom theme can be chosen for the wiki export
+    const options = { horizon: { kind: 'everything' }, include_states: false, include_relationships: true, include_timeline: true, theme: 'dusk' } as never;
+    await expect(otherData.wikiSitePreview(worldId, options)).resolves.toBeTruthy();
+    await expect(otherData.wikiSitePreview(worldId, { ...(options as object), theme: 'gone' } as never)).rejects.toMatch(/Unknown theme/);
+  });
+
+  it('prints: the core builds the print HTML and the browser bridge gets it', async () => {
+    const doc = await data.printDocument(bookId, { chapter_ids: null, toc: true, page_numbers: true });
+    expect(doc.html).toContain('Mira crossed the river.');
+    printed.length = 0;
+    await data.openPrintWindow(bookId, { chapter_ids: null, toc: false, page_numbers: false });
+    expect(printed.length).toBe(1);
+    expect(printed[0].html).toContain('Mira crossed the river.');
+    expect(printed[0].html).toContain('@page');
+    // a failing print (blocked pop-up) rejects with the message
+    const failing = makeAdapter(client.invoke, { call: client.callBytes, download: () => {}, print: () => Promise.reject('Pop-ups are blocked.') });
+    await expect(failing.openPrintWindow(bookId, { chapter_ids: null, toc: true, page_numbers: true })).rejects.toBe('Pop-ups are blocked.');
+  });
+
+  it('spell-checks with the bundled dictionary and remembers added words', async () => {
+    const r = await data.spellCheck(bookId, ['house', 'recieve', "Zhar'ok"]);
+    expect(r).toEqual({ supported: true, misspelled: ['recieve', "Zhar'ok"] });
+    expect((await data.spellSuggest(bookId, 'recieve', 3))[0]).toBe('receive');
+    await data.createGlossaryTerm(worldId, { term: "Zhar'ok", ignore_spellcheck: true, protect_from_autocorrect: true });
+    expect((await data.spellCheck(bookId, ['recieve', "Zhar'ok"])).misspelled).toEqual(['recieve']);
+    // the added word is in the database file, so a restored backup keeps it
+    // (the node core is shared: take the file before the second client reopens an empty database in it)
+    const file = await client.exportDb();
+    const handle = createHandler(async () => createRequire(import.meta.url)(glue) as WasmCore);
+    const other = createClient(() => fakeWorker(handle));
+    await other.ready();
+    await other.restoreDb(file);
+    const otherBook = (await makeAdapter(other.invoke).getBook()).book_id;
+    expect((await makeAdapter(other.invoke).spellCheck(otherBook, ["Zhar'ok"])).misspelled).toEqual([]);
   });
 });
 

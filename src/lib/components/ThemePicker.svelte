@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { inTauri } from '$lib/env';
   import { themeStore } from '$lib/stores/theme.svelte';
   const active = $derived(themeStore.all.some((t) => t.id === themeStore.activeId) ? themeStore.activeId : 'light');
 </script>
@@ -11,9 +12,13 @@
 <details class="themes">
   <summary aria-label="Theme files">Files{#if themeStore.warnings.length} <span class="badge" title="Some theme files were skipped">{themeStore.warnings.length}</span>{/if}</summary>
   <div class="pop">
-    <p>Add a <code>.json</code> theme file to this folder and restart. Copies of the built-in themes are in its <code>examples</code> subfolder.</p>
-    {#if themeStore.dir}<p class="path"><code>{themeStore.dir}</code></p>{/if}
-    <button type="button" onclick={() => themeStore.openFolder()}>Open themes folder</button>
+    {#if inTauri}
+      <p>Add a <code>.json</code> theme file to this folder and restart. Copies of the built-in themes are in its <code>examples</code> subfolder.</p>
+      {#if themeStore.dir}<p class="path"><code>{themeStore.dir}</code></p>{/if}
+      <button type="button" onclick={() => themeStore.openFolder()}>Open themes folder</button>
+    {:else}
+      <p>Your own themes are saved in this browser with your book, and are included when you download a backup. Make, import and export them on the <a href="/themes">Themes page</a>.</p>
+    {/if}
     {#if themeStore.error}<p class="bad" role="alert">{themeStore.error}</p>{/if}
     {#if themeStore.warnings.length}
       <p><strong>Skipped files</strong></p>
