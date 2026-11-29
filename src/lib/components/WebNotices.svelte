@@ -5,6 +5,11 @@
 
   let showIos = $state(false);
 
+  async function reload() {
+    await manuscript.flush();
+    web.applyUpdate();
+  }
+
   async function backUp() {
     await manuscript.flush();
     await web.downloadBackup();
@@ -35,6 +40,15 @@
         <span class="acts">
           <button type="button" class="primary" onclick={backUp} disabled={web.busy}>Download backup</button>
           <button type="button" onclick={() => (web.reminderDismissed = true)}>Later</button>
+        </span>
+      </div>
+    {/if}
+    {#if web.updateReady}
+      <div class="bar info" role="status" data-testid="update-ready">
+        <p><strong>A new version of WorldForge is ready.</strong> Reload to use it. Your work is saved first and nothing is lost.</p>
+        <span class="acts">
+          <button type="button" class="primary" onclick={reload}>Reload now</button>
+          <button type="button" onclick={() => (web.updateReady = false)}>Later</button>
         </span>
       </div>
     {/if}

@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build",
+    "build": "node scripts/build.mjs desktop",
+    "build:web": "node scripts/build.mjs web",
+    "serve:web": "node scripts/serve-web.mjs",
+    "check:wasm-size": "node scripts/check-wasm-size.mjs",
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",

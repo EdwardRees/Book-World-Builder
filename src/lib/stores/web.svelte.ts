@@ -3,6 +3,7 @@ import { webCore } from '$lib/data/wasm';
 import { backupDue, backupFileName, downloadBytes, lastBackupText } from '$lib/web/backup';
 import { isIosSafari, isStandalone, type InstallPromptEvent } from '$lib/web/install';
 import { requestPersistence, type PersistResult } from '$lib/web/opfs';
+import { activate, registerServiceWorker, reloadWhenReplaced, type WorkerLike } from '$lib/web/update';
 
 const LAST_BACKUP = 'web.last_backup';
 const FIRST_SEEN = 'web.first_seen';
@@ -47,6 +48,9 @@ class WebState {
   restoring = $state(false);
   /** The reminder was dismissed for this visit. */
   reminderDismissed = $state(false);
+  /** A new version of the app has been downloaded and is waiting for the person to reload. */
+  updateReady = $state(false);
+  private waitingWorker: WorkerLike | null = null;
 
   constructor() {
     // The install event can fire before the app has finished booting, so listen from the start.
@@ -84,6 +88,11 @@ class WebState {
       link.href = '/manifest.webmanifest';
       document.head.appendChild(link);
     }
+    // Offline support and update checks (a no-op in dev builds and where service workers do not exist).
+    void registerServiceWorker((w) => {
+      this.waitingWorker = w;
+      this.updateReady = true;
+    });
     this.ios = isIosSafari(navigator.userAgent, navigator.maxTouchPoints);
     if (this.persistent) void requestPersistence().then((r) => (this.persistResult = r));
     try {
@@ -154,6 +163,17 @@ class WebState {
       this.error = typeof e === 'string' ? e : e instanceof Error ? e.message : String(e);
       this.busy = false;
     }
+  }
+
+  /** Switches to the downloaded version and reloads. The caller saves pending edits first. */
+  applyUpdate() {
+    const w = this.waitingWorker;
+    if (!w) {
+      location.reload();
+      return;
+    }
+    reloadWhenReplaced();
+    activate(w);
   }
 
   async install() {

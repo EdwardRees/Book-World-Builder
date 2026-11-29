@@ -2,11 +2,24 @@ import { defineConfig } from "vite";
 import { sveltekit } from "@sveltejs/kit/vite";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
+// @ts-expect-error type error without @types/node package
+import { readFileSync } from "node:fs";
 const host = process.env.TAURI_DEV_HOST;
+
+// The web build's wasm files have content-hashed names (src-tauri/web-tests/build.sh web writes static/wasm/manifest.json).
+// The worker is given the names at build time. Without a manifest the worker reports that the engine is missing.
+let wasmFiles = null;
+try {
+  wasmFiles = JSON.parse(readFileSync(new URL("./static/wasm/manifest.json", import.meta.url), "utf8"));
+} catch {
+  /* not built (desktop, or before the first web build) */
+}
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [sveltekit()],
+
+  define: { __WF_WASM__: JSON.stringify(wasmFiles) },
 
   // Component tests mount Svelte components in jsdom, which needs the browser build of Svelte.
   resolve: process.env.VITEST ? { conditions: ["browser"] } : undefined,
