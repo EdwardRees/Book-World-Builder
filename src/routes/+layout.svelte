@@ -13,11 +13,42 @@
   import { goto } from '$app/navigation';
   import { NAV, areaTarget, locate } from '$lib/nav';
   import { dataReady, inTauri } from '$lib/data';
+  import { web } from '$lib/stores/web.svelte';
+  import WebNotices from '$lib/components/WebNotices.svelte';
+  import WebStatus from '$lib/components/WebStatus.svelte';
 
   let { children } = $props();
 
   // In a browser the wasm core loads first (instant on desktop); nothing talks to the data layer until it is ready.
-  let boot = $state<'loading' | 'ready' | { error: string }>(inTauri ? 'ready' : 'loading');
+  type BootState = 'loading' | 'ready' | { error: string; locked: boolean };
+  let boot = $state<BootState>(inTauri ? 'ready' : 'loading');
+
+  /** Starts (or, from "Try again", restarts) the data layer. */
+  let attempting = false;
+  /** `quiet` retries (while the "already open" screen shows) leave the screen alone unless they succeed. */
+  function start(quiet = false) {
+    if (attempting) return;
+    attempting = true;
+    if (!inTauri && !quiet) boot = 'loading';
+    dataReady().finally(() => { attempting = false; }).then(
+      () => {
+        boot = 'ready';
+        void themeStore.load();
+        void settings.load();
+        void manuscript.init().then(() => web.refreshHasData());
+        void web.init().then(() => web.refreshHasData());
+      },
+      (e) => { boot = { error: e instanceof Error ? e.message : String(e), locked: (e as { code?: string })?.code === 'locked' }; }
+    );
+  }
+
+  // While another tab holds the book, keep checking: the moment it closes this tab carries on by itself.
+  $effect(() => {
+    if (typeof boot === 'object' && boot.locked) {
+      const t = setInterval(() => start(true), 2500);
+      return () => clearInterval(t);
+    }
+  });
 
   // The book style follows the active book (switching books, or opening a chapter of another book).
   $effect(() => {
@@ -54,22 +85,20 @@
     const onMq = () => { narrow = mq.matches; sheetOpen = false; };
     mq.addEventListener('change', onMq);
     themeStore.applyCached();
-    dataReady().then(
-      () => {
-        boot = 'ready';
-        void themeStore.load();
-        void settings.load();
-        void manuscript.init();
-      },
-      (e) => { boot = { error: e instanceof Error ? e.message : String(e) }; }
-    );
-    const onHide = () => void manuscript.flush();
+    start();
+    // A restore replaces the database, so nothing still in memory may be written after it.
+    const onHide = () => { if (!web.restoring) void manuscript.flush(); };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') onHide(); };
+    const recheck = setInterval(() => { if (boot === 'ready') void web.refreshHasData(); }, 10 * 60_000);
     window.addEventListener('beforeunload', onHide);
     window.addEventListener('blur', onHide);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       mq.removeEventListener('change', onMq);
+      clearInterval(recheck);
       window.removeEventListener('beforeunload', onHide);
       window.removeEventListener('blur', onHide);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   });
 </script>
@@ -78,10 +107,15 @@
   <main class="boot">
     {#if boot === 'loading'}
       <p role="status">Loading WorldForge…</p>
+    {:else if boot.locked}
+      <h1>WorldForge is already open in another tab</h1>
+      <p role="alert">To keep your book safe, WorldForge can only be open in one tab or window at a time. Switch to
+        the other one, or close it and this page will carry on by itself (or press Try again).</p>
+      <p><button type="button" onclick={() => start()}>Try again</button></p>
     {:else}
       <h1>WorldForge could not start</h1>
       <p role="alert">{boot.error}</p>
-      <p><button type="button" onclick={() => location.reload()}>Try again</button></p>
+      <p><button type="button" onclick={() => (inTauri ? location.reload() : start())}>Try again</button></p>
     {/if}
   </main>
 {:else if page.url.pathname.startsWith('/print')}
@@ -95,9 +129,11 @@
     <span class="status" aria-live="polite">
       {manuscript.saveState === 'saved' ? 'Saved' : manuscript.saveState === 'error' ? 'Save failed' : 'Saving…'}
     </span>
+    <WebStatus />
     <ThemePicker />
     <SettingsMenu />
   </header>
+  <WebNotices />
   {#if manuscript.error}<div class="err" role="alert">{manuscript.error}</div>{/if}
   <div class="shell">
     <SideNav areas={NAV} activeAreaId={here?.area.id ?? null} activeHref={here?.page.href ?? null}

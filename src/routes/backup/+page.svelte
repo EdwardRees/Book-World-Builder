@@ -4,6 +4,8 @@
   import { open, save } from '$lib/dialogs';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
+  import { web } from '$lib/stores/web.svelte';
+  import WebBackup from '$lib/components/WebBackup.svelte';
   import type { BackupFile, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport } from '$lib/types';
 
   let status = $state<BackupStatus | null>(null);
@@ -120,6 +122,9 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#if web.active}
+  <WebBackup />
+{:else}
 <main>
   <h1>Backup and restore</h1>
   <p class="lead">A backup is one .zip file holding your whole book: chapters, characters and everything else in the
@@ -207,6 +212,7 @@
     </section>
   {/if}
 </main>
+{/if}
 
 <style>
   main { flex: 1; overflow: auto; padding: 1.5rem 2rem 3rem; max-width: 52rem; }
