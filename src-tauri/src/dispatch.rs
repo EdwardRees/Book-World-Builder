@@ -220,7 +220,7 @@ mod tests {
         assert!(dispatch(&c, "print_window_cmd", &json!({})).unwrap_err().contains("desktop app"));
         assert_eq!(dispatch(&c, "export_docx_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
         assert_eq!(dispatch(&c, "import_asset_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
-        assert_eq!(dispatch(&c, "list_themes_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
+        assert_eq!(dispatch(&c, "import_theme_file_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
         assert_eq!(dispatch(&c, "restore_backup_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
     }
 

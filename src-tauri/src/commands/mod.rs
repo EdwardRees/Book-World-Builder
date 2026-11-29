@@ -792,20 +792,35 @@ pub fn prune_dismissals_cmd(db: State<Db>, world_id: String) -> DbResult<i64> {
 // App themes
 // ---------------------------------------------------------------
 
-pub fn list_themes_cmd(dir: State<AppDir>) -> DbResult<themes::ThemeList> {
+// The desktop keeps themes as files in `<app data>/themes/`. The browser passes an empty app folder, which
+// `themes::store_in_db` reads as "keep them in the database" (the same convention as image blobs).
+
+pub fn list_themes_cmd(db: State<Db>, dir: State<AppDir>) -> DbResult<themes::ThemeList> {
+    if themes::store_in_db(&dir.0) {
+        return db.with(themes::db_list_themes);
+    }
     Ok(themes::list_themes(&themes::themes_dir(&dir.0)))
 }
 
 /// Creates (`id` None) or updates a user theme; the editor's Save. Validation is the loader's own.
-pub fn save_theme_cmd(dir: State<AppDir>, id: Option<String>, name: String, variables: std::collections::BTreeMap<String, String>) -> DbResult<themes::Theme> {
+pub fn save_theme_cmd(db: State<Db>, dir: State<AppDir>, id: Option<String>, name: String, variables: std::collections::BTreeMap<String, String>) -> DbResult<themes::Theme> {
+    if themes::store_in_db(&dir.0) {
+        return db.with(|c| themes::db_save_theme(c, id.as_deref(), &name, &variables));
+    }
     themes::save_theme(&themes::themes_dir(&dir.0), id.as_deref(), &name, &variables)
 }
 
-pub fn delete_theme_cmd(dir: State<AppDir>, id: String) -> DbResult<()> {
+pub fn delete_theme_cmd(db: State<Db>, dir: State<AppDir>, id: String) -> DbResult<()> {
+    if themes::store_in_db(&dir.0) {
+        return db.with(|c| themes::db_delete_theme(c, &id));
+    }
     themes::delete_theme(&themes::themes_dir(&dir.0), &id)
 }
 
-pub fn import_theme_json_cmd(dir: State<AppDir>, text: String) -> DbResult<themes::Theme> {
+pub fn import_theme_json_cmd(db: State<Db>, dir: State<AppDir>, text: String) -> DbResult<themes::Theme> {
+    if themes::store_in_db(&dir.0) {
+        return db.with(|c| themes::db_import_theme_json(c, &text));
+    }
     themes::import_theme_json(&themes::themes_dir(&dir.0), &text)
 }
 
@@ -814,7 +829,10 @@ pub fn import_theme_file_cmd(dir: State<AppDir>, path: String) -> DbResult<theme
     themes::import_theme_file(&themes::themes_dir(&dir.0), std::path::Path::new(&path))
 }
 
-pub fn get_theme_json_cmd(dir: State<AppDir>, id: String) -> DbResult<String> {
+pub fn get_theme_json_cmd(db: State<Db>, dir: State<AppDir>, id: String) -> DbResult<String> {
+    if themes::store_in_db(&dir.0) {
+        return db.with(|c| themes::db_get_theme_json(c, &id));
+    }
     themes::get_theme_json(&themes::themes_dir(&dir.0), &id)
 }
 
@@ -871,7 +889,7 @@ pub fn epub_preview_cmd(db: State<Db>, dir: State<AppDir>, book_id: String, chap
 /// The report names withheld entries: it is for the author's eyes in the app and is never written into the site.
 pub fn wiki_site_preview_cmd(db: State<Db>, dir: State<AppDir>, world_id: String, options: crate::export::wiki_site::WikiSiteOptions) -> DbResult<crate::export::wiki_site::WikiSiteReport> {
     db.with(|c| {
-        let theme = crate::export::wiki_site::resolve_theme(&dir.0, &options.theme)?;
+        let theme = crate::export::wiki_site::resolve_theme_in(c, &dir.0, &options.theme)?;
         Ok(crate::export::wiki_site::build_site(c, &world_id, &options, &theme, &mut crate::export::wiki_site::NoImages)?.report)
     })
 }
@@ -885,7 +903,7 @@ pub fn export_wiki_site_cmd(
     options: crate::export::wiki_site::WikiSiteOptions,
 ) -> DbResult<crate::export::wiki_site::WikiExportResult> {
     db.with(|c| {
-        let theme = crate::export::wiki_site::resolve_theme(&dir.0, &options.theme)?;
+        let theme = crate::export::wiki_site::resolve_theme_in(c, &dir.0, &options.theme)?;
         let mut images = crate::export::DbImages::new(c, &dir.0);
         crate::export::wiki_site::export_wiki_site(c, &mut images, &world_id, std::path::Path::new(&dest_path), &options, &theme)
     })
@@ -1072,9 +1090,9 @@ pub const DESKTOP_ONLY: &[&str] = &["open_themes_folder_cmd", "open_print_window
 /// - `WEB_BYTES`: has a byte-based twin in `web_files` (the file's bytes in, or the built file's bytes out), reached
 ///   through `dispatch_bytes`. Called through plain `dispatch` they answer "not available".
 /// - `WEB_DIR_OK`: uses `dir` only for images and custom themes; with the browser's empty folder they work as they
-///   are (images come from the database, there are no custom themes).
-/// - `WEB_UNSUPPORTED`: answered with "not available in the web version yet" (print and custom themes: Phase 5;
-///   the desktop backup zip: the browser has its own backup of the database file).
+///   are (images and themes come from the database).
+/// - `WEB_UNSUPPORTED`: answered with "not available in the web version yet" (the desktop backup zip: the browser has
+///   its own backup of the database file).
 #[cfg_attr(feature = "desktop", allow(dead_code))]
 pub const WEB_BYTES: &[&str] = &[
     "preview_import_cmd",
@@ -1085,19 +1103,24 @@ pub const WEB_BYTES: &[&str] = &[
     "export_wiki_site_cmd",
     "export_bible_csv_cmd",
     "export_family_image_cmd",
+    "import_theme_file_cmd",
+    "export_theme_file_cmd",
 ];
 #[cfg_attr(feature = "desktop", allow(dead_code))]
-pub const WEB_DIR_OK: &[&str] = &["asset_data_url_cmd", "delete_asset_cmd", "epub_preview_cmd", "wiki_site_preview_cmd"];
-#[cfg_attr(feature = "desktop", allow(dead_code))]
-pub const WEB_UNSUPPORTED: &[&str] = &[
+pub const WEB_DIR_OK: &[&str] = &[
+    "asset_data_url_cmd",
+    "delete_asset_cmd",
+    "epub_preview_cmd",
+    "wiki_site_preview_cmd",
     "print_document_cmd",
     "list_themes_cmd",
     "save_theme_cmd",
     "delete_theme_cmd",
     "import_theme_json_cmd",
-    "import_theme_file_cmd",
     "get_theme_json_cmd",
-    "export_theme_file_cmd",
+];
+#[cfg_attr(feature = "desktop", allow(dead_code))]
+pub const WEB_UNSUPPORTED: &[&str] = &[
     "backup_status_cmd",
     "create_backup_cmd",
     "inspect_backup_cmd",

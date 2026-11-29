@@ -441,6 +441,138 @@ pub fn export_theme_file(dir: &Path, id: &str, dest: &Path) -> DbResult<()> {
     crate::export::write_atomic(dest, text.as_bytes())
 }
 
+// ---------------------------------------------------------------
+// Themes in the database (the browser build)
+//
+// The desktop keeps themes as files (above). The browser has no app folder: it passes an empty one, which `store_in_db`
+// reads as "use the `app_themes` table" (migration 0013), the same convention as image blobs. Every theme still goes
+// through `parse_theme`/`build`, on the way in and again on the way out, so a hand-edited row can never reach the page.
+// ---------------------------------------------------------------
+
+/// True when the app folder is the browser's empty one: custom themes live in the database.
+pub fn store_in_db(data_dir: &Path) -> bool {
+    data_dir.as_os_str().is_empty()
+}
+
+fn row_json(id: &str, name: &str, variables: &str) -> String {
+    // `variables` is stored JSON text; embed it as a value so the file validator sees exactly what a file would hold.
+    let vars: serde_json::Value = serde_json::from_str(variables).unwrap_or(serde_json::Value::Null);
+    serde_json::json!({ "id": id, "name": name, "variables": vars }).to_string()
+}
+
+fn db_rows(conn: &rusqlite::Connection) -> DbResult<Vec<(String, String, String)>> {
+    let mut st = conn.prepare("SELECT id, name, variables FROM app_themes ORDER BY created_at, id")?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// The stored themes, validated like files (a bad row becomes a warning); `dir` is empty (there is no folder).
+pub fn db_list_themes(conn: &rusqlite::Connection) -> DbResult<ThemeList> {
+    let allowed = allowed_variables();
+    let mut out = ThemeList { themes: vec![], warnings: vec![], dir: String::new() };
+    for (id, name, vars) in db_rows(conn)? {
+        match parse_theme(&row_json(&id, &name, &vars), &allowed) {
+            Ok(t) if is_builtin(&t.id) => out.warnings.push(format!("Theme \"{id}\": id belongs to a built-in theme")),
+            Ok(t) => out.themes.push(t),
+            Err(e) => out.warnings.push(format!("Theme \"{id}\": {e}")),
+        }
+    }
+    out.themes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(out)
+}
+
+fn db_has(conn: &rusqlite::Connection, id: &str) -> DbResult<bool> {
+    Ok(conn.query_row("SELECT count(*) FROM app_themes WHERE id=?1", [id], |r| r.get::<_, i64>(0))? > 0)
+}
+
+fn db_unique_id(conn: &rusqlite::Connection, wanted: &str) -> DbResult<String> {
+    let base = slugify(wanted);
+    let taken = |c: &str| -> DbResult<bool> { Ok(is_builtin(c) || db_has(conn, c)?) };
+    if !taken(&base)? {
+        return Ok(base);
+    }
+    for n in 2.. {
+        let suffix = format!("-{n}");
+        let stem: String = base.chars().take(40 - suffix.len()).collect();
+        let c = format!("{}{suffix}", stem.trim_end_matches('-'));
+        if !taken(&c)? {
+            return Ok(c);
+        }
+    }
+    unreachable!()
+}
+
+fn db_write(conn: &rusqlite::Connection, theme: &Theme) -> DbResult<()> {
+    let vars = serde_json::to_string(&theme.variables).expect("variables serialize");
+    if vars.len() as u64 > MAX_FILE_BYTES {
+        return invalid(format!("A theme can be at most {} KB.", MAX_FILE_BYTES / 1024));
+    }
+    if !db_has(conn, &theme.id)? && conn.query_row("SELECT count(*) FROM app_themes", [], |r| r.get::<_, i64>(0))? as usize >= MAX_FILES {
+        return invalid(format!("You can keep at most {MAX_FILES} custom themes; delete one first."));
+    }
+    conn.execute(
+        "INSERT INTO app_themes (id, name, variables) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET name=excluded.name, variables=excluded.variables",
+        rusqlite::params![theme.id, theme.name, vars],
+    )?;
+    Ok(())
+}
+
+/// `save_theme` against the database: same validation, ids and built-in protection.
+pub fn db_save_theme(conn: &rusqlite::Connection, id: Option<&str>, name: &str, variables: &BTreeMap<String, String>) -> DbResult<Theme> {
+    let id = match id {
+        Some(i) => i.to_string(),
+        None => db_unique_id(conn, name)?,
+    };
+    if is_builtin(&id) {
+        return invalid(format!("\"{id}\" is a built-in theme and cannot be changed; save a copy instead."));
+    }
+    let theme = build(&id, name, variables)?;
+    db_write(conn, &theme)?;
+    Ok(theme)
+}
+
+pub fn db_delete_theme(conn: &rusqlite::Connection, id: &str) -> DbResult<()> {
+    if is_builtin(id) {
+        return invalid("Built-in themes cannot be deleted.");
+    }
+    if !valid_id(id) {
+        return invalid("That is not a valid theme id.");
+    }
+    if conn.execute("DELETE FROM app_themes WHERE id=?1", [id])? == 0 {
+        return Err(DbError::NotFound(format!("theme \"{id}\"")));
+    }
+    Ok(())
+}
+
+/// `import_theme_json` against the database (an import never replaces a built-in or an existing theme).
+pub fn db_import_theme_json(conn: &rusqlite::Connection, text: &str) -> DbResult<Theme> {
+    if text.len() as u64 > MAX_FILE_BYTES {
+        return invalid(format!("A theme file can be at most {} KB.", MAX_FILE_BYTES / 1024));
+    }
+    let parsed = parse_theme(text, &allowed_variables()).map_err(DbError::Invalid)?;
+    let id = db_unique_id(conn, &parsed.id)?;
+    let theme = build(&id, &parsed.name, &parsed.variables)?;
+    db_write(conn, &theme)?;
+    Ok(theme)
+}
+
+/// `get_theme_json` against the database (built-ins as before).
+pub fn db_get_theme_json(conn: &rusqlite::Connection, id: &str) -> DbResult<String> {
+    if is_builtin(id) {
+        return get_theme_json(Path::new(""), id);
+    }
+    db_list_themes(conn)?.themes.into_iter().find(|t| t.id == id).map(|t| pretty(&t)).ok_or_else(|| DbError::NotFound(format!("theme \"{id}\"")))
+}
+
+/// Imports a picked theme file's bytes (browser). Same checks as the desktop file import, minus the path rules.
+pub fn db_import_theme_bytes(conn: &rusqlite::Connection, bytes: &[u8]) -> DbResult<Theme> {
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return invalid(format!("A theme file can be at most {} KB.", MAX_FILE_BYTES / 1024));
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| DbError::Invalid("Could not read that file as text.".into()))?;
+    db_import_theme_json(conn, text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -869,6 +1001,64 @@ mod tests {
         assert!(export_theme_file(&dir, &s.id, &t.0.join("nofolder").join("a.json")).is_err());
         assert!(export_theme_file(&dir, "nope", &t.0.join("b.json")).is_err());
         assert!(!t.0.join("b.json").exists());
+    }
+
+    #[test]
+    fn database_themes_follow_the_same_rules_as_files() {
+        let conn = crate::db::open_in_memory().unwrap();
+        assert!(store_in_db(Path::new("")) && !store_in_db(Path::new("/x")));
+        assert!(db_list_themes(&conn).unwrap().themes.is_empty());
+        // create (id derived from the name), duplicate names get a free id, update in place
+        let a = db_save_theme(&conn, None, "Ocean Night", &vars(&[("--bg", "#001f3f"), ("--fg", "#ffffff")])).unwrap();
+        assert_eq!(a.id, "ocean-night");
+        let b = db_save_theme(&conn, None, "Ocean Night", &vars(&[("--bg", "#000000")])).unwrap();
+        assert_eq!(b.id, "ocean-night-2");
+        let a2 = db_save_theme(&conn, Some("ocean-night"), "Ocean Deep", &vars(&[("--bg", "#002244")])).unwrap();
+        assert_eq!(a2.name, "Ocean Deep");
+        let l = db_list_themes(&conn).unwrap();
+        assert_eq!(l.themes.len(), 2);
+        assert_eq!(l.dir, "");
+        assert_eq!(l.themes.iter().find(|t| t.id == "ocean-night").unwrap().variables["--bg"], "#002244");
+        // built-ins are protected, bad values refused, unknown ids not found
+        assert!(db_save_theme(&conn, Some("dark"), "Dark", &vars(&[("--bg", "#000")])).is_err());
+        assert_eq!(db_save_theme(&conn, None, "Light", &vars(&[("--bg", "#fff")])).unwrap().id, "light-2");
+        assert!(db_save_theme(&conn, None, "Evil", &vars(&[("--bg", "url(http://x)")])).is_err());
+        assert!(db_save_theme(&conn, None, "Blank", &vars(&[("--bg", " ")])).is_err());
+        assert!(db_delete_theme(&conn, "light").is_err());
+        assert!(matches!(db_delete_theme(&conn, "nope"), Err(DbError::NotFound(_))));
+        // JSON out and back in (an import never replaces: fresh id)
+        let text = db_get_theme_json(&conn, "ocean-night").unwrap();
+        assert!(text.contains("\"--bg\": \"#002244\""));
+        let back = db_import_theme_json(&conn, &text).unwrap();
+        assert_eq!(back.id, "ocean-night-3");
+        assert!(db_get_theme_json(&conn, "dark").unwrap().contains("\"id\": \"dark\""));
+        assert!(db_get_theme_json(&conn, "nope").is_err());
+        assert!(db_import_theme_json(&conn, "{ not json").is_err());
+        assert!(db_import_theme_bytes(&conn, &[0xff, 0xfe]).unwrap_err().to_string().contains("text"));
+        assert_eq!(db_import_theme_bytes(&conn, text.as_bytes()).unwrap().id, "ocean-night-4");
+        // delete
+        db_delete_theme(&conn, "ocean-night-2").unwrap();
+        assert!(!db_list_themes(&conn).unwrap().themes.iter().any(|t| t.id == "ocean-night-2"));
+    }
+
+    #[test]
+    fn a_hand_edited_database_row_is_a_warning_not_a_theme() {
+        let conn = crate::db::open_in_memory().unwrap();
+        conn.execute("INSERT INTO app_themes (id, name, variables) VALUES ('evil','Evil','{\"--bg\":\"url(http://x)\"}')", []).unwrap();
+        conn.execute("INSERT INTO app_themes (id, name, variables) VALUES ('dark','Clash','{\"--bg\":\"#000\"}')", []).unwrap();
+        conn.execute("INSERT INTO app_themes (id, name, variables) VALUES ('junk','Junk','not json')", []).unwrap();
+        let l = db_list_themes(&conn).unwrap();
+        assert!(l.themes.is_empty(), "{:?}", l.themes);
+        assert_eq!(l.warnings.len(), 3);
+    }
+
+    #[test]
+    fn database_themes_survive_a_database_round_trip() {
+        let mut conn = crate::db::open_in_memory().unwrap();
+        db_save_theme(&conn, None, "Kept", &vars(&[("--bg", "#112233")])).unwrap();
+        let bytes = conn.serialize(rusqlite::MAIN_DB).unwrap().to_vec();
+        let again = crate::db::connection_from_bytes(&bytes).unwrap();
+        assert_eq!(db_list_themes(&again).unwrap().themes[0].name, "Kept");
     }
 
     #[test]

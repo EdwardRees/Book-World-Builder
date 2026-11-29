@@ -1653,5 +1653,22 @@ pub fn resolve_theme(data_dir: &Path, id: &str) -> DbResult<Theme> {
         .ok_or_else(|| DbError::Invalid(format!("Unknown theme \"{id}\".")))
 }
 
+/// Like [`resolve_theme`], but where the author's themes live in the database (the browser's empty app folder) they
+/// are read from there.
+pub fn resolve_theme_in(conn: &rusqlite::Connection, data_dir: &Path, id: &str) -> DbResult<Theme> {
+    if !crate::commands::themes::store_in_db(data_dir) {
+        return resolve_theme(data_dir, id);
+    }
+    let allowed = allowed_variables();
+    if let Some((_, text)) = BUILTIN.iter().find(|(b, _)| *b == id) {
+        return crate::commands::themes::parse_theme(text, &allowed).map_err(DbError::Invalid);
+    }
+    crate::commands::themes::db_list_themes(conn)?
+        .themes
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| DbError::Invalid(format!("Unknown theme \"{id}\".")))
+}
+
 #[cfg(test)]
 mod tests;

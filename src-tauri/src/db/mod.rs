@@ -14,6 +14,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0010_book_cover", include_str!("migrations/0010_book_cover.sql")),
     ("0011_facts_fts", include_str!("migrations/0011_facts_fts.sql")),
     ("0012_asset_blobs", include_str!("migrations/0012_asset_blobs.sql")),
+    ("0013_app_themes", include_str!("migrations/0013_app_themes.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -441,6 +442,20 @@ pub(crate) mod tests {
         conn.execute("DELETE FROM assets WHERE id='a'", []).unwrap();
         assert_eq!(conn.query_row("SELECT cover_asset_id IS NULL FROM books WHERE id='b1'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
         assert_eq!(conn.query_row("SELECT count(*) FROM books", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        migrate(&conn).unwrap(); // running again changes nothing
+    }
+
+    #[test]
+    fn migration_0013_adds_app_themes_and_keeps_existing_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrate_to(&conn, 12).unwrap();
+        conn.execute_batch("INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w','World','t','t');").unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize, MIGRATIONS.len());
+        assert_eq!(conn.query_row("SELECT count(*) FROM worlds", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        conn.execute("INSERT INTO app_themes (id, name, variables) VALUES ('mine','Mine','{}')", []).unwrap();
+        assert!(conn.execute("INSERT INTO app_themes (id, name, variables) VALUES ('mine','Again','{}')", []).is_err(), "ids are unique");
         migrate(&conn).unwrap(); // running again changes nothing
     }
 

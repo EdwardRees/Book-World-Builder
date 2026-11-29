@@ -41,8 +41,27 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value, input: &[u8]) -> Option<Result<
         "export_wiki_site_cmd" => export_wiki(ctx, args),
         "export_bible_csv_cmd" => export_csv(args),
         "export_family_image_cmd" => export_family_image(args),
+        "import_theme_file_cmd" => import_theme_file(ctx, args, input),
+        "export_theme_file_cmd" => export_theme_file(ctx, args),
         _ => return None,
     })
+}
+
+/// A picked theme `.json` file: the same validation as pasted JSON; the theme is stored in the database.
+fn import_theme_file(ctx: &Ctx, args: &Value, input: &[u8]) -> Result<Reply, String> {
+    let file_name: String = arg(args, "name")?;
+    if !file_name.to_lowercase().ends_with(".json") {
+        return Err("Only .json theme files can be imported.".to_string());
+    }
+    let theme = with_conn(ctx, |c| crate::commands::themes::db_import_theme_bytes(c, input))?;
+    Ok(Reply { json: into_json(Ok::<_, DbError>(theme))?, bytes: Vec::new() })
+}
+
+/// A theme's JSON as the file to download.
+fn export_theme_file(ctx: &Ctx, args: &Value) -> Result<Reply, String> {
+    let id: String = arg(args, "id")?;
+    let text = with_conn(ctx, |c| crate::commands::themes::db_get_theme_json(c, &id))?;
+    Ok(Reply { json: Value::Null, bytes: text.into_bytes() })
 }
 
 fn preview_import(ctx: &Ctx, args: &Value, input: &[u8]) -> Result<Reply, String> {
@@ -75,7 +94,7 @@ fn export_wiki(ctx: &Ctx, args: &Value) -> Result<Reply, String> {
     let world_id: String = arg(args, "world_id")?;
     let options: crate::export::wiki_site::WikiSiteOptions = arg(args, "options")?;
     let (result, zip) = with_conn(ctx, |c| {
-        let theme = crate::export::wiki_site::resolve_theme(no_dir(), &options.theme)?;
+        let theme = crate::export::wiki_site::resolve_theme_in(c, no_dir(), &options.theme)?;
         let mut images = crate::export::DbImages::new(c, no_dir());
         crate::export::wiki_site::export_wiki_site_zip(c, &mut images, &world_id, &options, &theme)
     })?;
@@ -288,6 +307,54 @@ mod tests {
         assert_eq!(png.bytes, PNG);
         let bad = call(&c, "export_family_image_cmd", &json!({ "format": "png", "data": "AAAA" }), &[]).unwrap().unwrap_err();
         assert!(bad.contains("PNG"), "{bad}");
+    }
+
+    #[test]
+    fn themes_are_stored_in_the_database_and_move_as_json_files() {
+        let c = ctx();
+        let vars = json!({ "--bg": "#102030", "--fg": "#f0f0f0" });
+        let t = dispatch(&c, "save_theme_cmd", &json!({ "id": null, "name": "Dusk", "variables": vars })).unwrap();
+        assert_eq!(t["id"], "dusk");
+        let list = dispatch(&c, "list_themes_cmd", &json!({})).unwrap();
+        assert_eq!(list["themes"][0]["name"], "Dusk");
+        assert_eq!(list["dir"], "");
+        // export as a file, import it back (fresh id), reject a non-json name and bad content
+        let out = run(&c, "export_theme_file_cmd", json!({ "id": "dusk" }), &[]);
+        assert!(String::from_utf8(out.bytes.clone()).unwrap().contains("\"--bg\": \"#102030\""));
+        let back = run(&c, "import_theme_file_cmd", json!({ "name": "dusk.json" }), &out.bytes);
+        assert_eq!(back.json["id"], "dusk-2");
+        assert!(call(&c, "import_theme_file_cmd", &json!({ "name": "dusk.txt" }), &out.bytes).unwrap().unwrap_err().contains(".json"));
+        assert!(call(&c, "import_theme_file_cmd", &json!({ "name": "x.json" }), b"{}").unwrap().is_err());
+        assert!(call(&c, "export_theme_file_cmd", &json!({ "id": "nope" }), &[]).unwrap().is_err());
+        // the wiki export can use a custom theme (and refuses an unknown one)
+        let theme = crate::export::wiki_site::resolve_theme_in(&c.db.0.lock().unwrap(), std::path::Path::new(""), "dusk").unwrap();
+        assert_eq!(theme.variables["--bg"], "#102030");
+        assert!(crate::export::wiki_site::resolve_theme_in(&c.db.0.lock().unwrap(), std::path::Path::new(""), "nope").is_err());
+    }
+
+    #[test]
+    fn spell_check_uses_the_bundled_dictionary_and_added_words_are_kept_in_the_database() {
+        let c = ctx();
+        let (world, book) = ids(&c);
+        let check = |c: &Ctx| dispatch(c, "spell_check_cmd", &json!({ "bookId": book, "words": ["house", "recieve", "Zhar'ok"] })).unwrap();
+        let r = check(&c);
+        assert_eq!(r["supported"], true);
+        assert_eq!(r["misspelled"], json!(["recieve", "Zhar'ok"]));
+        assert_eq!(dispatch(&c, "spell_suggest_cmd", &json!({ "bookId": book, "word": "recieve", "limit": 3 })).unwrap()[0], "receive");
+        // "Add to dictionary" is a glossary term that is ignored by the spell-checker: a row in the database
+        dispatch(&c, "create_glossary_term_cmd", &json!({ "worldId": world, "input": { "term": "Zhar'ok", "ignore_spellcheck": true, "protect_from_autocorrect": true } })).unwrap();
+        assert_eq!(check(&c)["misspelled"], json!(["recieve"]));
+    }
+
+    #[test]
+    fn print_html_is_built_in_the_browser_core() {
+        let c = ctx();
+        let (_, book) = ids(&c);
+        add_chapter(&c, &book, "The Gate", "Hello from the printed gate.");
+        let doc = dispatch(&c, "print_document_cmd", &json!({ "bookId": book, "options": { "chapter_ids": null, "toc": true, "page_numbers": true } })).unwrap();
+        let html = doc["html"].as_str().unwrap();
+        assert!(html.contains("<html") && html.contains("Hello from the printed gate.") && html.contains("@page"), "{html}");
+        assert_eq!(doc["chapters"], 1);
     }
 
     #[test]
