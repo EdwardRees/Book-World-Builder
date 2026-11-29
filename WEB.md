@@ -1,4 +1,4 @@
-# WorldForge web build (Phases 1-5: the wasm core, the in-browser UI, persistence, files, and print/themes/spelling)
+# WorldForge web build (Phases 1-6: the wasm core, the in-browser UI, persistence, files, print/themes/spelling, and shipping)
 
 The Rust core also compiles to `wasm32-unknown-unknown` and runs in a browser (or node) without Tauri. In the browser the
 database lives on OPFS (Phase 3, below); the in-memory database is the fallback.
@@ -80,7 +80,9 @@ pnpm dev                           # open http://127.0.0.1:1420 in a normal brow
 
 If `wasm-bindgen` is not on your PATH but wasm-pack has cached it, put that folder on PATH
 (`~/Library/Caches/.wasm-pack/wasm-bindgen-*`). Without `static/wasm` the app shows "The editor engine is missing".
-A desktop build made while `static/wasm` exists would bundle it; delete the folder first.
+`pnpm build` (desktop) now removes `static/wasm` from its output automatically (Phase 6). The wasm files have hashed names
+and the worker learns them from `static/wasm/manifest.json` when vite starts, so restart `pnpm dev` after rebuilding the wasm.
+Manual builds by hand (the "Or by hand" block above) use `--release` and so skip the size profile; use the script.
 
 How it fits together:
 
@@ -247,3 +249,107 @@ produced). Not verified: real print dialogs or PDFs, Safari/Firefox (Safari is t
 new-tab fallback and pop-up message in a real browser (unit tested only).
 
 Size (release wasm): 5,687,804 to 5,752,994 bytes raw (+65 KB); gzip 2,144,963 to 2,169,193.
+
+## Shipping it (Phase 6)
+
+### Offline and updates (PWA)
+
+`src/service-worker.ts` (SvelteKit's service worker) precaches the whole app: every build file, the static files and the
+wasm, plus `/index.html`, which answers every page address (the app is a single-page app). After the first visit the app opens
+and works with no network. Decisions are plain functions in `src/lib/web/swCore.ts` (tested in `update.test.ts`).
+
+- **Two caches.** `wf-assets-v1` holds content-hashed files (`/_app/immutable/*` and `/wasm/*.<hash>.*`): an update downloads
+  only the hashed files it does not already have, and prunes the ones no longer listed. `wf-shell-<version>` holds the rest
+  (HTML, manifest, icons), one per release; old ones are deleted when the new worker activates.
+- **Updates never interrupt.** A new worker installs in the background and waits. The page (`src/lib/web/update.ts`, shown by
+  `WebNotices`) says "A new version of WorldForge is ready. Reload to use it. Your work is saved first." On "Reload now" pending
+  edits are flushed, the worker is told to take over (`SKIP_WAITING`) and the page reloads when it has. "Later" dismisses it; the
+  new version also takes over naturally once every tab is closed. The page re-checks for a new version hourly and when the tab
+  becomes visible. The database is in OPFS, untouched by cache changes, so no data is lost. Migrations run on the next open as always.
+- **Not in the desktop app.** `svelte.config.js` leaves the service worker out unless `WF_TARGET=web` (set by `pnpm build:web`);
+  registration is in `registerServiceWorker`, only called by the web store, and a no-op outside production builds.
+- Verified in Chromium (Playwright, production build served by `scripts/serve-web.mjs`): first load registers and controls the
+  page and fills both caches (105 assets, 5 shell files); typed text, went offline, reloaded, text still there; rebuilt, reloaded
+  online: the update prompt appeared with both shell caches present, "Reload now" activated the new worker, the old shell cache
+  was deleted, unchanged hashed files were kept, and the text was still there.
+  Not verified: Safari/Firefox service workers, installing the PWA, two tabs during an update.
+
+### Wasm size
+
+`web-tests/build.sh` now builds with `--profile web` (in `Cargo.toml`: release with `opt-level = "s"`) and runs `wasm-opt -Os --all-features`
+when it is on PATH or in wasm-pack's cache (`~/Library/Caches/.wasm-pack/wasm-opt-*`, `~/.cache/.wasm-pack/...`); otherwise it warns and ships
+the unoptimised file (`WASM_OPT=skip` forces that). `brew install binaryen` also works. Desktop builds do not use the profile.
+
+| | raw | gzip -9 |
+| --- | --- | --- |
+| Phase 5 (release, opt-level 3, no wasm-opt) | 5,752,994 | 2,162,584 |
+| `--profile web` (opt-level s) | 4,571,819 | n/a |
+| plus wasm-opt -Os | 4,284,060 | 1,688,077 |
+
+(wasm-opt alone on the old build only saved about 1%: the win is the size profile. The speed cost of `opt-level = "s"` was not
+benchmarked; the smoke test and browser checks ran normally.) **Budget: 1,800,000 bytes gzipped**, in `scripts/web-lib.mjs`
+(`WASM_GZIP_BUDGET`). It is checked by `pnpm check:wasm-size`, by `pnpm build:web` (fails the build), by a vitest test
+(`src/lib/web/build.test.ts`, skipped when the wasm is not built) and in CI. Raise it deliberately and note why here. CI uses Ubuntu's
+older binaryen, so its result can differ a little from a Mac with a newer one; there is about 6% headroom.
+
+`scripts/wasm-finish.mjs` copies the output to `static/wasm` as `worldforge_lib_bg.<hash>.wasm` and `worldforge_lib.<hash>.js` and writes
+`manifest.json`; `vite.config.js` reads it and defines `__WF_WASM__` for the worker. The hosting config serves `/wasm/*` as immutable.
+
+### Hosting on Vercel
+
+**Layout: a second Vercel project on its own address, e.g. `app.<your domain>`**, separate from the landing page project (`site/`,
+root directory `site`). Reasons: the landing page keeps its strict no-script CSP; the app gets its own origin, so its OPFS data,
+service worker and CSP are isolated from the marketing site; no `paths.base` is needed, so the same build and manifest
+(`start_url: "/"`) work. A path like `/app` on the landing project was rejected: it would force a base path into the desktop build too.
+
+The wasm toolchain (Rust, LLVM, wasm-bindgen) is not something Vercel's build image is set up for, so **the app is built in CI or
+on your machine and the finished static folder is uploaded**: no build runs on Vercel.
+
+`pnpm build:web` (`scripts/build.mjs web`): requires the wasm, builds with `WF_TARGET=web`, checks the size budget, removes the
+build-only manifest and writes `build/vercel.json` from `web/vercel.json`. The Content-Security-Policy is filled in at build time,
+because SvelteKit's SPA page has one inline bootstrap script whose hash changes every build:
+
+`default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-<inline script>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;
+font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src 'self' about: data: blob:; object-src 'none';
+base-uri 'self'; form-action 'self'; frame-ancestors 'none'`
+
+`'wasm-unsafe-eval'` lets the worker compile the wasm; there is no `unsafe-eval` and no inline script other than the hashed one.
+`unsafe-inline` is for styles only (Svelte style attributes, the print and preview frames). Headers: `application/wasm` for `*.wasm`; `/_app/immutable/*`
+and `/wasm/*` cache for a year, immutable; everything else (the HTML, `service-worker.js`, the manifest) is `max-age=0, must-revalidate`;
+`nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a locked-down Permissions-Policy; every path that is not a file falls back to `/index.html`.
+
+**No special isolation headers are needed.** OPFS with the `sahpool` VFS uses synchronous access handles in a dedicated worker, not
+SharedArrayBuffer, so no `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` is required (the app has worked without them
+through Phases 3 to 5). It needs a secure context (HTTPS, or localhost).
+
+`pnpm serve:web` (`scripts/serve-web.mjs`) serves `build/` with exactly those headers and the fallback, for testing the production build
+in a browser. The headers were verified through it in Chromium (the app boots under the CSP with no violations, the wasm loads);
+**the `vercel.json` itself was never run by Vercel** (nothing is deployed), including the `"/wasm/(.*)\\.wasm"` source pattern. Check the
+deployed headers with `curl -I` (see the checklist).
+
+CI (`.github/workflows/ci.yml`, job `web` on Ubuntu) builds the wasm, runs the node smoke test and all vitest tests (the wasm tests no
+longer skip), checks the budget, runs `pnpm build:web`, uploads `build/` as the artifact `worldforge-web`, then makes a desktop build and
+fails if it contains `wasm/` or `service-worker.js`. The workflow was validated only by parsing the YAML locally; it has not run on GitHub.
+
+### Desktop builds exclude the web parts
+
+`pnpm build` is `scripts/build.mjs desktop`: SvelteKit is told there is no service worker, and after the build `build/wasm` is deleted if
+`static/wasm` existed (checked: with the wasm present, the desktop build output has neither). The wasm file names are only
+baked into the worker bundle, which is just a few unused lines on desktop. The unused-constant warning for `WEB_BYTES` / `WEB_DIR_OK` on wasm
+builds is gone (`#[cfg_attr(not(test), allow(dead_code))]`: only tests read them).
+
+### Launch checklist (you, not the code)
+
+1. Make sure the CI `web` job is green on GitHub (first real run of that job).
+2. Pick the app address and a Vercel project: New Project, import this repo or create an empty one, and deploy the `worldforge-web`
+   artifact: download it (or run `src-tauri/web-tests/build.sh web && pnpm build:web` locally), then from that `build/` folder run
+   `npx vercel deploy --prod` (log in, link the project; no build command, framework Other). Add the domain, for example `app.yourdomain`.
+   Do not use Git-based builds for this project: Vercel cannot build the wasm.
+3. In `site/index.html` replace `https://app.worldforge.example/` with the real address; redeploy the landing project.
+4. Check on the live URL: `curl -sI https://<app>/wasm/<file>.wasm` shows `content-type: application/wasm` and `cache-control: ... immutable`;
+   `curl -sI https://<app>/` shows the Content-Security-Policy and `max-age=0, must-revalidate`; `curl -sI https://<app>/service-worker.js` is not cached.
+5. Open it in Chrome: create a chapter, reload, go offline (DevTools, Network), reload: still works. Download and restore a backup.
+6. Try Edge, then Safari and Firefox (untested: OPFS in private windows, print to PDF in Safari, install behaviour). Decide whether to
+   say "Chrome or Edge recommended" only (the README and landing page already do).
+7. Later releases: build, deploy; open tabs show "A new version is ready". If the wasm grows past the budget, the build fails on purpose.
+8. Be ready to explain that clearing site data deletes books and that there is no sync between devices.

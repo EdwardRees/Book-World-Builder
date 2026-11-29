@@ -43,6 +43,17 @@ V1 is built (all 17 steps of the IDEA.md build order). It has automated test cov
 - **Theme editor** (System > Themes, `/themes`): a two-pane editor for the app's colours and fonts. Left: a radio list of themes (built-in tag, "in use", unsaved marker; drafts are kept per theme), the actions Save, Revert, Reset, Duplicate, Rename, Delete, Import, Export and Apply to app, then grouped controls: each colour has a swatch picker plus a hex field (the field works without a pointer), the two font stacks have a preset list or a validated custom stack, and every value is checked inline. Shape and density (corner radius, spacing density) and Typography sizes (writing text size, interface text size, writing line height) each have a slider plus a number field that edit the same value, with a hint and an inline range message; the preview shows them live. A "Suggest from accent" helper takes one picked colour and the draft's page colours, derives the accent (also the link colour), selection background and mention highlight, nudges them to pass AA, lists them for review and fills the draft only when you press Apply to draft (Revert undoes it). Colours are split into "Control borders" (`--border`: inputs, buttons, the tab strip; must reach 3:1) and "Dividers and card edges" (`--divider`: decorative lines, cards, table rules, grid and SVG strokes; subtle by design and not contrast-checked). Colours show WCAG badges for the pairs the app draws (text: AA 4.5:1 / AAA 7:1; borders and controls: 3:1) with the ratio in words, not colour alone; warnings never block saving, invalid values do. Right: a live, inert preview (sidebar, editor text, buttons, entry card, mention colours, spelling mark) that sets the draft as CSS variables on its own container only, so the app is unchanged until you save and press Apply to app (which uses the normal theme setting). Built-in themes cannot be renamed or deleted; Save on one saves a copy ("Light copy"). Import and Export work as paste/copy JSON in a dialog and as a `.json` file dialog. Leaving the page with unsaved edits asks first (in-app dialog, keyboard operable; Ctrl/Cmd+S saves). Hand-edited JSON files in the themes folder still work as before.
 - **Tools**: world audit, glossary, progress page, themes (editor and JSON files), backup and restore.
 
+## Web version
+
+The same editor also runs in a browser, with nothing to install: the Rust core is compiled to WebAssembly and runs in a Web Worker. Hosting, building and the design are in [WEB.md](WEB.md).
+
+- **Your data stays in your browser.** The book is a SQLite database in the browser's private storage (OPFS) on that device. Nothing is uploaded; there is no account and no server. The app works offline after the first visit and asks before switching to a new version.
+- **Back it up.** Clearing site data, or using another browser or computer, loses the book. Use Backup, Download backup (a plain `.db` file) now and then; Restore loads one back. The app reminds you.
+- **Chrome or Edge work best.** Only Chromium has been tested. Safari and Firefox may differ (print to PDF especially). The book is open in one tab at a time.
+- **Limits:** no desktop backup zip or "open themes folder" (the browser has its own backup and a themes page); images are kept inside the database (25 MB each), so very large image libraries make backups large; saving straight to a chosen file is not available, exports are downloads.
+
+To run it locally: `src-tauri/web-tests/build.sh web` (needs `rustup target add wasm32-unknown-unknown`, Homebrew LLVM and the matching wasm-bindgen CLI), then `pnpm dev`. `pnpm build:web` makes the hosted build.
+
 ## Requirements
 
 - [Node.js](https://nodejs.org/) 20+ and [pnpm](https://pnpm.io/)
@@ -79,7 +90,8 @@ Release and signing steps are in [RELEASING.md](RELEASING.md).
 | `pnpm test` | Frontend tests (vitest) |
 | `pnpm check` | Svelte and TypeScript type checks |
 | `cargo test --manifest-path src-tauri/Cargo.toml` | Rust tests |
-| `pnpm dev` | Frontend only in a browser (no backend; most screens will not work) |
+| `pnpm dev` | The web version in a browser (needs the wasm engine, see "Web version"; without it the app says the engine is missing) |
+| `pnpm build:web` | The hosted web build in `build/` (see WEB.md, Phase 6); `pnpm build` is the desktop build |
 
 ## Architecture
 

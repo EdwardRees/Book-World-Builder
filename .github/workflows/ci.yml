@@ -27,3 +27,42 @@ jobs:
       - run: pnpm check
       - run: pnpm test
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  # The browser build (WEB.md): the core compiled to wasm, its tests (which skip when the wasm is not built), the size
+  # budget, and the hosted bundle.
+  web:
+    runs-on: ubuntu-latest
+    env:
+      LLVM_PREFIX: /usr
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      # SQLite is compiled from C for wasm, which needs a clang that can target wasm32 (and llvm-ar); binaryen is wasm-opt.
+      - run: sudo apt-get update && sudo apt-get install -y clang llvm binaryen
+      # Must match wasm-bindgen in src-tauri/Cargo.lock (web-tests/build.sh checks).
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - run: pnpm install --frozen-lockfile
+      - run: src-tauri/web-tests/build.sh nodejs
+      - run: node src-tauri/web-tests/smoke.mjs
+      - run: src-tauri/web-tests/build.sh web
+      - run: pnpm check:wasm-size
+      - run: pnpm test
+      - run: pnpm build:web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worldforge-web
+          path: build
+      # A desktop build made with the wasm present must still leave it out.
+      - run: pnpm build && test ! -e build/wasm && test ! -e build/service-worker.js
