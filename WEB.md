@@ -1,4 +1,4 @@
-# WorldForge web build (Phases 1-4: the wasm core, the in-browser UI, persistence, and files)
+# WorldForge web build (Phases 1-5: the wasm core, the in-browser UI, persistence, files, and print/themes/spelling)
 
 The Rust core also compiles to `wasm32-unknown-unknown` and runs in a browser (or node) without Tauri. In the browser the
 database lives on OPFS (Phase 3, below); the in-memory database is the fallback.
@@ -93,7 +93,7 @@ How it fits together:
   layout shows "Loading WorldForge..." until the core is ready, and a plain error (with "Try again") if it cannot start.
 - `src/lib/dialogs.ts` wraps the Tauri file pickers; in a browser they fall back to the browser's own chooser/download (Phase 4, below).
 
-Still not in the browser: print/PDF, custom themes (built-in themes only), the spell dictionary (Phase 5) and the desktop shell commands.
+Still not in the browser: the desktop shell commands and the desktop backup zip (Phase 5 added print, custom themes and spelling).
 
 Tests: `src-tauri/web-tests/build.sh nodejs && pnpm test` runs `src/lib/data/web/wasm.test.ts` and
 `persistence.test.ts` against the real core (they skip with a warning if the nodejs build is missing).
@@ -171,7 +171,7 @@ path commands and the byte versions share the functions; the desktop behaviour i
 | `export_bible_csv_cmd`, `export_family_image_cmd` | bytes out, downloaded |
 | `epub_preview_cmd`, `wiki_site_preview_cmd` | run as they are |
 | `backup_status_cmd`, `create_backup_cmd`, `inspect_backup_cmd`, `restore_backup_cmd` | unsupported: the browser has its own backup page (download/restore of the database file, Phase 3), which now includes images |
-| `print_document_cmd`, theme commands (7 incl. `list_themes_cmd`) | still unavailable (Phase 5) |
+| `print_document_cmd`, the 7 theme commands | work since Phase 5 (below) |
 
 **Image storage: in the database.** Migration 0012 adds `asset_blobs(asset_id, bytes)` (cascade-deleted with the asset). The
 desktop leaves it empty and keeps files in `assets/`. The browser passes an empty app folder, which `assets::blob_mode`
@@ -198,3 +198,52 @@ Safari/Firefox.
 
 Size (release wasm): 4,454,706 to 5,687,804 bytes raw (+1.23 MB); gzip 1,653,271 to 2,144,963 (+0.49 MB). The import/export
 code (docx/odt/epub/wiki/zip) was previously dead-code-eliminated because those commands were unreachable.
+
+## Print, themes and spelling (Phase 5)
+
+Only genuinely desktop-only commands still answer "not available": the 4 desktop backup-zip commands (`WEB_UNSUPPORTED`; the
+browser has its own database backup) and the 3 `DESKTOP_ONLY` shell commands.
+
+**Print / PDF.** `print_document_cmd` already returned the complete print HTML, so it is simply in `WEB_DIR_OK` now (its images come
+from the database via the empty app folder). The desktop opens a separate window and the system print dialog; in a browser
+`openPrintWindow` (in `make.ts`) asks the core for the document and hands the HTML to `FileBridge.print` (`src/lib/webPrint.ts`):
+the document goes into a hidden `srcdoc` iframe (a script-free page, the same CSP as the desktop) and `contentWindow.print()` opens the
+browser's dialog, where the user prints or chooses "Save as PDF". An iframe is used first because it is not a pop-up and cannot be
+blocked; if printing the frame throws, the HTML opens in a new tab, and if the browser blocks that, the user gets a plain message
+("Your browser blocked the print window. Allow pop-ups for this site...") shown in the Export page's error line. The desktop
+path is unchanged. The page preview (`Show page preview`) needed nothing.
+
+**Custom themes.** Migration 0013 adds `app_themes(id, name, variables JSON, created_at)`. The desktop keeps theme files in
+`<app data>/themes/` and leaves the table empty. As in Phase 4, an empty app folder means "use the database"
+(`themes::store_in_db`), so the five commands that take the folder (`list`, `save`, `delete`, `import_theme_json`, `get_theme_json`)
+are in `WEB_DIR_OK` and branch on it (`db_*` functions in `commands/themes.rs`). Every stored theme goes through the same
+`parse_theme`/`build` validation on the way in and on the way out (a hand-edited row becomes a warning, never a theme), built-in
+ids cannot be overwritten, ids stay unique, 100 themes at most. `import_theme_file_cmd` (picked `.json` bytes in) and
+`export_theme_file_cmd` (JSON bytes out, downloaded) are `WEB_BYTES` twins in `web_files.rs`. The wiki export and its preview can use a
+custom theme (`resolve_theme_in`). Because the themes are in the database file, backup and restore carry them. UI: the Themes page
+is unchanged except it takes picked files and downloads; the header theme menu's "Files" popover explains that themes live in the
+browser and links to the Themes page instead of offering a folder; `inTauri` (now in `src/lib/env.ts` so pages can use it without the
+data layer) gates desktop-only wording, including the Export page ("You will choose where to save the file next" is desktop only;
+the browser says the file goes to Downloads, or that the print dialog opens).
+
+**Spelling: bundled dictionary, not the browser's.** The spell-check was already a core command (`spell_check_cmd`/`spell_suggest_cmd`
+use the pure-Rust `spellbook` crate with the en_US Hunspell dictionary compiled in with `include_str!`), and none of it needs files, so it
+ran in the wasm build without changes (the dictionary was in the wasm already; this phase only proved it with tests and in a browser).
+Decision: keep it rather than use the browser's native spellcheck, because it gives the same results on every platform, knows the
+world's names, aliases and glossary terms (so character names are not flagged), supports "Add to glossary", and the browser's
+spellcheck cannot be queried or extended by the page. The user's added words are glossary terms with `ignore_spellcheck`, i.e. rows
+in the database, so they persist and travel with a backup. Only English is bundled, as on the desktop. The 551 KB dictionary is
+part of the wasm size below.
+
+Tests: `wasm.test.ts` (Phase 5 block: themes CRUD/import/export, backup round trip with themes, a custom theme for the wiki, print
+through the bridge and a failing print, spelling and added words; the unavailable list is now 7), `webPrint.test.ts`, Rust tests in
+`commands/themes.rs`, `db/mod.rs` (migration 0013) and `web_files.rs`, and `web-tests/smoke.mjs`.
+
+Checked in Chromium with Playwright: create a theme (Duplicate), apply it, reload (still there and in use); export it (download) and
+import the file; delete a theme; download a backup, delete the theme, restore the backup (theme back); spell errors underlined in
+the editor, "Add to glossary" clears the word and it stays cleared after a reload; Export > Print / Save as PDF built the hidden
+frame with the right HTML (chapter text, `@page`) and `print()` was called once (stubbed; no real dialog was shown or a PDF
+produced). Not verified: real print dialogs or PDFs, Safari/Firefox (Safari is the likeliest to differ for iframe printing), the
+new-tab fallback and pop-up message in a real browser (unit tested only).
+
+Size (release wasm): 5,687,804 to 5,752,994 bytes raw (+65 KB); gzip 2,144,963 to 2,169,193.
