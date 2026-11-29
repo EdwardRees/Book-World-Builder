@@ -1,5 +1,6 @@
 import { open } from '$lib/dialogs';
 import { data } from '$lib/data';
+import type { OpenTarget } from '$lib/files';
 import type { Asset } from '$lib/types';
 
 const urls = new Map<string, Promise<string>>();
@@ -19,14 +20,13 @@ export function forgetAsset(id: string) {
   urls.delete(id);
 }
 
-/** Native file picker for one image; null when cancelled. */
-export async function pickImagePath(): Promise<string | null> {
-  const picked = await open({
+/** File picker for one image (native on the desktop, the browser's chooser in a browser); null when cancelled. */
+export async function pickImagePath(): Promise<OpenTarget | null> {
+  return open({
     multiple: false,
     directory: false,
     filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }]
   });
-  return typeof picked === 'string' ? picked : null;
 }
 
 /** Picks an image and imports it into the world's assets; null when cancelled. */

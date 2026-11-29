@@ -32,10 +32,11 @@ function fakeWorker(handle: ReturnType<typeof createHandler>): WorkerLike {
   return w;
 }
 
-function freshAdapter() {
+function freshAdapter(download: (bytes: Uint8Array, name: string, mime?: string) => unknown = () => {}) {
+  // (Node caches the module, so every adapter shares one core; `ready()` reopens an empty database in it.)
   const handle = createHandler(async () => createRequire(import.meta.url)(glue) as WasmCore);
   const client = createClient(() => fakeWorker(handle));
-  return { client, data: makeAdapter(client.invoke) };
+  return { client, data: makeAdapter(client.invoke, { call: client.callBytes, download: (bytes, name, mime) => void download(bytes, name, mime) }) };
 }
 
 describe.skipIf(!built)('the wasm core through the adapter', () => {
@@ -130,9 +131,8 @@ describe.skipIf(!built)('the wasm core through the adapter', () => {
     for (const n of names) expect(got).toContain(n);
   });
 
-  /** Every adapter method behind a command the web build cannot do yet, with throwaway arguments. */
+  /** Every adapter method behind a command the web build still cannot do (custom themes and print: a later phase; the desktop backup zip and shell: not in a browser), with throwaway arguments. */
   const unavailable: Record<string, (d: DataAdapter) => Promise<unknown>> = {
-    preview_import_cmd: (d) => d.previewImport('/x.docx', 'w'),
     list_themes_cmd: (d) => d.listThemes(),
     save_theme_cmd: (d) => d.saveTheme(null, 'T', {}),
     delete_theme_cmd: (d) => d.deleteTheme('t'),
@@ -140,18 +140,7 @@ describe.skipIf(!built)('the wasm core through the adapter', () => {
     import_theme_file_cmd: (d) => d.importThemeFile('/x.json'),
     get_theme_json_cmd: (d) => d.getThemeJson('t'),
     export_theme_file_cmd: (d) => d.exportThemeFile('t', '/x.json'),
-    import_asset_cmd: (d) => d.importAsset('w', '/x.png'),
-    asset_data_url_cmd: (d) => d.assetDataUrl('a'),
-    delete_asset_cmd: (d) => d.deleteAsset('a', false),
-    export_bible_csv_cmd: (d) => d.exportBibleCsv('/x.csv', [], []),
-    export_family_image_cmd: (d) => d.exportFamilyImage('/x.svg', 'svg', ''),
-    export_docx_cmd: (d) => d.exportDocx('b', '/x.docx', {} as never),
-    export_odt_cmd: (d) => d.exportOdt('b', '/x.odt', {} as never),
-    export_epub_cmd: (d) => d.exportEpub('b', '/x.epub', {} as never),
-    epub_preview_cmd: (d) => d.epubPreview('b', null),
     print_document_cmd: (d) => d.printDocument('b', {} as never),
-    wiki_site_preview_cmd: (d) => d.wikiSitePreview('w', {} as never),
-    export_wiki_site_cmd: (d) => d.exportWikiSite('w', '/x', {} as never),
     backup_status_cmd: (d) => d.backupStatus(),
     create_backup_cmd: (d) => d.createBackup('/x.zip'),
     inspect_backup_cmd: (d) => d.inspectBackup({} as never),
@@ -161,8 +150,8 @@ describe.skipIf(!built)('the wasm core through the adapter', () => {
     print_window_cmd: (d) => d.printWindow()
   };
 
-  it('every file-based or desktop-only adapter method rejects with the "not available" message', async () => {
-    expect(Object.keys(unavailable).length).toBe(27); // 24 file-based + 3 desktop-only
+  it('the commands that stay unavailable reject with the "not available" message', async () => {
+    expect(Object.keys(unavailable).length).toBe(15); // 12 file-based (themes, print, desktop backup zip) + 3 desktop-only
     for (const [name, call] of Object.entries(unavailable)) {
       const err = await call(data).then(() => null, (e) => e);
       expect(err, name).toMatch(UNAVAILABLE);
@@ -175,10 +164,102 @@ describe.skipIf(!built)('the wasm core through the adapter', () => {
     const core = createRequire(import.meta.url)(glue) as WasmCore;
     core.open(new Uint8Array());
     const found: string[] = [];
+    // dispatch_bytes is the browser's entry for the file commands; with nothing to read they fail on their arguments, not as "unavailable"
     for (const n of names) {
-      try { core.dispatch(n, '{}'); } catch (e) { if (UNAVAILABLE.test(String(e))) found.push(n); }
+      try { core.dispatch_bytes(n, '{}', new Uint8Array()); } catch (e) { if (UNAVAILABLE.test(String(e))) found.push(n); }
     }
     expect(found.sort()).toEqual(Object.keys(unavailable).sort());
+  });
+});
+
+/** A 1x1 PNG. */
+const PNG = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 0x49,
+  0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xff, 0xff, 0x3f, 0, 5, 0xfe, 2, 0xfe, 0xa7, 0x35, 0x81, 0x84, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+]);
+const magic = (b: Uint8Array, n = 2) => new TextDecoder().decode(b.slice(0, n));
+
+describe.skipIf(!built)('files in and out through the wasm core (Phase 4)', () => {
+  const downloads: { name: string; bytes: Uint8Array; mime?: string }[] = [];
+  let data: DataAdapter;
+  let client: ReturnType<typeof freshAdapter>['client'];
+  let worldId: string;
+  let bookId: string;
+  const dest = (name: string) => ({ webSave: true as const, name });
+  const web = (name: string, bytes: Uint8Array) => ({ webFile: true as const, name, bytes });
+
+  beforeAll(async () => {
+    ({ data, client } = freshAdapter((bytes, name, mime) => downloads.push({ name, bytes, mime })));
+    await client.ready();
+    const book = await data.getBook();
+    worldId = book.world_id;
+    bookId = book.book_id;
+    const ch = await data.createChapter({ bookId, kind: 'chapter', numberLabel: '1', title: 'The Gate' });
+    await data.saveChapterContent(ch.id, JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Mira crossed the zephyrine river at dawn.' }] }] }));
+    await data.createEntry(worldId, 'character', 'Mira Vance');
+  });
+
+  it('exports docx, odt and epub as downloads, with the file name in the result', async () => {
+    for (const [method, name] of [['exportDocx', 'book.docx'], ['exportOdt', 'book.odt'], ['exportEpub', 'book.epub']] as const) {
+      downloads.length = 0;
+      const r = await (data[method] as (b: string, d: unknown, o: unknown) => Promise<{ saved: boolean; path: string; bytes: number }>)(bookId, dest(name), {});
+      expect(r.saved, name).toBe(true);
+      expect(r.path).toBe(name);
+      expect(downloads.length).toBe(1);
+      expect(downloads[0].name).toBe(name);
+      expect(magic(downloads[0].bytes)).toBe('PK');
+      expect(downloads[0].bytes.length).toBe(r.bytes);
+    }
+  });
+
+  it('imports a docx it exported (chapters come back), and rejects a bad file in plain words', async () => {
+    downloads.length = 0;
+    await data.exportDocx(bookId, dest('round.docx'), {} as never);
+    const p = await data.previewImport(web('round.docx', downloads[0].bytes), worldId);
+    expect(p.chapters.length).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(p.chapters)).toContain('zephyrine');
+    expect(p.source_name).toBe('round.docx');
+    await expect(data.previewImport(web('notes.pdf', new Uint8Array([1, 2, 3])), worldId)).rejects.toMatch(/Only .docx and .odt/);
+  });
+
+  it('stores an image in the database, shows it, and it survives a backup and restore', async () => {
+    const a = await data.importAsset(worldId, web('pixel.png', PNG));
+    expect(a.mime_type).toBe('image/png');
+    expect((await data.importAsset(worldId, web('same.png', PNG))).id).toBe(a.id);
+    expect(await data.assetDataUrl(a.id)).toMatch(/^data:image\/png;base64,iVBOR/);
+    await expect(data.importAsset(worldId, web('x.txt', new Uint8Array([104, 105])))).rejects.toMatch(/not a PNG/);
+    // the whole database file is the backup: restoring it into a brand new book brings the image back
+    const file = await client.exportDb();
+    const other = freshAdapter(() => {});
+    await other.client.ready();
+    await other.client.restoreDb(file);
+    expect(await other.data.assetDataUrl(a.id)).toMatch(/^data:image\/png;base64,iVBOR/);
+    expect((await other.data.listAssets(worldId)).map((x) => x.id)).toContain(a.id);
+    // deleting removes it
+    expect((await data.deleteAsset(a.id, true)).deleted).toBe(true);
+    await expect(data.assetDataUrl(a.id)).rejects.toMatch(/not found/);
+  });
+
+  it('previews the e-reader and the wiki, and exports the wiki as a zip', async () => {
+    const prev = await data.epubPreview(bookId, null);
+    expect(JSON.stringify(prev.pages)).toContain('zephyrine');
+    const options = { horizon: { kind: 'everything' }, include_states: false, include_relationships: true, include_timeline: true, theme: 'light' } as never;
+    expect((await data.wikiSitePreview(worldId, options)).included).toBeGreaterThanOrEqual(1);
+    downloads.length = 0;
+    const r = await data.exportWikiSite(worldId, dest('wiki.zip'), options);
+    expect(r.kind).toBe('zip');
+    expect(downloads[0].name).toBe('wiki.zip');
+    expect(magic(downloads[0].bytes)).toBe('PK');
+  });
+
+  it('exports the bible CSV and a family image', async () => {
+    downloads.length = 0;
+    const n = await data.exportBibleCsv(dest('bible.csv'), ['Name'], [['Mira']]);
+    expect(n).toBe(downloads[0].bytes.length);
+    expect(new TextDecoder().decode(downloads[0].bytes.slice(3))).toBe('Name\r\nMira\r\n');
+    await data.exportFamilyImage(dest('tree.svg'), 'svg', '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    expect(downloads[1].name).toBe('tree.svg');
+    await expect(data.exportFamilyImage(dest('tree.svg'), 'svg', 'not svg')).rejects.toMatch(/isn.t an SVG/);
   });
 });
 
@@ -192,6 +273,16 @@ describe('the client', () => {
     const c = createClient(() => fakeWorker(handle));
     await expect(c.ready()).rejects.toThrow('boom');
     expect(await c.invoke('anything')).toBe(123);
+  });
+
+  it('posts only structured-cloneable arguments (a reactive proxy or function inside them would throw)', async () => {
+    const handle = createHandler(async () => fakeCore({ dispatch: (_n, a) => a }));
+    const w = fakeWorker(handle);
+    const post = w.postMessage.bind(w);
+    w.postMessage = (msg, t) => post(structuredClone(msg, { transfer: t }) as never);
+    const c = createClient(() => w);
+    const withFn = { chapters: [{ title: 'A', onclick() {} }] };
+    expect(await c.invoke('x', withFn)).toEqual({ chapters: [{ title: 'A' }] });
   });
 
   it('rejects with the thrown string when a command fails', async () => {

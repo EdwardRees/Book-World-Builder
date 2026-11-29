@@ -1,4 +1,4 @@
-# WorldForge web build (Phases 1-3: the wasm core, the in-browser UI, and persistence)
+# WorldForge web build (Phases 1-4: the wasm core, the in-browser UI, persistence, and files)
 
 The Rust core also compiles to `wasm32-unknown-unknown` and runs in a browser (or node) without Tauri. In the browser the
 database lives on OPFS (Phase 3, below); the in-memory database is the fallback.
@@ -11,6 +11,7 @@ database lives on OPFS (Phase 3, below); the in-memory database is the fallback.
 | `is_persistent()` | True when the open database is on OPFS. |
 | `restore_db(bytes)` | Validates and migrates `bytes` in memory, then copies them over the open database in one SQLite backup transaction. A bad file changes nothing. |
 | `dispatch(name, argsJson)` | Runs a command by its Tauri name (`create_book_cmd`, `search_cmd`, ...). `argsJson` is the object `invoke` would send, with camelCase keys. Returns the result as a JSON string; throws the error message as a string. |
+| `dispatch_bytes(name, argsJson, input)` | Like `dispatch` for the commands that take files on the desktop (Phase 4): `input` is the picked file's bytes, and an export returns the built file in `Reply.bytes` (with the usual result as `Reply.json`). Other commands run as `dispatch`. |
 | `export_db()` | The whole database as a SQLite file (`Uint8Array`). |
 
 ## Cargo features
@@ -65,10 +66,10 @@ function. The macro (`src-tauri/src/dispatch.rs`) generates the plain function, 
 `speller`. To add a command: add the function there and add its name to `generate_handler!` in `lib.rs`; tests fail
 if the two lists disagree.
 
-A command that takes `dir`, `path` or `dest_path` needs files on disk, and the web build answers it with "This isn't
-available in the web version yet." (24 commands today: imports, exports, backup/restore, assets, themes). Phase 4
-adds byte-based versions. `open_themes_folder_cmd`, `open_print_window_cmd` and `print_window_cmd` are desktop-only
-(`DESKTOP_ONLY`).
+24 commands take `dir`, `path` or `dest_path`. Each is in exactly one of three lists in `commands/mod.rs` (a test enforces
+it): `WEB_BYTES` (a byte-based twin in `src/web_files.rs`), `WEB_DIR_OK` (uses `dir` only for images, which the browser keeps in
+the database) or `WEB_UNSUPPORTED` (answered with "This isn't available in the web version yet."). `open_themes_folder_cmd`,
+`open_print_window_cmd` and `print_window_cmd` are desktop-only (`DESKTOP_ONLY`).
 
 ## Running the UI in a browser (Phase 2)
 
@@ -90,11 +91,9 @@ How it fits together:
   reject with the Rust error string, like Tauri's invoke).
 - `src/lib/data/index.ts` picks the adapter: Tauri when `__TAURI_INTERNALS__` is in `window`, otherwise wasm. The root
   layout shows "Loading WorldForge..." until the core is ready, and a plain error (with "Try again") if it cannot start.
-- `src/lib/dialogs.ts` wraps the Tauri file pickers; in a browser they report "This isn't available in the web version yet."
+- `src/lib/dialogs.ts` wraps the Tauri file pickers; in a browser they fall back to the browser's own chooser/download (Phase 4, below).
 
-Not yet in the browser: everything that needs files (the 24 commands above plus the three desktop-only ones): importing
-.docx/.odt, inserting images and covers, exports (docx, odt, epub, wiki, CSV, family image), print/PDF, backup/restore
-and custom themes (built-in themes only).
+Still not in the browser: print/PDF, custom themes (built-in themes only), the spell dictionary (Phase 5) and the desktop shell commands.
 
 Tests: `src-tauri/web-tests/build.sh nodejs && pnpm test` runs `src/lib/data/web/wasm.test.ts` and
 `persistence.test.ts` against the real core (they skip with a warning if the nodejs build is missing).
@@ -156,3 +155,46 @@ non-database file rejected with the data untouched. Unit tests: `src/lib/web/web
 - A tab closing mid-save can lose the last unflushed keystrokes (the editor debounces; it flushes on blur, tab hide and unload).
 - Clearing site data deletes everything (hence the backup nudges). `persist()` only lowers the risk of eviction.
 - Saving to a user-chosen file (File System Access API) is deferred.
+
+## Files in the browser (Phase 4)
+
+Imports, images, exports and previews work with bytes instead of paths. Same command names, same Rust logic (the desktop
+path commands and the byte versions share the functions; the desktop behaviour is unchanged).
+
+| Desktop command | In the browser |
+| --- | --- |
+| `preview_import_cmd` (.docx/.odt) | bytes in (`web_files`); pictures go into the database |
+| `import_asset_cmd` | bytes in; stored in the database |
+| `asset_data_url_cmd`, `delete_asset_cmd` | run as they are (`WEB_DIR_OK`); read/delete the database copy |
+| `export_docx_cmd`, `export_odt_cmd`, `export_epub_cmd` | bytes out, downloaded as a file; the alt-text gate still applies (`saved:false`, no download) |
+| `export_wiki_site_cmd` | one .zip, downloaded (a folder cannot be chosen; the folder button is hidden) |
+| `export_bible_csv_cmd`, `export_family_image_cmd` | bytes out, downloaded |
+| `epub_preview_cmd`, `wiki_site_preview_cmd` | run as they are |
+| `backup_status_cmd`, `create_backup_cmd`, `inspect_backup_cmd`, `restore_backup_cmd` | unsupported: the browser has its own backup page (download/restore of the database file, Phase 3), which now includes images |
+| `print_document_cmd`, theme commands (7 incl. `list_themes_cmd`) | still unavailable (Phase 5) |
+
+**Image storage: in the database.** Migration 0012 adds `asset_blobs(asset_id, bytes)` (cascade-deleted with the asset). The
+desktop leaves it empty and keeps files in `assets/`. The browser passes an empty app folder, which `assets::blob_mode`
+reads as "store in the database"; rows get a `db/<id>.<ext>` `rel_path` that the desktop path resolver refuses. Why: one
+store, so backup/restore (the .db file) carries the images with no extra sync, deletes cascade, and OPFS holds a single file.
+Cost: the database grows with the images and a backup loads it all in memory (25 MB cap per image). Display still uses
+`assetDataUrl` (base64 data URLs), so entries, covers, maps, boards and the graph needed no UI change.
+A desktop database opened in the browser keeps its `assets/` rows but has no bytes for them (they show as missing).
+
+Transport: `dispatch_bytes` (Uint8Array in, `Reply { json, bytes }` out) through worker messages `callb`/`resultb` with
+transferred ArrayBuffers; no base64 for files (only the family-tree PNG is base64, as before). The client now posts
+JSON-plain arguments (a Svelte state proxy cannot be posted to a Worker; this bug only showed up with the import commit).
+
+Frontend: `src/lib/files.ts` (`WebFile` = picked bytes, `WebSave` = download name, `downloadFile`, `pickWebFile` using
+<input type=file> with the cancel event). `dialogs.ts` tries Tauri's dialog and in a browser falls back to these; the
+`DataAdapter` methods take `string | WebFile` / `string | WebSave`, and `makeAdapter(invoke, files)` sends bytes through the
+`FileBridge` when given a web target. Exports report the download name in `path`.
+
+Checked in Chromium with Playwright: import a .docx (chapters appear and persist), entry image (shown; present after
+reload), docx/odt/epub/wiki-zip downloads (valid zips, `unzip -t`), EPUB preview, wiki preview, backup download (contains
+the image row), delete the image, restore that backup, image back. Not verified in a browser: images inside exported
+documents (Rust tests cover them), cover/profile/map/board pickers (same `pickAndImport` path as the entry image),
+Safari/Firefox.
+
+Size (release wasm): 4,454,706 to 5,687,804 bytes raw (+1.23 MB); gzip 1,653,271 to 2,144,963 (+0.49 MB). The import/export
+code (docx/odt/epub/wiki/zip) was previously dead-code-eliminated because those commands were unreachable.

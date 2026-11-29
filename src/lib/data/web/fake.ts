@@ -5,6 +5,7 @@ export function fakeCore(over: Partial<WasmCore> = {}): WasmCore {
   return {
     open() {},
     dispatch: () => '{}',
+    dispatch_bytes: () => ({ json: '{}', bytes: new Uint8Array() }),
     export_db: () => new Uint8Array(),
     opfs_init: async () => { throw 'UNAVAILABLE: no OPFS in tests'; },
     open_persistent() {},

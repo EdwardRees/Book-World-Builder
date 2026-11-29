@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import { save } from '$lib/dialogs';
   import { data } from '$lib/data';
+  import { ensureExt, isWebSave } from '$lib/files';
   import { manuscript, chapterLabel } from '$lib/stores/manuscript.svelte';
   import { chapterRefLabel } from '$lib/world';
   import EReaderPreview from '$lib/components/EReaderPreview.svelte';
@@ -30,6 +31,8 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
   let result = $state<ExportResult | null>(null);
+  /** The last export went to the browser's downloads, not to a chosen folder. */
+  let downloaded = $state(false);
 
   // Start with every chapter ticked once the book has loaded, and again when another book becomes active.
   $effect(() => {
@@ -160,7 +163,8 @@
         : { name: 'Word document', extensions: ['docx'] };
       let dest = await save({ defaultPath: fileName(), filters: [filter] });
       if (!dest) return;
-      if (!dest.toLowerCase().endsWith(`.${format}`)) dest += `.${format}`;
+      dest = ensureExt(dest, format);
+      downloaded = isWebSave(dest);
       const chapter_ids = allSelected ? null : selected;
       let r: ExportResult;
       if (format === 'epub') {
@@ -216,8 +220,8 @@
     {#if error}<p class="err" role="alert">{error}</p>{/if}
     {#if result}
       <div class="ok" role="status">
-        <p><strong>Saved</strong> {result.chapters} {result.chapters === 1 ? 'chapter' : 'chapters'}
-          ({Math.max(1, Math.round(result.bytes / 1024)).toLocaleString()} KB) to <code>{result.path}</code></p>
+        <p><strong>{downloaded ? 'Downloaded' : 'Saved'}</strong> {result.chapters} {result.chapters === 1 ? 'chapter' : 'chapters'}
+          ({Math.max(1, Math.round(result.bytes / 1024)).toLocaleString()} KB) {downloaded ? 'as' : 'to'} <code>{result.path}</code>{downloaded ? '. Look in your Downloads folder.' : ''}</p>
         {#if result.warnings.length}
           <ul>{#each result.warnings as w}<li>{w}</li>{/each}</ul>
         {/if}

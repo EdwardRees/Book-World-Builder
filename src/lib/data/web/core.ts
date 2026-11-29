@@ -4,12 +4,21 @@
 export interface WasmCore {
   open(bytes: Uint8Array): void;
   dispatch(name: string, argsJson: string): string;
+  /** `dispatch` for the file commands: the picked file's bytes in, the built file's bytes out (see WEB.md). Any other command runs as `dispatch`. */
+  dispatch_bytes(name: string, argsJson: string, input: Uint8Array): WasmReply;
   export_db(): Uint8Array;
   /** Installs the OPFS storage. Rejects with "UNAVAILABLE: ..." (no OPFS here) or "BUSY: ..." (files held by another worker). */
   opfs_init(): Promise<void>;
   open_persistent(name: string): void;
   is_persistent(): boolean;
   restore_db(bytes: Uint8Array): void;
+}
+
+/** What `dispatch_bytes` answers: the result as JSON and the file it built (empty unless it is an export). */
+export interface WasmReply {
+  json: string;
+  bytes: Uint8Array;
+  free?(): void;
 }
 
 /** Where the open database lives. `reason` says why a persistent one was not possible. */
@@ -21,6 +30,7 @@ export interface StorageInfo {
 export type WorkerRequest =
   | { type: 'init'; persistent?: boolean; reason?: string }
   | { type: 'call'; id: number; name: string; args?: Record<string, unknown> }
+  | { type: 'callb'; id: number; name: string; args?: Record<string, unknown>; input?: ArrayBuffer }
   | { type: 'export'; id: number }
   | { type: 'restore'; id: number; bytes: ArrayBuffer };
 
@@ -29,6 +39,7 @@ export type WorkerResponse =
   | { type: 'init-error'; message: string; busy?: boolean }
   | { type: 'result'; id: number; json: string }
   | { type: 'exported'; id: number; bytes: ArrayBuffer }
+  | { type: 'resultb'; id: number; json: string; bytes: ArrayBuffer }
   | { type: 'error'; id: number; message: string };
 
 /** The name of the database on OPFS. */
@@ -112,6 +123,13 @@ export function createHandler(load: () => Promise<WasmCore>, options: HandlerOpt
       if (req.type === 'restore') {
         core.restore_db(new Uint8Array(req.bytes));
         return { type: 'result', id: req.id, json: '' };
+      }
+      if (req.type === 'callb') {
+        const reply = core.dispatch_bytes(req.name, JSON.stringify(req.args ?? {}), new Uint8Array(req.input ?? new ArrayBuffer(0)));
+        const u8 = reply.bytes;
+        const out: WorkerResponse = { type: 'resultb', id: req.id, json: reply.json, bytes: u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer };
+        reply.free?.();
+        return out;
       }
       return { type: 'result', id: req.id, json: core.dispatch(req.name, JSON.stringify(req.args ?? {})) };
     } catch (e) {

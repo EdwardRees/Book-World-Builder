@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { save } from '$lib/dialogs';
+  import { ensureExt, savedWhere } from '$lib/files';
   import { data } from '$lib/data';
   import { assetUrl } from '$lib/assets';
   import { manuscript } from '$lib/stores/manuscript.svelte';
@@ -225,7 +226,7 @@
         filters: [{ name: format === 'svg' ? 'SVG image' : 'PNG image', extensions: [format] }]
       });
       if (!dest) return;
-      if (!dest.toLowerCase().endsWith(`.${format}`)) dest += `.${format}`;
+      dest = ensureExt(dest, format);
       // the whole drawing as arranged (moved cards included), whatever part is on screen now
       const svgText = standaloneSvg(serializeSvg(svg), { x: layout.x, y: layout.y, width: layout.width, height: layout.height }, {
         title: `Family tree of ${focusName}`,
@@ -236,7 +237,7 @@
       const bytes = format === 'svg'
         ? await data.exportFamilyImage(dest, 'svg', svgText)
         : await data.exportFamilyImage(dest, 'png', await svgToPngBase64(svgText, layout.width, layout.height));
-      status = `Saved ${format.toUpperCase()} (${Math.max(1, Math.round(bytes / 1024))} KB) to ${dest}`;
+      status = `Saved ${format.toUpperCase()} (${Math.max(1, Math.round(bytes / 1024))} KB) ${savedWhere(dest)}`;
     } catch (e) {
       error = String(e instanceof Error ? e.message : e);
     } finally {

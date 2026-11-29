@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { open, save } from '$lib/dialogs';
+  import { canPickFolder, open, save } from '$lib/dialogs';
+  import { ensureExt, isWebSave, type SaveTarget } from '$lib/files';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { BUILTIN_THEMES, type ThemeDef } from '$lib/themes';
@@ -113,7 +114,11 @@
     }
   }
 
-  async function run(dest: string | null) {
+  const folderOk = canPickFolder();
+  /** The last export was a browser download, not a folder or file on disk. */
+  let downloaded = $state(false);
+
+  async function run(dest: SaveTarget | null) {
     const id = worldId;
     const o = options;
     if (!dest || !id || !o) return;
@@ -122,6 +127,7 @@
     result = null;
     try {
       await manuscript.flush();
+      downloaded = isWebSave(dest);
       result = await data.exportWikiSite(id, dest, o);
     } catch (e) {
       error = String(e);
@@ -139,9 +145,8 @@
   }
   async function toZip() {
     try {
-      let dest = await save({ defaultPath: 'wiki.zip', filters: [{ name: 'Zip archive', extensions: ['zip'] }] });
-      if (dest && !dest.toLowerCase().endsWith('.zip')) dest += '.zip';
-      await run(dest);
+      const dest = await save({ defaultPath: 'wiki.zip', filters: [{ name: 'Zip archive', extensions: ['zip'] }] });
+      await run(dest ? ensureExt(dest, 'zip') : null);
     } catch (e) {
       error = String(e);
     }
@@ -152,7 +157,7 @@
 <main>
   <p class="crumb"><a href="/export">&larr; Export</a></p>
   <h1>Publish wiki</h1>
-  <p class="lead">Write the world wiki as a folder of plain web pages (or one .zip) that a reader can open offline. You choose a
+  <p class="lead">Write the world wiki as {folderOk ? 'a folder of plain web pages (or one .zip)' : 'a .zip of plain web pages'} that a reader can open offline. You choose a
     <strong>spoiler horizon</strong>: entries revealed after it, and everything that only they would show, are left out
     completely. Links to left-out entries become plain text. Nothing is sent anywhere; hosting the files is up to you.</p>
 
@@ -160,7 +165,7 @@
     {#if error}<p class="err" role="alert">{error}</p>{/if}
     {#if result}
       <div class="ok" role="status">
-        <p><strong>Saved</strong> {plural(result.files, 'file')} ({sizeLabel(result.bytes)}) as a {result.kind} to <code>{result.path}</code>.
+        <p><strong>{downloaded ? 'Downloaded' : 'Saved'}</strong> {plural(result.files, 'file')} ({sizeLabel(result.bytes)}) as a {result.kind} {downloaded ? 'called' : 'to'} <code>{result.path}</code>{downloaded ? ' (look in your Downloads folder)' : ''}.
           {plural(result.included, 'entry', 'entries')} published, {result.withheld} left out.
           {result.kind === 'folder' ? 'Open index.html in the folder.' : 'Unzip it and open index.html.'}</p>
         {#if result.warnings.length}<ul>{#each result.warnings as w}<li>{w}</li>{/each}</ul>{/if}
@@ -295,9 +300,14 @@
   </section>
 
   <div class="row actions">
-    <button class="primary" type="button" disabled={cannotExport} onclick={() => void toFolder()}>{exporting ? 'Exporting…' : 'Export to a folder…'}</button>
-    <button type="button" disabled={cannotExport} onclick={() => void toZip()}>Export as .zip…</button>
-    <span class="muted">A folder must be new or empty; nothing is overwritten.</span>
+    {#if folderOk}
+      <button class="primary" type="button" disabled={cannotExport} onclick={() => void toFolder()}>{exporting ? 'Exporting…' : 'Export to a folder…'}</button>
+      <button type="button" disabled={cannotExport} onclick={() => void toZip()}>Export as .zip…</button>
+      <span class="muted">A folder must be new or empty; nothing is overwritten.</span>
+    {:else}
+      <button class="primary" type="button" disabled={cannotExport} onclick={() => void toZip()}>{exporting ? 'Exporting…' : 'Download as .zip'}</button>
+      <span class="muted">Unzip it and open index.html, or upload the unzipped files to any web host.</span>
+    {/if}
   </div>
 </main>
 

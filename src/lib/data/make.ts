@@ -1,10 +1,39 @@
 import type { DataAdapter } from './adapter';
+import { isWebFile, isWebSave, mimeFor, type WebFile, type WebSave } from '../files';
 
 /** The shape of Tauri's `invoke`: a command name and its camelCase args in, the result out (rejecting with the error message). */
 export type Invoke = (name: string, args?: Record<string, unknown>) => Promise<any>;
 
-/** The one mapping from DataAdapter methods to command names. The desktop and web adapters differ only in the `invoke` they pass. */
-export function makeAdapter(invoke: Invoke): DataAdapter {
+/** How the browser build moves files in and out of the core (the desktop passes none: it sends paths). */
+export interface FileBridge {
+  /** Runs a command with the picked file's bytes in and/or a built file's bytes out. Rejects with the Rust error string. */
+  call(name: string, args: Record<string, unknown>, input?: Uint8Array): Promise<{ value: any; bytes: Uint8Array }>;
+  /** Hands a built file to the user as a download. */
+  download(bytes: Uint8Array, filename: string, mime?: string): void;
+}
+
+const NO_FILES = "This isn't available in the web version yet.";
+
+/**
+ * The one mapping from DataAdapter methods to command names. The desktop and web adapters differ only in the `invoke`
+ * they pass and in `files`: a method that takes a file gets a path on the desktop (sent as `path`/`destPath`) or, in a
+ * browser, the picked file's bytes or the name to download as (sent through `files`; the command names are the same).
+ */
+export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
+  const bridge = (): FileBridge => {
+    if (!files) throw NO_FILES;
+    return files;
+  };
+  /** A command that reads a picked file: its bytes go in, the file's name rides in the arguments. */
+  const readWeb = async (name: string, args: Record<string, unknown>, file: WebFile) => (await bridge().call(name, { ...args, name: file.name }, file.bytes)).value;
+  /** A command that builds a file: run it, then download what it built (nothing when it built nothing, e.g. alt text blocked it). */
+  const writeWeb = async (name: string, args: Record<string, unknown>, dest: WebSave) => {
+    const { value, bytes } = await bridge().call(name, args);
+    if (bytes.length) bridge().download(bytes, dest.name, mimeFor(dest.name));
+    return value;
+  };
+  /** The result of an export, with the downloaded file's name where the desktop result has its path. */
+  const named = <T extends { saved?: boolean }>(r: T, dest: WebSave): T => (r.saved === false ? r : { ...r, path: dest.name });
   return {
     getBook: () => invoke('get_book'),
     listBooks: (worldId) => invoke('list_books_cmd', { worldId }),
@@ -32,7 +61,7 @@ export function makeAdapter(invoke: Invoke): DataAdapter {
     createManualRevision: (id) => invoke('create_manual_revision_cmd', { id }),
     listRevisions: (chapterId) => invoke('list_revisions_cmd', { chapterId }),
     restoreRevision: (revisionId) => invoke('restore_revision_cmd', { revisionId }),
-    previewImport: (path, worldId) => invoke('preview_import_cmd', { path, worldId }),
+    previewImport: (path, worldId) => (isWebFile(path) ? readWeb('preview_import_cmd', { worldId }, path) : invoke('preview_import_cmd', { path, worldId })),
     commitImport: ({ bookId, sourceName, format, trackedChangesFound, chapters }) =>
       invoke('commit_import_cmd', { bookId, sourceName, format, trackedChangesFound, chapters }),
 
@@ -105,7 +134,7 @@ export function makeAdapter(invoke: Invoke): DataAdapter {
     getThemeJson: (id) => invoke('get_theme_json_cmd', { id }),
     exportThemeFile: (id, destPath) => invoke('export_theme_file_cmd', { id, destPath }),
 
-    importAsset: (worldId, path) => invoke('import_asset_cmd', { worldId, path }),
+    importAsset: (worldId, path) => (isWebFile(path) ? readWeb('import_asset_cmd', { worldId }, path) : invoke('import_asset_cmd', { worldId, path })),
     getAsset: (id) => invoke('get_asset_cmd', { id }),
     listAssets: (worldId) => invoke('list_assets_cmd', { worldId }),
     updateAssetAlt: (id, alt) => invoke('update_asset_alt_cmd', { id, alt }),
@@ -154,7 +183,8 @@ export function makeAdapter(invoke: Invoke): DataAdapter {
     deleteBookState: (entryId, bookId) => invoke('delete_book_state_cmd', { entryId, bookId }),
     seriesBible: (worldId) => invoke('series_bible_cmd', { worldId }),
     entryRevealPoint: (entryId) => invoke('entry_reveal_point_cmd', { entryId }),
-    exportBibleCsv: (destPath, header, rows) => invoke('export_bible_csv_cmd', { destPath, header, rows }),
+    exportBibleCsv: (destPath, header, rows) =>
+      isWebSave(destPath) ? writeWeb('export_bible_csv_cmd', { header, rows }, destPath) : invoke('export_bible_csv_cmd', { destPath, header, rows }),
     listFacts: (worldId) => invoke('list_facts_cmd', { worldId }),
     createFact: (worldId, input) => invoke('create_fact_cmd', { worldId, input }),
     updateFact: (id, input) => invoke('update_fact_cmd', { id, input }),
@@ -178,7 +208,8 @@ export function makeAdapter(invoke: Invoke): DataAdapter {
     getFamilyGraph: (entryId, ancestors, descendants, includeSpouseFamilies, asOfChapterId = null) =>
       invoke('get_family_graph_cmd', { entryId, ancestors, descendants, includeSpouseFamilies, asOfChapterId }),
     characterRelatives: (entryId) => invoke('character_relatives_cmd', { entryId }),
-    exportFamilyImage: (destPath, format, data) => invoke('export_family_image_cmd', { destPath, format, data }),
+    exportFamilyImage: (destPath, format, data) =>
+      isWebSave(destPath) ? writeWeb('export_family_image_cmd', { format, data }, destPath) : invoke('export_family_image_cmd', { destPath, format, data }),
 
     placeBreadcrumb: (entryId) => invoke('place_breadcrumb_cmd', { entryId }),
     placeChildren: (entryId) => invoke('place_children_cmd', { entryId }),
@@ -203,15 +234,19 @@ export function makeAdapter(invoke: Invoke): DataAdapter {
     setLifeDates: (entryId, born, died, calendarId = null) => invoke('set_life_dates_cmd', { entryId, calendarId, born, died }),
     entryAge: (entryId, asOf, calendarId = null) => invoke('entry_age_cmd', { entryId, asOf, calendarId }),
 
-    exportDocx: (bookId, destPath, options) => invoke('export_docx_cmd', { bookId, destPath, options }),
-    exportOdt: (bookId, destPath, options) => invoke('export_odt_cmd', { bookId, destPath, options }),
-    exportEpub: (bookId, destPath, options) => invoke('export_epub_cmd', { bookId, destPath, options }),
+    exportDocx: (bookId, destPath, options) =>
+      isWebSave(destPath) ? writeWeb('export_docx_cmd', { bookId, options }, destPath).then((r) => named(r, destPath)) : invoke('export_docx_cmd', { bookId, destPath, options }),
+    exportOdt: (bookId, destPath, options) =>
+      isWebSave(destPath) ? writeWeb('export_odt_cmd', { bookId, options }, destPath).then((r) => named(r, destPath)) : invoke('export_odt_cmd', { bookId, destPath, options }),
+    exportEpub: (bookId, destPath, options) =>
+      isWebSave(destPath) ? writeWeb('export_epub_cmd', { bookId, options }, destPath).then((r) => named(r, destPath)) : invoke('export_epub_cmd', { bookId, destPath, options }),
     epubPreview: (bookId, chapterIds) => invoke('epub_preview_cmd', { bookId, chapterIds }),
     printDocument: (bookId, options) => invoke('print_document_cmd', { bookId, options }),
     openPrintWindow: (bookId, options) => invoke('open_print_window_cmd', { bookId, options }),
     printWindow: () => invoke('print_window_cmd'),
     wikiSitePreview: (worldId, options) => invoke('wiki_site_preview_cmd', { worldId, options }),
-    exportWikiSite: (worldId, destPath, options) => invoke('export_wiki_site_cmd', { worldId, destPath, options }),
+    exportWikiSite: (worldId, destPath, options) =>
+      isWebSave(destPath) ? writeWeb('export_wiki_site_cmd', { worldId, options }, destPath).then((r) => ({ ...r, path: destPath.name })) : invoke('export_wiki_site_cmd', { worldId, destPath, options }),
     setEntryReveal: (entryId, chapterId) => invoke('set_entry_reveal_cmd', { entryId, chapterId }),
 
     backupStatus: () => invoke('backup_status_cmd'),

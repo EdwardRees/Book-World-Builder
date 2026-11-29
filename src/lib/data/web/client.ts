@@ -26,6 +26,8 @@ export interface WebCoreClient {
   ready(): Promise<void>;
   /** Same shape as Tauri's invoke: resolves with the parsed result, rejects with the Rust error string. */
   invoke(name: string, args?: Record<string, unknown>): Promise<any>;
+  /** Like `invoke`, for the file commands: bytes in (a picked file) and/or bytes out (a built file). Rejects with the Rust error string. */
+  callBytes(name: string, args?: Record<string, unknown>, input?: Uint8Array): Promise<{ value: any; bytes: Uint8Array }>;
   /** Where the database lives (null until ready). */
   storage(): StorageInfo | null;
   /** The whole database as a SQLite file. */
@@ -39,6 +41,9 @@ export function unsupportedReason(): string | null {
   if (typeof WebAssembly === 'undefined') return 'This browser does not support WebAssembly, which WorldForge needs. Please use a current version of Chrome, Edge, Firefox or Safari.';
   return null;
 }
+
+/** Arguments as plain data: the worker JSON-encodes them anyway, and a Svelte state proxy cannot be posted to a Worker. */
+const plain = (args?: Record<string, unknown>) => (args === undefined ? undefined : (JSON.parse(JSON.stringify(args)) as Record<string, unknown>));
 
 type Pending = { resolve: (v: any) => void; reject: (e: unknown) => void };
 
@@ -75,6 +80,14 @@ export function createClient(makeWorker: () => WorkerLike, beforeInit: () => Pro
             resolve();
           } else if (data.type === 'init-error') {
             fail(new BootError(data.message, data.busy ? 'busy' : undefined));
+          } else if (data.type === 'resultb') {
+            const q = pending.get(data.id);
+            pending.delete(data.id);
+            try {
+              q?.resolve({ value: data.json === '' ? undefined : JSON.parse(data.json), bytes: new Uint8Array(data.bytes) });
+            } catch (e) {
+              q?.reject(e);
+            }
           } else if (data.type === 'result' || data.type === 'exported') {
             const q = pending.get(data.id);
             pending.delete(data.id);
@@ -117,7 +130,12 @@ export function createClient(makeWorker: () => WorkerLike, beforeInit: () => Pro
 
   return {
     ready: start,
-    invoke: (name, args) => send((id) => ({ msg: { type: 'call', id, name, args } })),
+    invoke: (name, args) => send((id) => ({ msg: { type: 'call', id, name, args: plain(args) } })),
+    callBytes(name, args, input) {
+      // A copy, so the caller keeps its bytes; the copy moves to the worker without a second one.
+      const copy = input ? (input.slice().buffer as ArrayBuffer) : undefined;
+      return send<{ value: any; bytes: Uint8Array }>((id) => ({ msg: { type: 'callb', id, name, args: plain(args), input: copy }, transfer: copy ? [copy] : undefined }));
+    },
     storage: () => info,
     exportDb: () => send<Uint8Array>((id) => ({ msg: { type: 'export', id } })),
     restoreDb(bytes) {

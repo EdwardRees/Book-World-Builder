@@ -1,3 +1,4 @@
+import type { OpenTarget, SaveTarget } from '../files';
 import type {
   BreakdownUpdate,
   AliasKind, AliasUpdate, AmbiguousReviewItem, Appearance, ChapterAmbiguous, ChapterEntryMention,
@@ -68,10 +69,10 @@ export interface DataAdapter {
   listRevisions(chapterId: string): Promise<Revision[]>;
   restoreRevision(revisionId: string): Promise<Chapter>;
   /**
-   * Parses a .docx/.odt on disk and proposes chapters. Desktop only. Pictures in the file are stored as
+   * Parses a .docx/.odt and proposes chapters. `path` is a desktop path, or the picked file's bytes in a browser. Pictures in the file are stored as
    * assets of `worldId` here, so the preview already refers to them by id.
    */
-  previewImport(path: string, worldId: string): Promise<ImportPreview>;
+  previewImport(path: OpenTarget, worldId: string): Promise<ImportPreview>;
   commitImport(args: {
     bookId: string; sourceName: string; format: 'docx' | 'odt'; trackedChangesFound: boolean; chapters: ImportChapterInput[];
   }): Promise<ChapterSummary[]>;
@@ -182,8 +183,8 @@ export interface DataAdapter {
   exportThemeFile(id: string, destPath: string): Promise<void>;
 
   // ---- Assets (images) ----
-  /** Copies an image file (png/jpeg/gif/webp, 25 MB max) into the app folder. Identical bytes return the existing asset. */
-  importAsset(worldId: string, path: string): Promise<Asset>;
+  /** Stores an image (png/jpeg/gif/webp, 25 MB max): copied into the app folder on the desktop, kept in the database in a browser. Identical bytes return the existing asset. */
+  importAsset(worldId: string, path: OpenTarget): Promise<Asset>;
   getAsset(id: string): Promise<Asset>;
   listAssets(worldId: string): Promise<Asset[]>;
   updateAssetAlt(id: string, alt: string): Promise<Asset>;
@@ -271,7 +272,7 @@ export interface DataAdapter {
   /** The chapter (with its book) an entry is revealed at, or null when it has none (revealed from the start). */
   entryRevealPoint(entryId: string): Promise<RevealPoint | null>;
   /** Writes the table (header and rows as shown) to a `.csv` path from the save dialog; Rust does the CSV escaping. Returns the bytes written. */
-  exportBibleCsv(destPath: string, header: string[], rows: string[][]): Promise<number>;
+  exportBibleCsv(destPath: SaveTarget, header: string[], rows: string[][]): Promise<number>;
 
   // ---- Story lens: who knows what ----
   /** Every fact of the world by text, with its subject's name and how many characters know it. */
@@ -316,7 +317,7 @@ export interface DataAdapter {
   /** Computed relatives (siblings, half-siblings, grandparents, cousins, in-laws...) for the infobox. */
   characterRelatives(entryId: string): Promise<CharacterRelatives>;
   /** Saves an exported tree image to an absolute .svg/.png path from the save dialog. For png, `data` is base64. Returns bytes written. */
-  exportFamilyImage(destPath: string, format: 'svg' | 'png', data: string): Promise<number>;
+  exportFamilyImage(destPath: SaveTarget, format: 'svg' | 'png', data: string): Promise<number>;
 
   // ---- Place hierarchy ----
   /** Outermost container first, the entry last. */
@@ -372,11 +373,11 @@ export interface DataAdapter {
    * Writes the book (or the chosen chapters) as .docx to an absolute path chosen with the save dialog.
    * Resolves with saved: false (and writes nothing) while images lack alt text, unless allow_missing_alt is set.
    */
-  exportDocx(bookId: string, destPath: string, options: ExportOptions): Promise<ExportResult>;
+  exportDocx(bookId: string, destPath: SaveTarget, options: ExportOptions): Promise<ExportResult>;
   /** Writes the book as OpenDocument Text (.odt) with the same options, path rules and alt-text gate as exportDocx. */
-  exportOdt(bookId: string, destPath: string, options: ExportOptions): Promise<ExportResult>;
+  exportOdt(bookId: string, destPath: SaveTarget, options: ExportOptions): Promise<ExportResult>;
   /** Writes the book as an EPUB 3 file (the book style always applies). Same path and alt-text rules as exportDocx. */
-  exportEpub(bookId: string, destPath: string, options: EpubOptions): Promise<ExportResult>;
+  exportEpub(bookId: string, destPath: SaveTarget, options: EpubOptions): Promise<ExportResult>;
   /** The EPUB's pages and stylesheet for the in-app e-reader preview. Writes nothing. Null chapter ids means all. */
   epubPreview(bookId: string, chapterIds: string[] | null): Promise<EpubPreview>;
   /** The print document (standalone HTML with paged-media CSS, plus page geometry) for the page preview and the print window. Writes nothing. */
@@ -388,7 +389,7 @@ export interface DataAdapter {
   /** What the published wiki would contain at a spoiler horizon: counts, withheld entries (names for the author only) and warnings. Writes nothing. */
   wikiSitePreview(worldId: string, options: WikiSiteOptions): Promise<WikiSiteReport>;
   /** Writes the spoiler-aware static wiki to a new or empty folder, or to a .zip file when the path ends in .zip. */
-  exportWikiSite(worldId: string, destPath: string, options: WikiSiteOptions): Promise<WikiExportResult>;
+  exportWikiSite(worldId: string, destPath: SaveTarget, options: WikiSiteOptions): Promise<WikiExportResult>;
   /** Sets (or with null clears) the chapter at which an entry is revealed in the published wiki. */
   setEntryReveal(entryId: string, chapterId: string | null): Promise<void>;
 

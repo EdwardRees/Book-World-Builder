@@ -48,6 +48,7 @@ const radio = (v: string) => document.querySelector<HTMLInputElement>(`input[nam
 const lastOptions = () => api.wikiSitePreview.mock.calls.at(-1)![1];
 
 beforeEach(async () => {
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}; // the desktop app; the browser case is tested below
   api.listBooks.mockReset().mockResolvedValue(books);
   api.listWorldChapters.mockReset().mockResolvedValue(chapters);
   api.listThemes.mockReset().mockResolvedValue({ themes: [{ id: 'sepia', name: 'Sepia', variables: {} }], warnings: [], dir: '' });
@@ -59,7 +60,7 @@ beforeEach(async () => {
   app = mount(Page, { target: document.body });
   await settle();
 });
-afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });
+afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; });
 
 describe('publish wiki page', () => {
   it('previews through the active book by default and shows the counts', () => {
@@ -166,5 +167,21 @@ describe('publish wiki page', () => {
     await settle();
     expect(button('Export to a folder')!.disabled).toBe(true);
     expect(button('Export as .zip')!.disabled).toBe(true);
+  });
+
+  it('in a browser: no folder option, and the zip is a download named wiki.zip', async () => {
+    unmount(app!);
+    document.body.innerHTML = '';
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    dialog.save.mockRejectedValue(new TypeError('no Tauri here')); // what the native dialog does outside the desktop app
+    api.exportWikiSite.mockResolvedValue({ path: 'wiki.zip', kind: 'zip', files: 6, bytes: 4096, included: 1, withheld: 1, warnings: [] });
+    app = mount(Page, { target: document.body });
+    await settle();
+    expect(button('Export to a folder')).toBeUndefined();
+    button('Download as .zip').click();
+    await settle();
+    expect(api.exportWikiSite.mock.calls[0][1]).toEqual({ webSave: true, name: 'wiki.zip' });
+    expect(document.body.textContent).toContain('Downloaded');
+    expect(document.body.textContent).toContain('wiki.zip');
   });
 });

@@ -25,7 +25,8 @@
       error = String(e);
     }
   }
-  onMount(() => void refresh());
+  // The browser build shows WebBackup instead (one database file), which needs no folder status.
+  onMount(() => { if (!web.active) void refresh(); });
 
   // After a restore every store is stale; any navigation becomes a full reload.
   beforeNavigate(({ cancel, to }) => {
@@ -53,7 +54,7 @@
       await manuscript.flush(); // the backup must include what is on screen
       const base = (manuscript.book?.title ?? 'WorldForge').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
       let dest = await save({ defaultPath: `${base || 'WorldForge'} backup ${stamp()}.zip`, filters: [{ name: 'Backup', extensions: ['zip'] }] });
-      if (!dest) return;
+      if (typeof dest !== 'string') return; // this page is the desktop one; the browser shows WebBackup
       if (!dest.toLowerCase().endsWith('.zip')) dest += '.zip';
       made = await data.createBackup(dest);
       await refresh();
@@ -86,8 +87,8 @@
     error = null;
     try {
       const path = await open({ multiple: false, filters: [{ name: 'Backup', extensions: ['zip'] }] });
-      if (!path) return;
-      await review({ kind: 'file', path: path as string });
+      if (typeof path !== 'string') return;
+      await review({ kind: 'file', path });
     } catch (e) {
       error = String(e);
     }

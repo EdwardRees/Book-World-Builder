@@ -6,6 +6,7 @@
    */
   import { beforeNavigate, goto } from '$app/navigation';
   import { open, save } from '$lib/dialogs';
+  import type { OpenTarget } from '$lib/files';
   import { data } from '$lib/data';
   import { themeStore } from '$lib/stores/theme.svelte';
   import { VARIABLE_NAMES, type ThemeDef } from '$lib/themes';
@@ -185,14 +186,16 @@
   }
   const importText = (text: string) => finishImport(() => data.importThemeJson(text));
   async function importFromFile() {
-    let path: string | string[] | null;
+    let path: OpenTarget | null;
     try {
       path = await open({ multiple: false, filters: [{ name: 'Theme', extensions: ['json'] }] });
     } catch (e) {
       importError = msg(e);
       return;
     }
-    if (typeof path !== 'string') return;
+    if (!path) return;
+    // Custom themes are files on disk; the browser version has none yet (a later phase).
+    if (typeof path !== 'string') { importError = "Custom themes aren't available in the web version yet."; return; }
     if (!path.toLowerCase().endsWith('.json')) { importError = 'Choose a .json file.'; return; }
     await finishImport(() => data.importThemeFile(path as string));
   }
@@ -209,6 +212,7 @@
     try {
       let dest = await save({ defaultPath: `${ex.id}.json`, filters: [{ name: 'Theme', extensions: ['json'] }] });
       if (!dest) return;
+      if (typeof dest !== 'string') throw "Custom themes aren't available in the web version yet.";
       if (!dest.toLowerCase().endsWith('.json')) dest += '.json';
       await data.exportThemeFile(ex.id, dest);
       ex.status = `Saved to ${dest}`;

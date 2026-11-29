@@ -26,7 +26,7 @@
       busy = true;
       // pictures in the file are stored in the world of the book they will be added to
       const worldId = targetBook?.world_id ?? manuscript.book?.world_id ?? '';
-      preview = await data.previewImport(path as string, worldId);
+      preview = await data.previewImport(path, worldId);
       chapters = preview.chapters.map(toReview);
       expanded = null;
     } catch (e) {
