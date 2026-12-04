@@ -8,7 +8,9 @@ The product spec is in [IDEA.md](IDEA.md). Original notes are in [Original.md](O
 
 ## Status
 
-V1 is built (all 17 steps of the IDEA.md build order). It has automated test coverage, but it has not yet had a full manual pass in the real app. See [Known gaps](#known-gaps).
+**2.0.0 is the first release** (there was no 1.0.0). All 17 steps of the IDEA.md build order are built, and the app also runs in a browser (see [Web version](#web-version)). It has automated test coverage, but it has not yet had a full manual pass in the real app. See [Known gaps](#known-gaps).
+
+**Download:** installers for macOS (Apple Silicon and Intel), Windows and Linux are on the [Releases page](https://github.com/EdwardRees/Book-World-Builder/releases/latest). They are unsigned, so your OS will warn you the first time (see [Platforms and installing](#platforms-and-installing)). What changed is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
@@ -71,8 +73,9 @@ The database is created on first launch as `worldforge.db` in the app data direc
 
 ## Platforms and installing
 
-macOS (11+) and Windows (10/11, uses the built-in WebView2) are the supported desktop targets; Linux builds come from the same release workflow. Release builds are produced per OS by `.github/workflows/release.yml` (tag `vX.Y.Z`), and CI runs the full test suite on macOS and Windows. Windows-specific notes:
+macOS (11+) and Windows (10/11, uses the built-in WebView2) are the supported desktop targets; Linux builds come from the same release workflow. Release builds are produced by `.github/workflows/release.yml` (tag `vX.Y.Z`): Apple Silicon and Intel macOS (the Intel build is cross-compiled on an Apple Silicon runner), Windows and Linux. CI runs the full test suite on macOS and Windows. Windows-specific notes:
 
+- macOS builds are unsigned: right-click the app and choose Open, or run `xattr -dr com.apple.quarantine /Applications/WorldForge.app`.
 - Windows needs the [MSVC build tools](https://tauri.app/start/prerequisites/#windows) and WebView2 (preinstalled on Windows 11) to build from source.
 - Installers are an NSIS `.exe` and an `.msi`. They are unsigned until you add a certificate, so SmartScreen shows "More info", then "Run anyway".
 - Data lives in `%APPDATA%\com.worldforge.app`; on macOS in `~/Library/Application Support/com.worldforge.app`.
@@ -96,7 +99,7 @@ Release and signing steps are in [RELEASING.md](RELEASING.md).
 ## Architecture
 
 - **Shell**: Tauri 2. **Frontend**: SvelteKit static SPA (`ssr = false`), Svelte 5, TipTap 3. **Storage**: SQLite (bundled rusqlite) with FTS5.
-- **One data door**: the UI only reaches data through `src/lib/data/adapter.ts`, implemented in `src/lib/data/tauri.ts`. Every `invoke()` call lives there.
+- **One data door**: the UI only reaches data through `src/lib/data/adapter.ts`. On the desktop it is implemented in `src/lib/data/tauri.ts` (every `invoke()` call lives there); in the browser `src/lib/data/wasm.ts` runs the same Rust core, compiled to WebAssembly, in a Web Worker (`src/lib/data/web/`), so both builds share one command table. See [WEB.md](WEB.md).
 - **Rust owns the data**: DB access, migrations, import/export, backup, spell-check, and the mention scanner live in `src-tauri/src/`. Commands are thin wrappers (`commands/mod.rs`) over pure functions that take a `&Connection`, so they are tested against in-memory databases.
 - **Derived data is rebuilt, not hand-maintained**: plain text, word counts, mentions, wiki links, and search indexes are regenerated from the source content.
 - **Import**: `import/` is a pipeline of small modules. `docx.rs` / `odt.rs` parse the package into an intermediate list of paragraphs (style, heading level, centring, size, page break, list info, table rows, inline picture/note markers) plus pictures, notes and comments; every zip read goes through `Package` in `mod.rs` (entry-count and byte budgets, per-part caps, relationship targets resolved inside the package only). `chapters.rs` decides the splits and records a reason for each; `doc.rs` turns paragraphs into TipTap JSON and counts (tables, notes, images, comments); `store.rs` puts pictures into the asset store through `assets::import_asset_bytes` (the same core as the normal image import) and swaps placeholder nodes for asset ids; `commit.rs` writes the reviewed chapters and their author notes in one transaction. `fixtures.rs` (tests only) builds the synthetic manuscripts. The preview command is the only step that touches the asset store; `commit_import` refuses a document that still has an unstored picture placeholder.
@@ -133,12 +136,16 @@ Release and signing steps are in [RELEASING.md](RELEASING.md).
 ```
 src/routes/        pages: home, bible, write, read, import, world, wiki, graph, atlas, family,
                    timeline, boards, lens, glossary, progress, audit, export (and export/style, export/wiki), backup, themes
-src/lib/data/      adapter + Tauri implementation
+src/lib/data/      adapter, Tauri implementation, and the WebAssembly one (src/lib/data/web/ holds the worker)
 src/lib/editor/    TipTap extensions
 src/lib/wiki/      pure wiki components
 src/lib/templates/ built-in entry templates (JSON)
 src/lib/themes/    theme loading, validation, contrast maths and editor helpers
-src-tauri/src/     Rust: db, commands, calendar, mentions, import, export, spell, audit, backup
+src-tauri/src/     Rust: db, commands, calendar, mentions, import, export, spell, audit, backup, plus
+                   web.rs / web_files.rs / dispatch.rs (the browser entry points and command table)
+scripts/           web build scripts (wasm finishing, size budget, local server)
+site/              static landing page (see site/README.md)
+web/               hosting config for the web build
 ```
 
 ## Known gaps
