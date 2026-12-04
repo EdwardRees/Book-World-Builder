@@ -496,7 +496,9 @@ fn pages_are_offline_and_locked_down() {
                         _ => {}
                     }
                 }
-                assert!(b.files.contains_key(&p.to_string_lossy().to_string()), "{k}: dead link {target}");
+                // Keys use `/`; PathBuf joins with `\` on Windows.
+                let key = p.to_string_lossy().replace('\\', "/");
+                assert!(b.files.contains_key(&key), "{k}: dead link {target}");
             }
         }
     }

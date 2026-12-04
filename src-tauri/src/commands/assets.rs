@@ -150,11 +150,12 @@ fn write_atomic(dest: &Path, bytes: &[u8]) -> DbResult<()> {
 pub fn import_asset(conn: &Connection, data_dir: &Path, world_id: &str, src: &Path) -> DbResult<Asset> {
     world_exists(conn, world_id)?;
     let name = display_name(src);
-    let mut f = std::fs::File::open(src).map_err(|e| DbError::Invalid(format!("Could not read {name}: {e}")))?;
-    let meta = f.metadata().map_err(|e| DbError::Invalid(format!("Could not read {name}: {e}")))?;
+    // Stat before opening: on Windows, opening a directory fails with "access denied" rather than succeeding.
+    let meta = std::fs::metadata(src).map_err(|e| DbError::Invalid(format!("Could not read {name}: {e}")))?;
     if !meta.is_file() {
         return Err(DbError::Invalid(format!("{name} is not a file")));
     }
+    let mut f = std::fs::File::open(src).map_err(|e| DbError::Invalid(format!("Could not read {name}: {e}")))?;
     let too_big = || DbError::Invalid(format!("{name} is larger than {} MB", MAX_ASSET_BYTES / 1024 / 1024));
     if meta.len() > MAX_ASSET_BYTES {
         return Err(too_big());
@@ -520,11 +521,13 @@ mod tests {
     #[test]
     fn imports_each_allowed_type_and_records_metadata() {
         let (c, w, t, data) = setup();
-        let a = import_asset(&c, &data, &w, &t.file("evil name?.exe", &png(3, 2, 0))).unwrap();
+        // `?` is not allowed in Windows file names, so use a different hostile character there.
+        let evil = if cfg!(windows) { "evil name!.exe" } else { "evil name?.exe" };
+        let a = import_asset(&c, &data, &w, &t.file(evil, &png(3, 2, 0))).unwrap();
         assert_eq!(a.mime_type, "image/png");
         assert_eq!((a.width, a.height), (Some(3), Some(2)));
         assert_eq!(a.byte_size, png(3, 2, 0).len() as i64);
-        assert_eq!(a.file_name, "evil name?.exe"); // display only
+        assert_eq!(a.file_name, evil); // display only
         assert_eq!(a.alt_text, "");
         assert_eq!(a.sha256.len(), 64);
         // stored under assets/<id>.png regardless of the source name
