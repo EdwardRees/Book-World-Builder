@@ -200,4 +200,22 @@ describe('ParagraphFormat extension', () => {
     expect(fmtOf(ed, 2)).toEqual(allNull);
     expect(ed.state.doc.child(1).attrs.level).toBe(2);
   });
+
+  it('updateParagraphFormat_merges_the_patch_onto_each_selected_block', () => {
+    const ed = make({ type: 'doc', content: [p('One', { spaceAfter: 0 }), p('Two', { spaceAfter: 12, indentFirst: 9 }), p('Three', { spaceAfter: 24 })] });
+    ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, 2, ed.state.doc.content.size - 2)));
+    expect(ed.commands.updateParagraphFormat({ align: 'center' })).toBe(true);
+    expect([0, 1, 2].map((i) => fmtOf(ed, i).spaceAfter)).toEqual([0, 12, 24]);
+    expect([0, 1, 2].map((i) => fmtOf(ed, i).align)).toEqual(['center', 'center', 'center']);
+    expect(fmtOf(ed, 1).indentFirst).toBe(9);
+    expect(ed.commands.updateParagraphFormat({ spaceAfter: null })).toBe(true);
+    expect([0, 1, 2].map((i) => fmtOf(ed, i).spaceAfter)).toEqual([null, null, null]);
+    expect(fmtOf(ed, 1).indentFirst).toBe(9);
+    expect(fmtOf(ed, 2).align).toBe('center');
+  });
+  it('updateParagraphFormat_clamps_and_drops_invalid_values', () => {
+    const ed = make({ type: 'doc', content: [p('One', { indentLeft: 5 })] });
+    ed.commands.updateParagraphFormat({ indentFirst: 99999, indentLeft: Infinity, align: 'bogus' });
+    expect(fmtOf(ed, 0)).toMatchObject({ indentFirst: 720, indentLeft: null, align: null });
+  });
 });

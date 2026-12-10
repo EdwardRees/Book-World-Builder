@@ -6,6 +6,11 @@ declare module '@tiptap/core' {
     paragraphFormat: {
       /** Sets the layout of the selected paragraphs and headings. Missing or null fields are cleared (the book default applies). */
       setParagraphFormat: (fmt: ParaFormat) => ReturnType;
+      /**
+       * Patches the layout of the selected paragraphs and headings, each keeping its own other fields.
+       * A null (or invalid) value clears just that field; keys left out are untouched.
+       */
+      updateParagraphFormat: (patch: Partial<Record<keyof ParaFormat, number | string | null>>) => ReturnType;
     };
   }
 }
@@ -124,6 +129,18 @@ export const ParagraphFormat = Extension.create({
     return {
       setParagraphFormat: (fmt: ParaFormat) => ({ tr, dispatch }) => {
         const next = Object.fromEntries(FORMAT_KEYS.map((k) => [k, fmt[k] ?? null]));
+        let changed = false;
+        for (const { $from, $to } of tr.selection.ranges) {
+          tr.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+            if (node.type.name !== 'paragraph' && node.type.name !== 'heading') return;
+            changed = true;
+            if (dispatch) tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...next });
+          });
+        }
+        return changed;
+      },
+      updateParagraphFormat: (patch) => ({ tr, dispatch }) => {
+        const next = Object.fromEntries(FORMAT_KEYS.filter((k) => k in patch).map((k) => [k, clean(k, patch[k]) ?? null]));
         let changed = false;
         for (const { $from, $to } of tr.selection.ranges) {
           tr.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {

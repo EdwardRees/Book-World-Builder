@@ -12,11 +12,19 @@ let editor: Editor | undefined;
 afterEach(() => { if (app) unmount(app); editor?.destroy(); app = undefined; editor = undefined; document.body.innerHTML = ''; });
 
 function show(attrs: Record<string, unknown> = {}, defaults: ParaFormat | null = null) {
+  showMany([attrs], defaults);
+}
+/** One paragraph per attrs object; the whole document is selected when there is more than one. */
+function showMany(list: Record<string, unknown>[], defaults: ParaFormat | null = null) {
+  const host = document.createElement('div'); // attached, so editor.focus() really moves focus
+  document.body.appendChild(host);
   editor = new Editor({
+    element: host,
     extensions: [StarterKit, Ext],
-    content: { type: 'doc', content: [{ type: 'paragraph', attrs, content: [{ type: 'text', text: 'Hello' }] }] }
+    content: { type: 'doc', content: list.map((attrs) => ({ type: 'paragraph', attrs, content: [{ type: 'text', text: 'Hello' }] })) }
   });
-  editor.commands.setTextSelection(2);
+  if (list.length > 1) editor.commands.setTextSelection({ from: 2, to: editor.state.doc.content.size - 2 });
+  else editor.commands.setTextSelection(2);
   app = mount(ParagraphFormat, { target: document.body, props: { editor, tick: 0, defaults } });
   flushSync();
 }
@@ -24,6 +32,7 @@ const toggle = () => document.querySelector<HTMLButtonElement>('button[aria-expa
 const openIt = () => { toggle().click(); flushSync(); };
 const field = (label: string) => [...document.querySelectorAll('label')].find((l) => l.textContent!.trim().startsWith(label))!.querySelector('input,select') as HTMLInputElement;
 const attrs = () => editor!.state.doc.firstChild!.attrs;
+const attrsAt = (i: number) => editor!.state.doc.child(i).attrs;
 const type = (el: HTMLInputElement, v: string) => { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); flushSync(); };
 
 describe('ParagraphFormat control', () => {
@@ -55,6 +64,58 @@ describe('ParagraphFormat control', () => {
     expect(field('Line height').value).toBe('10');
     type(field('First-line indent'), '-9999');
     expect(attrs().indentFirst).toBe(-360);
+  });
+  it('keeps the popover open and focus in the field after an edit', () => {
+    show();
+    openIt();
+    const f = field('First-line indent');
+    f.focus();
+    type(f, '12');
+    expect(attrs().indentFirst).toBe(12);
+    expect(editor!.view.hasFocus()).toBe(false); // jsdom reports no relatedTarget on focusout, so check the cause
+    expect(document.querySelector('.panel')).not.toBeNull();
+    expect(document.querySelector('.panel')!.contains(document.activeElement)).toBe(true);
+  });
+  it('a non-finite value resets the field and does not change the paragraph', () => {
+    show({ indentFirst: 18 });
+    openIt();
+    type(field('First-line indent'), '1e999');
+    expect(attrs().indentFirst).toBe(18);
+    expect(field('First-line indent').value).toBe('18');
+  });
+  it('editing one field on several paragraphs leaves their other attrs alone', () => {
+    showMany([{ spaceAfter: 0 }, { spaceAfter: 12, indentFirst: 9 }, { spaceAfter: 24 }]);
+    openIt();
+    const sel = field('Alignment') as unknown as HTMLSelectElement;
+    sel.value = 'center';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    expect([0, 1, 2].map((i) => attrsAt(i).spaceAfter)).toEqual([0, 12, 24]);
+    expect([0, 1, 2].map((i) => attrsAt(i).align)).toEqual(['center', 'center', 'center']);
+    expect(attrsAt(1).indentFirst).toBe(9);
+    type(field('Space after'), '');
+    expect([0, 1, 2].map((i) => attrsAt(i).spaceAfter)).toEqual([null, null, null]);
+    expect(attrsAt(1).indentFirst).toBe(9);
+  });
+  it('shows blank with a "mixed" placeholder where the selected blocks disagree', () => {
+    showMany([{ spaceAfter: 6, indentFirst: 18 }, { spaceAfter: 12, indentFirst: 18 }]);
+    openIt();
+    expect(field('Space after').value).toBe('');
+    expect(field('Space after').placeholder).toBe('mixed');
+    expect(field('First-line indent').value).toBe('18');
+  });
+  it('Reset clears every selected block', () => {
+    showMany([{ spaceAfter: 6 }, { align: 'right' }]);
+    openIt();
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Reset to book default')!.click();
+    flushSync();
+    expect(attrsAt(0).spaceAfter).toBeNull();
+    expect(attrsAt(1).align).toBeNull();
+  });
+  it('aria-controls only points at the panel while it exists', () => {
+    show();
+    expect(toggle().hasAttribute('aria-controls')).toBe(false);
+    openIt();
+    expect(document.getElementById(toggle().getAttribute('aria-controls')!)).not.toBeNull();
   });
   it('an emptied field goes back to the default', () => {
     show({ indentFirst: 18, spaceAfter: 6 });
