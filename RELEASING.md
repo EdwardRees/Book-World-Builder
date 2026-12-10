@@ -27,8 +27,8 @@ highlighted, close and reopen (data persists), export DOCX and EPUB, open Print 
 ## Publish via GitHub
 
 ```
-git tag v2.0.0
-git push origin v2.0.0
+git tag v3.0.0
+git push origin v3.0.0
 ```
 
 The `Release` workflow builds macOS (Apple Silicon and Intel), Windows and Linux and attaches the
