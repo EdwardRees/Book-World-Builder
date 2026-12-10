@@ -215,7 +215,7 @@ fn parse_styles(xml: &str) -> Styles {
                         Some(c) => read_ppr_fmt(n, e, &mut c.fmt),
                         None => read_ppr_fmt(n, e, &mut st.doc_default),
                     },
-                    "numPr" if in_ppr => {
+                    "numPr" if in_ppr && !in_change => {
                         in_numpr = !empty;
                         num_id = None;
                         ilvl = 0;
@@ -231,7 +231,7 @@ fn parse_styles(xml: &str) -> Styles {
                             c.centered = Some(matches!(attr(e, "val").as_deref(), Some("center") | Some("centre")));
                         }
                     }
-                    "pageBreakBefore" if in_ppr => {
+                    "pageBreakBefore" if in_ppr && !in_change => {
                         if let Some(c) = cur.as_mut() {
                             c.page_break_before = val_on(e);
                         }
@@ -591,8 +591,8 @@ fn run_part<R: Read + Seek>(xml: &str, env: &mut Env<R>) -> DbResult<PartOut> {
                         match name {
                             "pPrChange" => s.in_ppr_change = !is_empty,
                             "pPr" => s.in_ppr = !is_empty,
-                            "pStyle" if s.in_ppr => s.style_id = attr(e, "val"),
-                            "numPr" if s.in_ppr => s.in_numpr = !is_empty,
+                            "pStyle" if s.in_ppr && !s.in_ppr_change => s.style_id = attr(e, "val"),
+                            "numPr" if s.in_ppr && !s.in_ppr_change => s.in_numpr = !is_empty,
                             "ilvl" if s.in_numpr => {
                                 let lvl = attr(e, "val").and_then(|v| v.parse().ok()).unwrap_or(0);
                                 s.num = Some((s.num.take().map(|n| n.0).unwrap_or_default(), lvl));
@@ -607,7 +607,7 @@ fn run_part<R: Read + Seek>(xml: &str, env: &mut Env<R>) -> DbResult<PartOut> {
                                 s.direct_center = Some(matches!(attr(e, "val").as_deref(), Some("center") | Some("centre")));
                                 read_ppr_fmt("jc", e, &mut s.direct_fmt);
                             }
-                            "pageBreakBefore" if s.in_ppr => {
+                            "pageBreakBefore" if s.in_ppr && !s.in_ppr_change => {
                                 if val_on(e) {
                                     s.para.page_break_before = true;
                                 }
@@ -1133,6 +1133,25 @@ pub(crate) mod tests {
         assert!(!parsed.paras[0].centered);
         let styles = r#"<w:style w:styleId="S"><w:name w:val="S"/><w:pPr><w:ind w:left="720"/><w:pPrChange w:id="2"><w:pPr><w:ind w:left="0"/></w:pPr></w:pPrChange></w:pPr></w:style>"#;
         assert_eq!(fmt_of(&p(Some("S"), "x"), Some(styles)).indent_left, Some(36.0));
+    }
+
+    #[test]
+    fn tracked_ppr_change_style_numbering_and_page_break_are_ignored() {
+        let change = r#"<w:pPrChange w:id="1"><w:pPr><w:pStyle w:val="Heading1"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:pageBreakBefore/></w:pPr></w:pPrChange>"#;
+        let body = format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="Body"/>{change}</w:pPr><w:r><w:t>Styled</w:t></w:r></w:p><w:p><w:pPr>{change}</w:pPr><w:r><w:t>Plain</w:t></w:r></w:p>"#
+        );
+        let styles = r#"<w:style w:type="paragraph" w:styleId="Body"><w:name w:val="Body"/></w:style>"#;
+        let parsed = parse(std::io::Cursor::new(build_docx(&body, Some(styles)))).unwrap();
+        for (p, style) in parsed.paras.iter().zip([Some("Body"), None]) {
+            assert_eq!(p.kind, ParaKind::Normal, "{}", p.text());
+            assert_eq!(p.style.as_deref(), style, "{}", p.text());
+            assert!(p.list.is_none() && !p.page_break_before, "{}", p.text());
+        }
+        // the same inside a style definition
+        let styles = r#"<w:style w:type="paragraph" w:styleId="S"><w:name w:val="S"/><w:pPr><w:pPrChange w:id="2"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:pageBreakBefore/></w:pPr></w:pPrChange></w:pPr></w:style>"#;
+        let parsed = parse(std::io::Cursor::new(build_docx(&p(Some("S"), "x"), Some(styles)))).unwrap();
+        assert!(parsed.paras[0].list.is_none() && !parsed.paras[0].page_break_before && parsed.paras[0].kind == ParaKind::Normal);
     }
 
     #[test]
