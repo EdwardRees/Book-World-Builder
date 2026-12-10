@@ -16,18 +16,19 @@ function show(attrs: Record<string, unknown> = {}, defaults: ParaFormat | null =
 }
 /** One paragraph per attrs object; the whole document is selected when there is more than one. */
 function showMany(list: Record<string, unknown>[], defaults: ParaFormat | null = null) {
+  showDoc(list.map((attrs) => ({ type: 'paragraph', attrs, content: [{ type: 'text', text: 'Hello' }] })), defaults);
+}
+/** Any top-level blocks; the whole document is selected when there is more than one, else the cursor goes in at `at`. */
+function showDoc(content: Record<string, unknown>[], defaults: ParaFormat | null = null, at = 2) {
   const host = document.createElement('div'); // attached, so editor.focus() really moves focus
   document.body.appendChild(host);
-  editor = new Editor({
-    element: host,
-    extensions: [StarterKit, Ext],
-    content: { type: 'doc', content: list.map((attrs) => ({ type: 'paragraph', attrs, content: [{ type: 'text', text: 'Hello' }] })) }
-  });
-  if (list.length > 1) editor.commands.setTextSelection({ from: 2, to: editor.state.doc.content.size - 2 });
-  else editor.commands.setTextSelection(2);
+  editor = new Editor({ element: host, extensions: [StarterKit, Ext], content: { type: 'doc', content } });
+  if (content.length > 1) editor.commands.setTextSelection({ from: 2, to: editor.state.doc.content.size - 2 });
+  else editor.commands.setTextSelection(at);
   app = mount(ParagraphFormat, { target: document.body, props: { editor, tick: 0, defaults } });
   flushSync();
 }
+const text = (t: string) => [{ type: 'text', text: t }];
 const toggle = () => document.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
 const openIt = () => { toggle().click(); flushSync(); };
 const field = (label: string) => [...document.querySelectorAll('label')].find((l) => l.textContent!.trim().startsWith(label))!.querySelector('input,select') as HTMLInputElement;
@@ -44,6 +45,26 @@ describe('ParagraphFormat control', () => {
     expect(field('Right indent').value).toBe('0');
     expect(field('Line height').value).toBe('');
     expect(field('Alignment').value).toBe('justify');
+  });
+  it('a heading shows the app look, not the book default, where it sets nothing', () => {
+    showDoc([{ type: 'heading', attrs: { level: 2, spaceBefore: 6 }, content: text('Title') }], { indentFirst: 36, spaceBefore: 12, align: 'justify' });
+    openIt();
+    expect(field('First-line indent').value).toBe('0');
+    expect(field('Space before').value).toBe('6');
+    expect(field('Alignment').value).toBe('left');
+  });
+  it('a paragraph inside a list shows the app look, not the book default', () => {
+    const list = { type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: text('Item') }] }] };
+    showDoc([list], { indentFirst: 36, align: 'justify' }, 3);
+    openIt();
+    expect(field('First-line indent').value).toBe('0');
+    expect(field('Alignment').value).toBe('left');
+  });
+  it('a top-level paragraph and a heading with no attrs disagree under a book default', () => {
+    showDoc([{ type: 'paragraph', content: text('Body') }, { type: 'heading', attrs: { level: 2 }, content: text('Title') }], { indentFirst: 36 });
+    openIt();
+    expect(field('First-line indent').value).toBe('');
+    expect(field('First-line indent').placeholder).toBe('mixed');
   });
   it('treats null attrs as absent', () => {
     show({ indentFirst: null }, { indentFirst: 24 });

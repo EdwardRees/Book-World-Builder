@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
    * Toolbar disclosure for the selected paragraph's layout (indents, spacing, line height, alignment).
-   * Shows the effective values (own attr, else the book default, else the app look); a field the selected
+   * Shows the effective values (own attr, else the book default for a top-level paragraph, else the app look:
+   * the book default never applies to headings or to paragraphs in lists, quotes and the like); a field the selected
    * blocks disagree on shows blank, "mixed". Editing a field patches only that field on every selected block;
    * an emptied field goes back to the default. "Reset to book default" clears every field. Pure apart from the editor commands it issues.
    */
@@ -32,27 +33,30 @@
   let wrap = $state<HTMLDivElement>();
   let button = $state<HTMLButtonElement>();
 
-  /** Every paragraph or heading in the selection, with its own explicit attrs (null ones are absent). */
-  const blocks = $derived.by<ParaFormat[]>(() => {
+  /**
+   * Every paragraph or heading in the selection, with its own explicit attrs (null ones are absent) and
+   * whether the book default applies to it (a paragraph directly in the document).
+   */
+  const blocks = $derived.by<{ own: ParaFormat; bookDefault: boolean }[]>(() => {
     void tick;
     if (!editor || editor.isDestroyed) return [];
     const { from, to } = editor.state.selection;
-    const out: ParaFormat[] = [];
-    editor.state.doc.nodesBetween(from, to, (node) => {
+    const out: { own: ParaFormat; bookDefault: boolean }[] = [];
+    editor.state.doc.nodesBetween(from, to, (node, _pos, parent) => {
       if (node.type.name !== 'paragraph' && node.type.name !== 'heading') return;
       const a = node.attrs as Record<string, unknown>;
       const own: Record<string, unknown> = {};
       for (const k of FORMAT_KEYS) if (a[k] != null) own[k] = a[k];
-      out.push(own as ParaFormat);
+      out.push({ own: own as ParaFormat, bookDefault: node.type.name === 'paragraph' && parent?.type.name === 'doc' });
       return false;
     });
     return out;
   });
   const hasBlock = $derived(blocks.length > 0);
 
-  /** A field's effective value per block (own, else book default); mixed when the blocks disagree, else the shared value. */
+  /** A field's effective value per block (own, else book default where it applies); mixed when the blocks disagree, else the shared value. */
   function shown<K extends keyof ParaFormat>(k: K): { mixed: boolean; value: ParaFormat[K] | undefined } {
-    const vals = blocks.map((b) => b[k] ?? defaults?.[k]);
+    const vals = blocks.map((b) => b.own[k] ?? (b.bookDefault ? defaults?.[k] : undefined));
     return { mixed: vals.some((v) => v !== vals[0]), value: vals[0] };
   }
   const alignShown = $derived(shown('align'));
