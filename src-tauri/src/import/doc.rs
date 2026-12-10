@@ -343,9 +343,8 @@ pub fn doc_word_count(doc: &Value) -> i64 {
     crate::commands::chapters::count_words(&crate::commands::chapters::extract_plain_text(doc))
 }
 
-/// The book's paragraph default: per field, the value held by at least half of the body paragraphs
-/// (normal, non-break, with text). A field with no such value stays unset. At an exact 50/50 split
-/// the value seen first wins.
+/// The book's paragraph default: per field, the value held by more than half of the body paragraphs
+/// (normal, non-break, with text). A field with no such value (including an exact 50/50 split) stays unset.
 pub fn body_default(paras: &[Para]) -> ParaFormat {
     let body: Vec<&ParaFormat> = paras
         .iter()
@@ -366,7 +365,7 @@ pub fn body_default(paras: &[Para]) -> ParaFormat {
                 best = Some((v, n));
             }
         }
-        best.filter(|(_, n)| total > 0 && n * 2 >= total).map(|(v, _)| v)
+        best.filter(|(_, n)| n * 2 > total).map(|(v, _)| v)
     }
     let n = body.len();
     // `+ 0.0` turns a rounded -0.0 into 0.0
@@ -383,19 +382,23 @@ pub fn body_default(paras: &[Para]) -> ParaFormat {
 }
 
 /// The paragraph's format fields that differ from the book default, as node attrs; `None` when all match.
+/// A field the paragraph leaves unset means the format's neutral value (no indent or spacing, single
+/// line height, left aligned), so when the book default sets that field the neutral value is written
+/// out; otherwise the paragraph would pick up the book's value in the editor.
 fn attrs_for(p: &Para, ctx: &BuildCtx) -> Option<serde_json::Map<String, Value>> {
-    fn keep<T: PartialEq>(v: &Option<T>, d: &Option<T>) -> bool {
-        v.is_some() && v != d
+    fn eff<T: PartialEq + Clone>(v: &Option<T>, d: &Option<T>, neutral: T) -> Option<T> {
+        let v = v.clone().or_else(|| d.as_ref().map(|_| neutral));
+        v.filter(|x| Some(x) != d.as_ref())
     }
     let (f, d) = (&p.fmt, ctx.default);
     let diff = ParaFormat {
-        indent_first: f.indent_first.filter(|_| keep(&f.indent_first, &d.indent_first)),
-        indent_left: f.indent_left.filter(|_| keep(&f.indent_left, &d.indent_left)),
-        indent_right: f.indent_right.filter(|_| keep(&f.indent_right, &d.indent_right)),
-        space_before: f.space_before.filter(|_| keep(&f.space_before, &d.space_before)),
-        space_after: f.space_after.filter(|_| keep(&f.space_after, &d.space_after)),
-        line_height: f.line_height.filter(|_| keep(&f.line_height, &d.line_height)),
-        align: f.align.clone().filter(|_| keep(&f.align, &d.align)),
+        indent_first: eff(&f.indent_first, &d.indent_first, 0.0),
+        indent_left: eff(&f.indent_left, &d.indent_left, 0.0),
+        indent_right: eff(&f.indent_right, &d.indent_right, 0.0),
+        space_before: eff(&f.space_before, &d.space_before, 0.0),
+        space_after: eff(&f.space_after, &d.space_after, 0.0),
+        line_height: eff(&f.line_height, &d.line_height, 1.0),
+        align: eff(&f.align, &d.align, "left".to_string()),
     };
     match serde_json::to_value(diff) {
         Ok(Value::Object(m)) if !m.is_empty() => Some(m),
@@ -464,6 +467,20 @@ mod tests {
     }
 
     #[test]
+    fn no_default_from_a_tie_or_two_different_paragraphs() {
+        let f = |x: f64| ParaFormat { indent_first: Some(x), ..Default::default() };
+        let two = vec![para(ParaKind::Normal, "a", f(0.0)), para(ParaKind::Normal, "b", f(36.0))];
+        assert_eq!(body_default(&two), ParaFormat::default());
+        let half = vec![
+            para(ParaKind::Normal, "a", f(36.0)),
+            para(ParaKind::Normal, "b", f(36.0)),
+            para(ParaKind::Normal, "c", f(0.0)),
+            para(ParaKind::Normal, "d", f(18.0)),
+        ];
+        assert_eq!(body_default(&half), ParaFormat::default());
+    }
+
+    #[test]
     fn attrs_written_only_when_different_from_default() {
         let default = indented();
         let paras = vec![
@@ -476,7 +493,39 @@ mod tests {
         assert_eq!(c[0]["type"], "paragraph");
         assert!(c[0].get("attrs").is_none(), "{}", c[0]);
         assert_eq!(c[1]["attrs"], json!({"indentFirst": 0.0}));
-        assert!(c[2].get("attrs").is_none(), "{}", c[2]);
+        // unset means the neutral value (0), not the book's 36pt; its neutral space after equals the default
+        assert_eq!(c[2]["attrs"], json!({"indentFirst": 0.0}));
+    }
+
+    #[test]
+    fn unset_paragraph_gets_explicit_neutral_when_default_set() {
+        let default = ParaFormat {
+            indent_first: Some(36.0), indent_left: Some(10.0), indent_right: Some(10.0), space_before: Some(6.0),
+            space_after: Some(6.0), line_height: Some(1.5), align: None,
+        };
+        let paras = vec![
+            para(ParaKind::Normal, "Dialogue", ParaFormat::default()),
+            para(ParaKind::Heading(1), "A heading", ParaFormat::default()),
+        ];
+        let doc = build_with(&paras, &default, false);
+        let c = doc["content"].as_array().unwrap();
+        let neutral = json!({
+            "indentFirst": 0.0, "indentLeft": 0.0, "indentRight": 0.0, "spaceBefore": 0.0, "spaceAfter": 0.0, "lineHeight": 1.0,
+        });
+        assert_eq!(c[0]["attrs"], neutral, "align stays unset because the default has none");
+        let mut h = neutral.clone();
+        h["level"] = json!(2);
+        assert_eq!(c[1]["attrs"], h);
+
+        let centred = ParaFormat { align: Some("center".into()), ..Default::default() };
+        let doc = build_with(&[para(ParaKind::Normal, "x", ParaFormat::default())], &centred, false);
+        assert_eq!(doc["content"][0]["attrs"], json!({"align": "left"}));
+    }
+
+    #[test]
+    fn no_neutral_attrs_when_default_unset() {
+        let doc = build_with(&[para(ParaKind::Normal, "Plain", ParaFormat::default())], &ParaFormat::default(), false);
+        assert!(doc["content"][0].get("attrs").is_none(), "{}", doc["content"][0]);
     }
 
     #[test]
