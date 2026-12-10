@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Imports from DOCX and ODT now keep each paragraph's first-line indent, left/right indent, spacing before and after,
+line height and alignment, and the most common values become the book's default. New paragraphs match the one you
+press Enter in. A "Paragraph" control in the editor toolbar sets these per paragraph. DOCX, ODT, EPUB and print
+export write them back out.
+
 ## 3.0.0
 
 WorldForge is now InkAlly. The bundle identifier is now `com.inkally.app`, so the app data folder is new and
