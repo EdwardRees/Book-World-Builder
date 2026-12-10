@@ -25,6 +25,8 @@ struct StyleInfo {
 struct Styles {
     map: HashMap<String, StyleInfo>,
     doc_default: ParaFormat,
+    /// The paragraph style marked `w:default="1"` (Normal): it applies to paragraphs with no pStyle.
+    default_para: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -195,6 +197,10 @@ fn parse_styles(xml: &str) -> Styles {
                 match e.local_name().as_ref() {
                     "style" => {
                         cur = Some(StyleInfo { id: attr(e, "styleId").unwrap_or_default(), ..Default::default() });
+                        let is_default = matches!(attr(e, "default").as_deref(), Some("1") | Some("true") | Some("on"));
+                        if is_default && attr(e, "type").as_deref() == Some("paragraph") && st.default_para.is_none() {
+                            st.default_para = attr(e, "styleId");
+                        }
                         in_ppr = false;
                         in_rpr = false;
                     }
@@ -799,7 +805,14 @@ fn run_part<R: Read + Seek>(xml: &str, env: &mut Env<R>) -> DbResult<PartOut> {
                         if p.is_blank() && p.page_break_before {
                             env.pending_break = true; // a page break on its own line starts the next paragraph on a new page
                         }
-                        let r = env.styles.resolve(s.style_id.as_deref());
+                        let mut r = env.styles.resolve(s.style_id.as_deref());
+                        if s.style_id.is_none() {
+                            // a paragraph with no pStyle is in the default style (Normal); only its layout is
+                            // taken, so heading, bold, size and centring cues for chapter detection are unchanged
+                            if let Some(d) = env.styles.default_para.as_deref() {
+                                r.fmt = env.styles.resolve(Some(d)).fmt;
+                            }
+                        }
                         if s.style_id.as_deref().is_some_and(is_toc_style) {
                             carry.extend(p.comments); // a generated contents list repeats chapter headings; it must not create chapters
                             continue;
@@ -1087,6 +1100,28 @@ pub(crate) mod tests {
         assert_eq!(f.indent_first, Some(36.0));
         assert_eq!(f.space_after, Some(10.0));
         assert_eq!(f.line_height, Some(1.15));
+    }
+
+    #[test]
+    fn the_default_paragraph_style_applies_to_paragraphs_without_a_style() {
+        // Word writes no pStyle for Normal paragraphs; Normal's layout must still apply.
+        let styles = r#"<w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+            <w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:pPr><w:ind w:firstLine="1440"/></w:pPr></w:style>
+            <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:ind w:firstLine="720"/><w:spacing w:after="0" w:line="480" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:sz w:val="48"/></w:rPr></w:style>
+            <w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720"/></w:pPr></w:style>"#;
+        let direct = r#"<w:p><w:pPr><w:spacing w:line="360" w:lineRule="auto"/></w:pPr><w:r><w:t>Direct</w:t></w:r></w:p>"#;
+        let body = format!("{}{}{}", p(None, "Plain"), p(Some("Quote"), "Quoted"), direct);
+        let parsed = parse(std::io::Cursor::new(build_docx(&body, Some(styles)))).unwrap();
+        let f = &parsed.paras[0].fmt;
+        assert_eq!((f.indent_first, f.line_height, f.space_after), (Some(36.0), Some(2.0), Some(0.0)));
+        assert_eq!(f.align.as_deref(), Some("center"));
+        // only the layout comes from the default style: heading, bold, size and centring cues are untouched
+        let p0 = &parsed.paras[0];
+        assert!(p0.kind == ParaKind::Normal && !p0.centered && !p0.style_bold && p0.style_size_hp.is_none() && p0.style.is_none());
+        let q = &parsed.paras[1].fmt;
+        assert_eq!((q.indent_first, q.indent_left, q.line_height), (Some(36.0), Some(36.0), Some(2.0)), "inherits via the chain");
+        let d = &parsed.paras[2].fmt;
+        assert_eq!((d.indent_first, d.line_height), (Some(36.0), Some(1.5)), "direct formatting wins");
     }
 
     #[test]
