@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
+import { Editor, type JSONContent } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import { TextSelection } from '@tiptap/pm/state';
+import { ParagraphFormat } from '$lib/editor/extensions/paragraphFormat';
 import type { BookSummary } from '$lib/types';
 
 const mkBook = (n: number): BookSummary => ({
@@ -239,5 +243,52 @@ describe('front matter and skipped items', () => {
     expect(texts('.blocks .txt')).toEqual(['first', '[Image, no alt text]', 'last']);
     expect(document.querySelector('.blocks')!.textContent).not.toContain('Tighten');
     expect(document.body.textContent).toContain('Author notes that will be created from comments');
+  });
+});
+
+describe('imported paragraph formatting, end to end', () => {
+  const fmt = { indentFirst: 36, spaceAfter: 12 };
+  const fpara = (t: string) => ({ type: 'paragraph', attrs: fmt, content: [{ type: 'text', text: t }] });
+  let editor: Editor | undefined;
+  afterEach(() => { editor?.destroy(); editor = undefined; });
+
+  it('commits the attrs and the book default, and the editor renders them and keeps them on Enter', async () => {
+    // jsdom has no layout; ProseMirror needs these when a transaction scrolls.
+    const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON() {} };
+    Range.prototype.getBoundingClientRect = () => rect as DOMRect;
+    Range.prototype.getClientRects = () => Object.assign([] as unknown[], { item: () => null }) as unknown as DOMRectList;
+    Element.prototype.scrollIntoView = () => {};
+
+    api.previewImport.mockResolvedValue(previewOf([proposed({ content: doc(fpara('First line'), fpara('Second line')) })], { para_default: fmt }));
+    await reviewScreen();
+    button('Add 1 chapters').click();
+    await settle();
+
+    // page level: what is committed
+    expect(api.commitImport).toHaveBeenCalledWith(expect.objectContaining({ paraDefault: { indentFirst: 36, spaceAfter: 12 } }));
+    const call = api.commitImport.mock.calls[0] as unknown as [{ chapters: { content: { content: { attrs: Record<string, unknown> }[] } }[] }];
+    const committed = call[0].chapters[0].content;
+    expect(committed.content.map((n) => n.attrs)).toEqual([fmt, fmt]);
+
+    // editor level: the committed content, opened in the real editor
+    editor = new Editor({
+      element: document.createElement('div'),
+      content: committed as JSONContent,
+      extensions: [StarterKit, ParagraphFormat]
+    });
+    const ps = () => [...editor!.view.dom.querySelectorAll('p')] as HTMLElement[];
+    expect(ps()).toHaveLength(2);
+    for (const p of ps()) {
+      expect(p.style.textIndent).toBe('36pt');
+      expect(p.style.marginBottom).toBe('12pt');
+    }
+
+    const end = editor.state.doc.child(0).nodeSize - 1;
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, end)));
+    const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    editor.view.someProp('handleKeyDown', (f) => f(editor!.view, ev));
+    expect(editor.state.doc.childCount).toBe(3);
+    expect(editor.state.doc.child(1).attrs).toMatchObject(fmt);
+    expect(ps()[1].style.textIndent).toBe('36pt');
   });
 });
