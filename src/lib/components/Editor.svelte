@@ -17,6 +17,7 @@
   import { BlockHandles } from '$lib/editor/extensions/blockHandles';
   import { Spellcheck, type SpellMenuInfo } from '$lib/editor/extensions/spellcheck';
   import SpellMenu from '$lib/components/SpellMenu.svelte';
+  import ParagraphFormatControl from '$lib/components/ParagraphFormat.svelte';
   import WikiSuggest from '$lib/components/WikiSuggest.svelte';
   import { WikiLink, refreshWikiLinks, type SuggestUi } from '$lib/editor/extensions/wikilink';
   import type { WikiTarget } from '$lib/wiki/suggest';
@@ -60,6 +61,7 @@
     return t === 'image' || t === 'sceneBreak' ? { type: t, attrs: sel.node.attrs as Record<string, unknown> } : null;
   });
   const inThread = $derived.by(() => { void tick; return editor?.isActive('textThread') ?? false; });
+  const liveEditor = () => { void tick; return editor; };
   const active = (name: string, attrs?: object) => {
     void tick; // re-evaluate on every transaction
     return editor?.isActive(name, attrs) ?? false;
@@ -228,6 +230,9 @@
     <span class="sep"></span>
     <button onclick={() => { if (editor) { moveBlock(editor, -1); editor.commands.focus(); } }} aria-label="Move block up (Alt+Up)">↑</button>
     <button onclick={() => { if (editor) { moveBlock(editor, 1); editor.commands.focus(); } }} aria-label="Move block down (Alt+Down)">↓</button>
+    <span class="sep"></span>
+    <!-- `editor` is not reactive (set on mount); reading `tick` re-reads it after each transaction -->
+    <ParagraphFormatControl editor={liveEditor()} {tick} defaults={bookStyle.paraDefaults} />
   {/if}
   <span class="hint">Esc, then Tab to leave the editor{compact ? '' : ' · Alt+↑/↓ moves a block, or drag its handle'}{spell && settings.spellcheck ? ' · Ctrl/Cmd+. for spelling' : ''}</span>
 </div>

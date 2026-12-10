@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+import { Editor } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import { ParagraphFormat as Ext } from '$lib/editor/extensions/paragraphFormat';
+import type { ParaFormat } from '$lib/types';
+import ParagraphFormat from './ParagraphFormat.svelte';
+
+let app: ReturnType<typeof mount> | undefined;
+let editor: Editor | undefined;
+afterEach(() => { if (app) unmount(app); editor?.destroy(); app = undefined; editor = undefined; document.body.innerHTML = ''; });
+
+function show(attrs: Record<string, unknown> = {}, defaults: ParaFormat | null = null) {
+  editor = new Editor({
+    extensions: [StarterKit, Ext],
+    content: { type: 'doc', content: [{ type: 'paragraph', attrs, content: [{ type: 'text', text: 'Hello' }] }] }
+  });
+  editor.commands.setTextSelection(2);
+  app = mount(ParagraphFormat, { target: document.body, props: { editor, tick: 0, defaults } });
+  flushSync();
+}
+const toggle = () => document.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+const openIt = () => { toggle().click(); flushSync(); };
+const field = (label: string) => [...document.querySelectorAll('label')].find((l) => l.textContent!.trim().startsWith(label))!.querySelector('input,select') as HTMLInputElement;
+const attrs = () => editor!.state.doc.firstChild!.attrs;
+const type = (el: HTMLInputElement, v: string) => { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); flushSync(); };
+
+describe('ParagraphFormat control', () => {
+  it('shows the paragraph attrs, else the book default, else the app look', () => {
+    show({ indentFirst: 18 }, { indentFirst: 36, indentLeft: 12, align: 'justify' });
+    openIt();
+    expect(field('First-line indent').value).toBe('18');
+    expect(field('Left indent').value).toBe('12');
+    expect(field('Right indent').value).toBe('0');
+    expect(field('Line height').value).toBe('');
+    expect(field('Alignment').value).toBe('justify');
+  });
+  it('treats null attrs as absent', () => {
+    show({ indentFirst: null }, { indentFirst: 24 });
+    openIt();
+    expect(field('First-line indent').value).toBe('24');
+  });
+  it('changing First-line indent sets only that field, merged onto existing attrs', () => {
+    show({ spaceAfter: 6 }, { indentLeft: 12 });
+    openIt();
+    type(field('First-line indent'), '24');
+    expect(attrs()).toMatchObject({ indentFirst: 24, spaceAfter: 6, indentLeft: null });
+  });
+  it('clamps out-of-range numbers and ignores junk', () => {
+    show();
+    openIt();
+    type(field('Line height'), '99');
+    expect(attrs().lineHeight).toBe(10);
+    expect(field('Line height').value).toBe('10');
+    type(field('First-line indent'), '-9999');
+    expect(attrs().indentFirst).toBe(-360);
+  });
+  it('an emptied field goes back to the default', () => {
+    show({ indentFirst: 18, spaceAfter: 6 });
+    openIt();
+    type(field('First-line indent'), '');
+    expect(attrs()).toMatchObject({ indentFirst: null, spaceAfter: 6 });
+  });
+  it('sets alignment', () => {
+    show();
+    openIt();
+    const sel = field('Alignment') as unknown as HTMLSelectElement;
+    sel.value = 'center';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(attrs().align).toBe('center');
+  });
+  it('Reset to book default clears all format attrs', () => {
+    show({ indentFirst: 18, align: 'right', lineHeight: 2 });
+    openIt();
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Reset to book default')!.click();
+    flushSync();
+    expect(attrs()).toMatchObject({ indentFirst: null, align: null, lineHeight: null });
+  });
+  it('labels every input and the panel', () => {
+    show();
+    openIt();
+    const inputs = document.querySelectorAll('.panel input, .panel select');
+    expect(inputs.length).toBe(7);
+    for (const i of inputs) expect(i.closest('label')?.textContent?.trim().length).toBeGreaterThan(3);
+    expect(document.querySelector('[role="group"]')!.getAttribute('aria-label')).toBe('Paragraph format');
+  });
+  it('opens from the button, exposes state, and Escape closes and refocuses it', () => {
+    show();
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('.panel')).toBeNull();
+    openIt(); // a native button turns Enter/Space into click
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    const f = field('Left indent');
+    f.focus();
+    f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    flushSync();
+    expect(document.querySelector('.panel')).toBeNull();
+    expect(document.activeElement).toBe(toggle());
+  });
+});
