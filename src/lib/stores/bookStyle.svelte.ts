@@ -1,11 +1,16 @@
 import { data } from '$lib/data';
-import type { BookStyle, SceneBreakStyle } from '$lib/types';
+import type { BookStyle, ParaFormat, SceneBreakStyle } from '$lib/types';
+import { paraDefaultsVars } from '$lib/editor/extensions/paragraphFormat';
 
 export interface SceneBreakDefault { style: SceneBreakStyle; assetId: string | null }
 
 /** Book-level style config (book_styles.config): how the finished book looks. Separate from app themes. */
 class BookStyleStore {
   config = $state<BookStyle>({});
+  /** The book's paragraph default (layout settings `body.para_defaults`, usually from an import); null when unset. */
+  paraDefaults = $state<ParaFormat | null>(null);
+  /** `paraDefaults` as CSS variables for the chapter editor; '' when unset. */
+  paraDefaultsCss = $derived(paraDefaultsVars(this.paraDefaults));
   #bookId: string | null = null;
 
   /** The book's default scene break; '***' until set. */
@@ -24,10 +29,22 @@ class BookStyleStore {
   async load(bookId: string | null | undefined) {
     if (!bookId) return;
     this.#bookId = bookId;
+    this.paraDefaults = null;
+    await Promise.all([
+      data.getBookStyle(bookId).then((c) => { this.config = c; }).catch(() => { /* defaults stay */ }),
+      this.reloadParaDefaults()
+    ]);
+  }
+
+  /** Refetches the paragraph default (call after something, such as an import, changes it). Failures leave it as it was. */
+  async reloadParaDefaults() {
+    const bookId = this.#bookId;
+    if (!bookId) return;
     try {
-      this.config = await data.getBookStyle(bookId);
+      const { settings } = await data.getBookLayout(bookId);
+      if (this.#bookId === bookId) this.paraDefaults = settings.body.para_defaults ?? null;
     } catch {
-      /* defaults stay */
+      /* the app look stays */
     }
   }
 
