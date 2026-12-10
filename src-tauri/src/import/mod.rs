@@ -111,14 +111,23 @@ pub struct Para {
 }
 
 /// Paragraph layout read from the source file. `None` means "not specified".
-#[derive(Debug, Clone, Default, PartialEq)]
+/// Serialises with the editor's node attr names (`indentFirst`, …), leaving out unset fields.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ParaFormat {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub indent_first: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub indent_left: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub indent_right: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub space_before: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub space_after: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub line_height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub align: Option<String>,
 }
 
@@ -318,6 +327,9 @@ pub struct ImportPreview {
     pub chapters: Vec<ProposedChapter>,
     /// One line per image that could not be imported.
     pub skipped_images: Vec<String>,
+    /// The book's paragraph default chosen from the body text (camelCase attr names, unset fields left
+    /// out), or null when no value holds a majority. Node attrs equal to it were left unset.
+    pub para_default: Option<ParaFormat>,
     /// Embedded images found, kept in memory until `store::store_images` runs.
     #[serde(skip)]
     pub images: Vec<ParsedImage>,
@@ -375,6 +387,7 @@ pub fn preview_from_bytes(source_name: &str, bytes: &[u8]) -> DbResult<ImportPre
         split_note: detected.split_note,
         chapters: detected.chapters,
         skipped_images,
+        para_default: detected.para_default,
         images: parsed.images,
     })
 }

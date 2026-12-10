@@ -6,7 +6,7 @@
 //! heading cue and an increasing sequence. Scene breaks never split. Contents lists are recognised and set
 //! aside, front matter is kept as reviewable items, and every split carries the reason it was made.
 
-use super::doc::{blank_lines_are_breaks, build, doc_word_count, BuildCtx};
+use super::doc::{blank_lines_are_breaks, body_default, build, doc_word_count, BuildCtx};
 use super::*;
 use std::collections::HashMap;
 
@@ -234,6 +234,8 @@ pub fn parse_numbered(text: &str) -> Option<Heading> {
 pub struct Detected {
     pub chapters: Vec<ProposedChapter>,
     pub split_note: String,
+    /// The book's paragraph default (most common body format); `None` when nothing has a majority.
+    pub para_default: Option<ParaFormat>,
 }
 
 struct Boundary {
@@ -588,13 +590,15 @@ pub fn detect(parsed: &Parsed) -> Detected {
         }
     }
 
-    // ---- 5. build the items
+    // ---- 5. build the items, all against one book default
+    let book_default = body_default(paras);
     let ctx = BuildCtx {
         images: &parsed.images,
         notes: &parsed.notes,
         comments: &parsed.comments,
         heading_base: split_level.unwrap_or(1),
         blank_breaks: blank_lines_are_breaks(paras),
+        default: &book_default,
     };
     let mut out: Vec<ProposedChapter> = vec![];
     let first_start = bounds.first().map(|b| b.idx).unwrap_or(n);
@@ -681,7 +685,8 @@ pub fn detect(parsed: &Parsed) -> Detected {
     }
 
     flag_lengths(&mut out);
-    Detected { chapters: out, split_note }
+    let para_default = Some(book_default).filter(|d| *d != ParaFormat::default());
+    Detected { chapters: out, split_note, para_default }
 }
 
 /// Very short or very long auto-detected chapters are flagged so the review screen can point at them.
@@ -841,6 +846,35 @@ mod tests {
         assert_eq!(d.chapters.len(), 1);
         assert!(d.chapters[0].needs_review && d.chapters[0].confidence == 0.0);
         assert!(d.chapters[0].reason.contains("No chapter headings"));
+    }
+
+    #[test]
+    fn one_book_default_across_all_chapters() {
+        let indented = ParaFormat { indent_first: Some(36.0), ..Default::default() };
+        let body = |t: &str| {
+            let mut p = para(ParaKind::Normal, t);
+            p.fmt = indented.clone();
+            p
+        };
+        let mut flush = para(ParaKind::Normal, "Flush opening line.");
+        flush.fmt = ParaFormat { indent_first: Some(0.0), ..Default::default() };
+        let paras = vec![
+            para(ParaKind::Heading(1), "Chapter 1"),
+            flush,
+            body("One."),
+            body("Two."),
+            para(ParaKind::Heading(1), "Chapter 2"),
+            body("Three."),
+            body("Four."),
+        ];
+        let d = detect(&parsed(paras));
+        assert_eq!(d.para_default, Some(indented));
+        let all: Vec<&Value> = d.chapters.iter().flat_map(|c| c.content["content"].as_array().unwrap()).filter(|n| n["type"] == "paragraph").collect();
+        assert_eq!(all.len(), 5);
+        assert_eq!(all.iter().filter(|n| n.get("attrs").is_some()).count(), 1);
+        assert_eq!(all[0]["attrs"], serde_json::json!({"indentFirst": 0.0}));
+        assert_eq!(serde_json::to_value(&d.para_default).unwrap(), serde_json::json!({"indentFirst": 36.0}));
+        assert_eq!(detect(&parsed(vec![para(ParaKind::Normal, "x")])).para_default, None);
     }
 
     #[test]
