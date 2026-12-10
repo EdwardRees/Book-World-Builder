@@ -5,9 +5,10 @@
 //! `Pictures/*`. Chapter headings are real `text:h` outline-level-1 headings; everything else mirrors the DOCX
 //! export (same layouts, matter pages, scene breaks, letters, text threads, image alt text).
 //!
-//! Named paragraph styles live in `styles.xml` and only text-span styles live in `content.xml`: the ODT
-//! importer reads character formatting from `content.xml`, so this keeps a round trip from turning whole
-//! paragraphs bold.
+//! Named paragraph styles live in `styles.xml`; `content.xml` holds text-span styles and automatic paragraph
+//! styles that only add paragraph properties (page breaks, matter spacing, a paragraph's own indent / spacing /
+//! line height / alignment). The ODT importer reads character formatting from `content.xml`, so keeping
+//! character properties out of the paragraph styles stops a round trip from turning whole paragraphs bold.
 
 use super::docx::{chapter_heading, effective_scene_break, marks_of, xml_escape, Marks, FLEURON, STARS};
 use super::style::{self, MatterKind, MatterPage};
@@ -15,6 +16,7 @@ use super::styles::{self, Layout};
 use super::{ExportBook, ExportChapter, ExportOptions, ImageData, ImageSource};
 use crate::commands::chapters::extract_plain_text;
 use crate::db::{DbError, DbResult};
+use crate::import::ParaFormat;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::Write;
@@ -311,7 +313,28 @@ impl<'a> Builder<'a> {
         } else {
             "Text_20_body"
         };
-        self.p(style, &content);
+        // The book default is for top-level body paragraphs only, as in the editor.
+        let default = if style == "Text_20_body" { self.book.para_default.as_ref() } else { None };
+        let style = self.formatted(style, &style::para_format(n, default));
+        self.p(&style, &content);
+    }
+
+    /// `style` itself, or a shared automatic style on top of it carrying the format's set fields.
+    fn formatted(&mut self, style: &str, f: &ParaFormat) -> String {
+        let pt = |v: f64| format!("{}pt", style::fmt_num(v));
+        let mut ppr = String::new();
+        for (attr, v) in [("text-indent", f.indent_first), ("margin-left", f.indent_left), ("margin-right", f.indent_right), ("margin-top", f.space_before), ("margin-bottom", f.space_after)] {
+            if let Some(v) = v {
+                ppr.push_str(&format!(r#" fo:{attr}="{}""#, pt(v)));
+            }
+        }
+        if let Some(lh) = f.line_height {
+            ppr.push_str(&format!(r#" fo:line-height="{}%""#, (lh * 100.0).round() as i64));
+        }
+        if let Some(a) = f.align.as_deref().and_then(style::align_keyword) {
+            ppr.push_str(&format!(r#" fo:text-align="{a}""#));
+        }
+        if ppr.is_empty() { style.to_string() } else { self.auto_para(style, &ppr, None) }
     }
 
     fn block(&mut self, n: &Value, ctx: Ctx) {
@@ -322,7 +345,8 @@ impl<'a> Builder<'a> {
                 let level = n.pointer("/attrs/level").and_then(Value::as_u64).unwrap_or(2);
                 let lvl = if level >= 3 { 3 } else { 2 };
                 let content = self.inline(Self::children(n));
-                self.body.push_str(&format!(r#"<text:h text:style-name="Heading_20_{lvl}" text:outline-level="{lvl}">{content}</text:h>"#));
+                let style = self.formatted(&format!("Heading_20_{lvl}"), &style::para_format(n, None));
+                self.body.push_str(&format!(r#"<text:h text:style-name="{style}" text:outline-level="{lvl}">{content}</text:h>"#));
             }
             Some("blockquote") => self.blocks(Self::children(n), Ctx { quote: true, ..ctx }),
             Some("letter") => self.blocks(Self::children(n), Ctx { letter: true, ..ctx }),

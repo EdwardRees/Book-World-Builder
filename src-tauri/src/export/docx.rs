@@ -4,6 +4,7 @@
 //! styling; nothing app-only (mentions, highlights, ids) is ever written.
 
 use super::style::{self, MatterKind, MatterPage};
+use crate::import::ParaFormat;
 use super::styles::{self, Layout};
 use super::{ExportBook, ExportChapter, ExportOptions, ImageData, ImageSource};
 use crate::commands::chapters::extract_plain_text;
@@ -128,20 +129,59 @@ struct PPr<'a> {
     style: Option<&'a str>,
     keep_next: bool,
     page_break: bool,
-    /// Space above, in twips (overrides the style's).
+    /// Space above and below, in twips (override the style's).
     before: Option<u32>,
+    after: Option<u32>,
+    /// Line spacing in 240ths of a line (`w:lineRule="auto"`).
+    line: Option<u32>,
+    /// Indents in twips; a negative first-line indent is written as a hanging indent.
+    ind_left: Option<u32>,
+    ind_right: Option<u32>,
+    ind_first: Option<i64>,
     num: Option<(u32, u32)>,
     jc: Option<&'a str>,
 }
 
-impl PPr<'_> {
+impl<'a> PPr<'a> {
+    /// Adds a paragraph format's set fields (values are already clamped by `style::fmt_from_node`).
+    fn with_fmt(mut self, f: &ParaFormat) -> Self {
+        let tw = |pt: f64| (pt * 20.0).round() as i64;
+        if let Some(v) = f.space_before { self.before = Some(tw(v).max(0) as u32); }
+        if let Some(v) = f.space_after { self.after = Some(tw(v).max(0) as u32); }
+        if let Some(v) = f.line_height { self.line = Some((v * 240.0).round().max(1.0) as u32); }
+        if let Some(v) = f.indent_left { self.ind_left = Some(tw(v).max(0) as u32); }
+        if let Some(v) = f.indent_right { self.ind_right = Some(tw(v).max(0) as u32); }
+        if let Some(v) = f.indent_first { self.ind_first = Some(tw(v)); }
+        if let Some(j) = f.align.as_deref().and_then(style::align_keyword) {
+            self.jc = Some(if j == "justify" { "both" } else { j });
+        }
+        self
+    }
+
     fn xml(&self) -> String {
         let mut s = String::new();
         if let Some(st) = self.style { s.push_str(&format!(r#"<w:pStyle w:val="{st}"/>"#)); }
         if self.keep_next { s.push_str("<w:keepNext/>"); }
         if self.page_break { s.push_str("<w:pageBreakBefore/>"); }
         if let Some((id, lvl)) = self.num { s.push_str(&format!(r#"<w:numPr><w:ilvl w:val="{lvl}"/><w:numId w:val="{id}"/></w:numPr>"#)); }
-        if let Some(b) = self.before { s.push_str(&format!(r#"<w:spacing w:before="{b}"/>"#)); }
+        if self.before.is_some() || self.after.is_some() || self.line.is_some() {
+            s.push_str("<w:spacing");
+            if let Some(b) = self.before { s.push_str(&format!(r#" w:before="{b}""#)); }
+            if let Some(a) = self.after { s.push_str(&format!(r#" w:after="{a}""#)); }
+            if let Some(l) = self.line { s.push_str(&format!(r#" w:line="{l}" w:lineRule="auto""#)); }
+            s.push_str("/>");
+        }
+        if self.ind_left.is_some() || self.ind_right.is_some() || self.ind_first.is_some() {
+            s.push_str("<w:ind");
+            if let Some(l) = self.ind_left { s.push_str(&format!(r#" w:left="{l}""#)); }
+            if let Some(r) = self.ind_right { s.push_str(&format!(r#" w:right="{r}""#)); }
+            match self.ind_first {
+                Some(f) if f < 0 => s.push_str(&format!(r#" w:hanging="{}""#, -f)),
+                Some(f) => s.push_str(&format!(r#" w:firstLine="{f}""#)),
+                None => {}
+            }
+            s.push_str("/>");
+        }
         if let Some(j) = self.jc { s.push_str(&format!(r#"<w:jc w:val="{j}"/>"#)); }
         if s.is_empty() { s } else { format!("<w:pPr>{s}</w:pPr>") }
     }
@@ -239,7 +279,10 @@ impl<'a> Builder<'a> {
         } else {
             "BodyText"
         };
-        self.body.push_str(&para(PPr { style: Some(style), num, ..Default::default() }, &content));
+        // The book default is for top-level body paragraphs only, as in the editor.
+        let default = if style == "BodyText" { self.book.para_default.as_ref() } else { None };
+        let fmt = style::para_format(n, default);
+        self.body.push_str(&para(PPr { style: Some(style), num, ..Default::default() }.with_fmt(&fmt), &content));
     }
 
     fn block(&mut self, n: &Value, ctx: Ctx) {
@@ -250,7 +293,8 @@ impl<'a> Builder<'a> {
                 let level = n.pointer("/attrs/level").and_then(Value::as_u64).unwrap_or(2);
                 let style = if level >= 3 { "Heading3" } else { "Heading2" };
                 let content = self.inline(Self::children(n));
-                self.body.push_str(&para(PPr { style: Some(style), ..Default::default() }, &content));
+                let fmt = style::para_format(n, None);
+                self.body.push_str(&para(PPr { style: Some(style), ..Default::default() }.with_fmt(&fmt), &content));
             }
             Some("blockquote") => self.blocks(Self::children(n), Ctx { quote: true, ..ctx }),
             // Custom blocks have no Word equivalent: styled, indented paragraph groups.
