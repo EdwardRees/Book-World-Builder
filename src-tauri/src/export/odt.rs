@@ -654,7 +654,7 @@ pub fn build(book: &ExportBook, chapters: &[ExportChapter], opts: &ExportOptions
     let styles = styles_xml(&layout, &book.language, geom, title_page);
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S").to_string();
     let meta = format!(
-        r#"{XML_DECL}<office:document-meta {NS} office:version="1.2"><office:meta><meta:generator>WorldForge</meta:generator><dc:title>{}</dc:title><dc:creator>{}</dc:creator><dc:language>{}</dc:language><meta:creation-date>{now}</meta:creation-date><dc:date>{now}</dc:date></office:meta></office:document-meta>"#,
+        r#"{XML_DECL}<office:document-meta {NS} office:version="1.2"><office:meta><meta:generator>InkAlly</meta:generator><dc:title>{}</dc:title><dc:creator>{}</dc:creator><dc:language>{}</dc:language><meta:creation-date>{now}</meta:creation-date><dc:date>{now}</dc:date></office:meta></office:document-meta>"#,
         xml_escape(&book.title),
         xml_escape(book.author.as_deref().unwrap_or("")),
         xml_escape(&book.language),

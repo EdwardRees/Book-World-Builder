@@ -62,7 +62,7 @@ jobs:
       - run: pnpm build:web
       - uses: actions/upload-artifact@v4
         with:
-          name: worldforge-web
+          name: inkally-web
           path: build
       # A desktop build made with the wasm present must still leave it out.
       - run: pnpm build && test ! -e build/wasm && test ! -e build/service-worker.js

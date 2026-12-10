@@ -21,7 +21,7 @@ export async function probeOpfs(
     await storage.getDirectory();
     return { ok: true };
   } catch (e) {
-    return { ok: false, reason: `This browser is not letting WorldForge save here (${e instanceof Error ? e.message : String(e)}).` };
+    return { ok: false, reason: `This browser is not letting InkAlly save here (${e instanceof Error ? e.message : String(e)}).` };
   }
 }
 

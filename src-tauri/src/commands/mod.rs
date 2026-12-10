@@ -1082,7 +1082,7 @@ pub fn irony_gaps_cmd(db: State<Db>, entry_id: String, as_of_chapter_id: Option<
 /// Commands that need the desktop shell itself (windows, the system file manager). The web build answers these
 /// with an error; the desktop build registers them in `generate_handler!` like the rest.
 #[cfg_attr(feature = "desktop", allow(dead_code))]
-pub const DESKTOP_ONLY: &[&str] = &["open_themes_folder_cmd", "open_print_window_cmd", "print_window_cmd"];
+pub const DESKTOP_ONLY: &[&str] = &["open_themes_folder_cmd", "open_print_window_cmd", "print_window_cmd", "legacy_find_cmd", "legacy_import_cmd"];
 
 /// Commands that name a file (`path`, `dest_path`) or the app folder (`dir`). The browser build has neither, so
 /// every one of them is in exactly one of these three lists (a test enforces it):
@@ -1149,6 +1149,22 @@ pub fn open_themes_folder_cmd(app: tauri::AppHandle, dir: tauri::State<AppDir>) 
     app.opener()
         .open_path(d.to_string_lossy(), None::<&str>)
         .map_err(|e| DbError::Invalid(format!("Could not open the themes folder: {e}")))
+}
+
+/// TEMPORARY (see `legacy.rs`): looks for data left by the app's old name, WorldForge. Changes nothing.
+#[cfg(feature = "desktop")]
+#[tauri::command]
+pub fn legacy_find_cmd(db: tauri::State<Db>, dir: tauri::State<AppDir>) -> DbResult<Option<crate::legacy::LegacyFound>> {
+    db.with(|c| crate::legacy::find(c, &dir.0))
+}
+
+/// TEMPORARY (see `legacy.rs`): replaces the current book with the WorldForge one, after a safety backup.
+/// The frontend must reload afterwards.
+#[cfg(feature = "desktop")]
+#[tauri::command]
+pub fn legacy_import_cmd(db: tauri::State<Db>, dir: tauri::State<AppDir>) -> DbResult<crate::backup::RestoreReport> {
+    let mut conn = db.0.lock().map_err(|_| DbError::Invalid("database lock poisoned".into()))?;
+    crate::legacy::import(&mut conn, &dir.0)
 }
 
 /// Opens (or reuses) the "print" window, which shows only the print document so printing it does not print the app.

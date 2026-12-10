@@ -11,6 +11,7 @@ export function fakeCore(over: Partial<WasmCore> = {}): WasmCore {
     open_persistent() {},
     is_persistent: () => false,
     restore_db() {},
+    legacy_db: () => new Uint8Array(),
     ...over
   };
 }

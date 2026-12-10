@@ -106,14 +106,14 @@
 {#if boot !== 'ready'}
   <main class="boot">
     {#if boot === 'loading'}
-      <p role="status">Loading WorldForge…</p>
+      <p role="status">Loading InkAlly…</p>
     {:else if boot.locked}
-      <h1>WorldForge is already open in another tab</h1>
-      <p role="alert">To keep your book safe, WorldForge can only be open in one tab or window at a time. Switch to
+      <h1>InkAlly is already open in another tab</h1>
+      <p role="alert">To keep your book safe, InkAlly can only be open in one tab or window at a time. Switch to
         the other one, or close it and this page will carry on by itself (or press Try again).</p>
       <p><button type="button" onclick={() => start()}>Try again</button></p>
     {:else}
-      <h1>WorldForge could not start</h1>
+      <h1>InkAlly could not start</h1>
       <p role="alert">{boot.error}</p>
       <p><button type="button" onclick={() => (inTauri ? location.reload() : start())}>Try again</button></p>
     {/if}
@@ -124,7 +124,7 @@
 <div class="app">
   <header>
     <BookSwitcher books={manuscript.books} activeId={manuscript.book?.book_id ?? null}
-                  fallbackTitle={manuscript.book?.title ?? 'WorldForge'} onselect={(id) => void manuscript.switchBook(id)} />
+                  fallbackTitle={manuscript.book?.title ?? 'InkAlly'} onselect={(id) => void manuscript.switchBook(id)} />
     <span class="grow"></span>
     <span class="status" aria-live="polite">
       {manuscript.saveState === 'saved' ? 'Saved' : manuscript.saveState === 'error' ? 'Save failed' : 'Saving…'}

@@ -1,5 +1,5 @@
 [package]
-name = "worldforge"
+name = "inkally"
 version = "2.0.0"
 description = "Manuscript editor with a linked world-building database"
 authors = ["Edward Rees"]
@@ -13,7 +13,7 @@ edition = "2024"
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
-name = "worldforge_lib"
+name = "inkally_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
@@ -24,7 +24,7 @@ desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-plugin-dialog", "d
 web = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:sqlite-wasm-rs", "dep:sqlite-wasm-vfs", "chrono/wasmbind", "uuid/js"]
 
 [[bin]]
-name = "worldforge"
+name = "inkally"
 path = "src/main.rs"
 required-features = ["desktop"]
 

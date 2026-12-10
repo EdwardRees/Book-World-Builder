@@ -14,7 +14,7 @@ import { createHandler, type WasmCore } from './core';
 import type { DataAdapter } from '../adapter';
 import { fakeCore } from './fake';
 
-const glue = fileURLToPath(new URL('../../../../src-tauri/target/web-pkg/worldforge_lib.js', import.meta.url));
+const glue = fileURLToPath(new URL('../../../../src-tauri/target/web-pkg/inkally_lib.js', import.meta.url));
 const built = existsSync(glue);
 if (!built) console.warn(`SKIPPING the wasm core tests: ${glue} is not built. Run src-tauri/web-tests/build.sh nodejs`);
 
@@ -137,13 +137,15 @@ describe.skipIf(!built)('the wasm core through the adapter', () => {
     create_backup_cmd: (d) => d.createBackup('/x.zip'),
     inspect_backup_cmd: (d) => d.inspectBackup({} as never),
     restore_backup_cmd: (d) => d.restoreBackup({} as never),
+    legacy_find_cmd: (d) => d.legacyFind(),
+    legacy_import_cmd: (d) => d.legacyImport(),
     open_themes_folder_cmd: (d) => d.openThemesFolder(),
     open_print_window_cmd: (d) => d.openPrintWindow('b', {} as never),
     print_window_cmd: (d) => d.printWindow()
   };
 
   it('the commands that stay unavailable reject with the "not available" message', async () => {
-    expect(Object.keys(unavailable).length).toBe(7); // 4 desktop backup-zip commands + 3 desktop-only (themes and print work since Phase 5)
+    expect(Object.keys(unavailable).length).toBe(9); // 4 desktop backup-zip commands + 5 desktop-only (incl. the temporary WorldForge import) (themes and print work since Phase 5)
     for (const [name, call] of Object.entries(unavailable)) {
       const err = await call(data).then(() => null, (e) => e);
       expect(err, name).toMatch(UNAVAILABLE);

@@ -394,6 +394,9 @@ export interface BackupStatus {
   dir: string; keep_auto: number; last_auto_at: string | null; last_manual_at: string | null; backups: BackupFile[];
 }
 
+/** TEMPORARY: what was found of the old WorldForge book (desktop). */
+export interface LegacyFound { dir: string; old: BackupCounts; current: BackupCounts }
+
 // ---- Maps (coordinates are normalized 0..1) ----
 export type MapPoint = [number, number];
 export type PathKind = 'road' | 'river' | 'border' | 'route' | 'other';

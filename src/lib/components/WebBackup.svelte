@@ -3,6 +3,7 @@
   import { web } from '$lib/stores/web.svelte';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import LegacyMigration from './LegacyMigration.svelte';
 
   let picked = $state<File | null>(null);
   let input: HTMLInputElement | undefined = $state();
@@ -30,7 +31,7 @@
 
 <main>
   <h1>Backup and restore</h1>
-  <p class="lead">WorldForge keeps your book in this browser, on this device only. A backup is one file holding
+  <p class="lead">InkAlly keeps your book in this browser, on this device only. A backup is one file holding
     everything: chapters, characters, timeline and settings. Keep copies somewhere safe, such as a cloud folder or a USB drive.</p>
 
   <div aria-live="polite">
@@ -51,18 +52,20 @@
   <section aria-labelledby="restore-h">
     <h2 id="restore-h">Restore from a backup</h2>
     {#if web.persistent}
-      <p class="muted">Choose a WorldForge backup file (.db). It is checked first; nothing changes until you confirm.</p>
+      <p class="muted">Choose a InkAlly backup file (.db). It is checked first; nothing changes until you confirm.</p>
       <button type="button" onclick={choose} disabled={web.busy}>Restore from backup…</button>
       <input type="file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3,application/octet-stream" hidden bind:this={input} onchange={onpick} />
     {:else}
-      <p class="muted">Restoring is only available when WorldForge can save in this browser, because the restored book would be lost when the tab closes.</p>
+      <p class="muted">Restoring is only available when InkAlly can save in this browser, because the restored book would be lost when the tab closes.</p>
     {/if}
   </section>
+
+  <LegacyMigration />
 </main>
 
 {#if picked}
   <ConfirmDialog danger title="Replace your book with this backup?"
-    message={`Everything currently in WorldForge on this device will be replaced by "${picked.name}". This cannot be undone, so download a backup of your current book first if you might want it back.`}
+    message={`Everything currently in InkAlly on this device will be replaced by "${picked.name}". This cannot be undone, so download a backup of your current book first if you might want it back.`}
     confirmLabel="Replace my book" oncancel={() => (picked = null)} onconfirm={confirmRestore} />
 {/if}
 

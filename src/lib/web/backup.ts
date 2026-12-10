@@ -2,10 +2,10 @@
 
 export const REMIND_AFTER_DAYS = 7;
 
-/** `worldforge-backup-YYYY-MM-DD.db`, by the local date. */
+/** `inkally-backup-YYYY-MM-DD.db`, by the local date. */
 export function backupFileName(now: Date = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
-  return `worldforge-backup-${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}.db`;
+  return `inkally-backup-${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}.db`;
 }
 
 /** Whole days from an ISO timestamp to `now`; null when the timestamp is missing or unreadable. */

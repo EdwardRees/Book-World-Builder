@@ -17,7 +17,7 @@ import type {
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
   AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
-  Asset, AssetUsage, ThemeList, UserTheme, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, UserTheme, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, LegacyFound, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, Revision, SaveResult
 } from '$lib/types';
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -405,4 +405,10 @@ export interface DataAdapter {
    * The caller must reload the app afterwards: every store holds stale data.
    */
   restoreBackup(source: BackupRef): Promise<RestoreReport>;
+
+  // ---- TEMPORARY: data from the old name, WorldForge (desktop only; see src-tauri/src/legacy.rs) ----
+  /** Looks for the WorldForge book on this computer; null when there is none. Changes nothing. */
+  legacyFind(): Promise<LegacyFound | null>;
+  /** Replaces the current book with the WorldForge one (a safety backup is saved first). The caller must reload. */
+  legacyImport(): Promise<RestoreReport>;
 }

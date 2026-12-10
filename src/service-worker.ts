@@ -2,7 +2,7 @@
 /// <reference no-default-lib="true"/>
 /// <reference lib="esnext" />
 /// <reference lib="webworker" />
-// The browser build's service worker: precaches the app, so WorldForge opens and works offline after the first visit.
+// The browser build's service worker: precaches the app, so InkAlly opens and works offline after the first visit.
 // It exists only in the web build (svelte.config.js leaves it out of desktop builds) and is registered by
 // src/lib/web/update.ts, which is never called in the desktop app. See WEB.md, Phase 6.
 import { build, files, version } from '$service-worker';

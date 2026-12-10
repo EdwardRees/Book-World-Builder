@@ -20,7 +20,7 @@
   <div class="notices">
     {#if !web.persistent}
       <div class="bar warn" role="alert" data-testid="fallback-banner">
-        <p><strong>Your work is not being saved.</strong> {web.reason ?? 'This browser window cannot store WorldForge data.'}
+        <p><strong>Your work is not being saved.</strong> {web.reason ?? 'This browser window cannot store InkAlly data.'}
           Everything you write here will be lost when you close this tab. Download a backup before you leave.</p>
         <button type="button" class="primary" onclick={backUp} disabled={web.busy}>Download backup</button>
       </div>
@@ -45,7 +45,7 @@
     {/if}
     {#if web.updateReady}
       <div class="bar info" role="status" data-testid="update-ready">
-        <p><strong>A new version of WorldForge is ready.</strong> Reload to use it. Your work is saved first and nothing is lost.</p>
+        <p><strong>A new version of InkAlly is ready.</strong> Reload to use it. Your work is saved first and nothing is lost.</p>
         <span class="acts">
           <button type="button" class="primary" onclick={reload}>Reload now</button>
           <button type="button" onclick={() => (web.updateReady = false)}>Later</button>
@@ -56,13 +56,13 @@
     {#if web.persistent && web.firstRunSeen && !web.installed && (web.installEvent || web.ios)}
       <div class="bar slim" data-testid="install">
         {#if web.installEvent}
-          <p>Install WorldForge as an app on this device.</p>
+          <p>Install InkAlly as an app on this device.</p>
           <button type="button" onclick={() => void web.install()}>Install app</button>
         {:else if showIos}
           <p>In Safari, tap the Share button, then choose <strong>Add to Home Screen</strong>.</p>
           <button type="button" onclick={() => (showIos = false)}>Close</button>
         {:else}
-          <p>Want WorldForge on your home screen?</p>
+          <p>Want InkAlly on your home screen?</p>
           <button type="button" onclick={() => (showIos = true)}>How to install</button>
         {/if}
       </div>

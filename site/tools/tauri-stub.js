@@ -307,7 +307,7 @@
   if (window.__wfSettings) Object.assign(SETTINGS, window.__wfSettings);
 
   // ---------------------------------------------------------------- command table
-  const emptyTheme = { themes: [], warnings: [], dir: '~/Library/Application Support/WorldForge/themes' };
+  const emptyTheme = { themes: [], warnings: [], dir: '~/Library/Application Support/InkAlly/themes' };
   // Saved graph positions (graph units, 900 x 600). Using the app's own "pinned position" data keeps the capture
   // deterministic and the labels readable; the force simulation is not involved for pinned nodes.
   const GRAPH_PINS = { e_ysolde: [450, 310], e_corvin: [250, 150], e_edric: [80, 60], e_guild: [110, 270], e_thessaly: [690, 160], e_regency: [830, 70], e_odrin: [640, 440], e_marit: [300, 500], e_tobin: [500, 550], e_vane: [120, 440] };

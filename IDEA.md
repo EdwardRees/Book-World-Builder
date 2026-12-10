@@ -72,7 +72,7 @@ The schema in section 7 is designed for V2 from the start: a **world** contains 
 ### Project structure
 
 ```
-worldforge/
+inkally/
 ├─ src-tauri/
 │  ├─ src/
 │  │  ├─ main.rs

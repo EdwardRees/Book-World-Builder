@@ -1822,6 +1822,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "inkally"
+version = "2.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "imagesize",
+ "quick-xml",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "spellbook",
+ "sqlite-wasm-rs",
+ "sqlite-wasm-vfs",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "thiserror 2.0.21",
+ "unicode-segmentation",
+ "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "zip",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5021,33 +5048,6 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
-
-[[package]]
-name = "worldforge"
-version = "2.0.0"
-dependencies = [
- "base64 0.23.1",
- "chrono",
- "imagesize",
- "quick-xml",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "spellbook",
- "sqlite-wasm-rs",
- "sqlite-wasm-vfs",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "thiserror 2.0.21",
- "unicode-segmentation",
- "uuid",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "zip",
-]
 
 [[package]]
 name = "writeable"

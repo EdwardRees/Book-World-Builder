@@ -5,7 +5,7 @@
   let {
     books,
     activeId,
-    fallbackTitle = 'WorldForge',
+    fallbackTitle = 'InkAlly',
     onselect
   }: {
     books: BookSummary[];

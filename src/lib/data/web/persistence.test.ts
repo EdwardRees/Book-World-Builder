@@ -114,26 +114,28 @@ describe('the client', () => {
     let restored: number[] = [];
     const handle = createHandler(async () => fakeCore({
       export_db: () => new Uint8Array([1, 2, 3]),
-      restore_db: (b) => { restored = [...b]; }
+      restore_db: (b) => { restored = [...b]; },
+      legacy_db: () => new Uint8Array([7, 7])
     }), fast);
     const c = createClient(() => fakeWorker(handle));
     expect([...(await c.exportDb())]).toEqual([1, 2, 3]);
     await c.restoreDb(new Uint8Array([9, 8]));
     expect(restored).toEqual([9, 8]);
+    expect([...(await c.legacyDb())]).toEqual([7, 7]); // TEMPORARY: the WorldForge database, when the browser has one
   });
 
   it('a failed restore rejects with the message and the database is still usable', async () => {
     const handle = createHandler(async () => fakeCore({
-      restore_db: () => { throw 'That file is not a WorldForge database: x'; },
+      restore_db: () => { throw 'That file is not a InkAlly database: x'; },
       dispatch: () => '5'
     }), fast);
     const c = createClient(() => fakeWorker(handle));
-    await expect(c.restoreDb(new Uint8Array([1]))).rejects.toBe('That file is not a WorldForge database: x');
+    await expect(c.restoreDb(new Uint8Array([1]))).rejects.toBe('That file is not a InkAlly database: x');
     expect(await c.invoke('x')).toBe(5);
   });
 });
 
-const glue = fileURLToPath(new URL('../../../../src-tauri/target/web-pkg/worldforge_lib.js', import.meta.url));
+const glue = fileURLToPath(new URL('../../../../src-tauri/target/web-pkg/inkally_lib.js', import.meta.url));
 const built = existsSync(glue);
 
 describe.skipIf(!built)('the new Rust entry points (real core, node)', () => {
@@ -175,7 +177,7 @@ describe.skipIf(!built)('the new Rust entry points (real core, node)', () => {
     const book = await adapter.getBook();
     await adapter.createEntry(book.world_id, 'place', 'Stays Put');
     const junk = new TextEncoder().encode('this is definitely not a sqlite database file, just some text padding it out');
-    await expect(c.restoreDb(junk)).rejects.toMatch(/not a WorldForge database/);
+    await expect(c.restoreDb(junk)).rejects.toMatch(/not a InkAlly database/);
     await expect(c.restoreDb(new Uint8Array())).rejects.toMatch(/empty/);
     expect((await adapter.listEntries(book.world_id)).map((e) => e.name)).toContain('Stays Put');
   });

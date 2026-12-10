@@ -1,6 +1,6 @@
 # Third-party notices
 
-WorldForge itself is MIT-licensed. It bundles the following third-party material for spell-checking.
+InkAlly itself is MIT-licensed. It bundles the following third-party material for spell-checking.
 
 ## en_US Hunspell dictionary (`src-tauri/src/spell/dict/en_US.aff`, `en_US.dic`)
 
@@ -15,5 +15,5 @@ The full text, including all attribution and warranty notices, is in
 ## spellbook (Rust crate, 0.4.2)
 
 Hunspell-compatible spell-checker used to load and query the dictionary. Licensed MPL-2.0
-(file-level copyleft). WorldForge uses it unmodified as a dependency; source:
+(file-level copyleft). InkAlly uses it unmodified as a dependency; source:
 https://github.com/helix-editor/spellbook

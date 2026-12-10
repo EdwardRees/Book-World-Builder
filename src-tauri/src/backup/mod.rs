@@ -1,6 +1,6 @@
 //! Local backup and restore (IDEA.md goals, 6 "Data loss").
 //!
-//! A backup is one zip: `manifest.json`, `worldforge.db` (a consistent snapshot taken with SQLite's
+//! A backup is one zip: `manifest.json`, `inkally.db` (a consistent snapshot taken with SQLite's
 //! online backup API, never a copy of the live file), `assets/<file>` and `themes/<file>`.
 //!
 //! Restore validates the zip completely before anything is touched, saves a "pre-restore" backup of
@@ -22,9 +22,9 @@ use std::path::{Component, Path, PathBuf};
 
 pub const KEEP_AUTO: usize = 5;
 pub const KEEP_PRE_RESTORE: usize = 10;
-const APP_NAME: &str = "worldforge";
+const APP_NAME: &str = "inkally";
 const FORMAT: u32 = 1;
-const DB_ENTRY: &str = "worldforge.db";
+const DB_ENTRY: &str = "inkally.db";
 const MANIFEST_ENTRY: &str = "manifest.json";
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_DB_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -377,7 +377,7 @@ fn classify(raw: &str, is_dir: bool) -> DbResult<Option<(Member, String)>> {
     match (names.as_slice(), is_dir) {
         (["assets"], true) | (["themes"], true) => Ok(None),
         (["manifest.json"], false) => Ok(Some((Member::Manifest, String::new()))),
-        (["worldforge.db"], false) => Ok(Some((Member::Db, String::new()))),
+        (["inkally.db"], false) => Ok(Some((Member::Db, String::new()))),
         (["assets", n], false) if safe_member_name(n) => Ok(Some((Member::Asset, n.to_string()))),
         (["themes", n], false) if safe_member_name(n) => Ok(Some((Member::Theme, n.to_string()))),
         _ => Err(unsafe_entry()),
@@ -396,7 +396,7 @@ fn copy_capped(r: &mut impl Read, w: &mut impl Write, cap: u64, what: &str) -> D
 
 fn too_new(kind: &str, theirs: u32, ours: u32) -> DbError {
     err(format!(
-        "This backup was made by a newer version of WorldForge ({kind} {theirs}; this version understands up to {ours}). Update WorldForge, then try again. Nothing was changed."
+        "This backup was made by a newer version of InkAlly ({kind} {theirs}; this version understands up to {ours}). Update InkAlly, then try again. Nothing was changed."
     ))
 }
 
@@ -408,9 +408,9 @@ fn open_backup(data_dir: &Path, zip_path: &Path, extract_files: bool) -> DbResul
         return Err(err("That is not a file."));
     }
     let file = std::fs::File::open(zip_path).map_err(|e| err(format!("Could not read the backup file: {e}")))?;
-    let mut zip = zip::ZipArchive::new(file).map_err(|_| err("This file is not a WorldForge backup (it is not a valid zip archive)."))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|_| err("This file is not a InkAlly backup (it is not a valid zip archive)."))?;
     if zip.len() > MAX_ENTRIES {
-        return Err(err("This backup has too many files to be a WorldForge backup."));
+        return Err(err("This backup has too many files to be a InkAlly backup."));
     }
 
     // Pass 1: names, shapes and declared sizes. Nothing is extracted yet.
@@ -443,7 +443,7 @@ fn open_backup(data_dir: &Path, zip_path: &Path, extract_files: bool) -> DbResul
         members.push((i, kind, name));
     }
     let find = |k: Member| members.iter().find(|m| m.1 == k).map(|m| m.0);
-    let mi = find(Member::Manifest).ok_or_else(|| err("This backup has no manifest.json, so it is not a WorldForge backup."))?;
+    let mi = find(Member::Manifest).ok_or_else(|| err("This backup has no manifest.json, so it is not a InkAlly backup."))?;
     let di = find(Member::Db).ok_or_else(|| err("This backup has no database."))?;
 
     // Manifest.
@@ -451,7 +451,7 @@ fn open_backup(data_dir: &Path, zip_path: &Path, extract_files: bool) -> DbResul
     copy_capped(&mut zip.by_index(mi).map_err(|e| err(e.to_string()))?, &mut text, MAX_MANIFEST_BYTES, "the manifest")?;
     let manifest: Manifest = serde_json::from_slice(&text).map_err(|_| err("This backup's manifest.json is not valid."))?;
     if manifest.app != APP_NAME {
-        return Err(err("This zip was not made by WorldForge."));
+        return Err(err("This zip was not made by InkAlly."));
     }
     if manifest.format > FORMAT {
         return Err(too_new("backup format", manifest.format, FORMAT));
@@ -547,7 +547,7 @@ pub fn resolve_ref(data_dir: &Path, r: &BackupRef) -> DbResult<PathBuf> {
         }
         BackupRef::Named { name } => {
             if parse_backup_name(name).is_none() {
-                return Err(err("That is not the name of a WorldForge backup."));
+                return Err(err("That is not the name of a InkAlly backup."));
             }
             let dir = backups_dir(data_dir);
             let p = dir.join(name);

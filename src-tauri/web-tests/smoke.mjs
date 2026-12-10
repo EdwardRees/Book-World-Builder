@@ -8,7 +8,7 @@ import path from 'node:path';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = process.env.WF_WASM_PKG ?? path.join(here, '..', 'target', 'web-pkg');
-const wf = createRequire(import.meta.url)(path.join(pkg, 'worldforge_lib.js'));
+const wf = createRequire(import.meta.url)(path.join(pkg, 'inkally_lib.js'));
 
 const call = (name, args = {}) => JSON.parse(wf.dispatch(name, JSON.stringify(args)));
 const fails = (name, args = {}) => {
@@ -60,7 +60,7 @@ assert.ok(call('search_cmd', { worldId: book.world_id, query: 'zephyrine', scope
 assert.equal(call('get_entry_cmd', { id: entry.id }).name, 'Mira Vance');
 
 // Garbage is rejected without breaking the open database.
-assert.throws(() => wf.open(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])), /not a WorldForge database|database/i);
+assert.throws(() => wf.open(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])), /not a InkAlly database|database/i);
 wf.open(new Uint8Array());
 assert.equal(call('list_books_cmd', { worldId: call('get_book').world_id }).length, 1);
 
@@ -69,7 +69,7 @@ assert.equal(call('list_books_cmd', { worldId: call('get_book').world_id }).leng
 assert.equal(wf.is_persistent(), false);
 wf.restore_db(bytes);
 assert.equal(call('get_entry_cmd', { id: entry.id }).name, 'Mira Vance');
-assert.throws(() => wf.restore_db(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])), /not a WorldForge database|database/i);
+assert.throws(() => wf.restore_db(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])), /not a InkAlly database|database/i);
 assert.throws(() => wf.restore_db(new Uint8Array()), /empty/);
 assert.equal(call('get_entry_cmd', { id: entry.id }).name, 'Mira Vance');
 await assert.rejects(() => wf.opfs_init(), (e) => typeof e === 'string' && e.startsWith('UNAVAILABLE:'));

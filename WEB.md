@@ -1,4 +1,4 @@
-# WorldForge web build (Phases 1-6: the wasm core, the in-browser UI, persistence, files, print/themes/spelling, and shipping)
+# InkAlly web build (Phases 1-6: the wasm core, the in-browser UI, persistence, files, print/themes/spelling, and shipping)
 
 The Rust core also compiles to `wasm32-unknown-unknown` and runs in a browser (or node) without Tauri. In the browser the
 database lives on OPFS (Phase 3, below); the in-memory database is the fallback.
@@ -46,7 +46,7 @@ Or by hand, from `src-tauri/`:
 export CC_wasm32_unknown_unknown=/opt/homebrew/opt/llvm/bin/clang
 export AR_wasm32_unknown_unknown=/opt/homebrew/opt/llvm/bin/llvm-ar
 cargo build --lib --target wasm32-unknown-unknown --no-default-features --features web --release
-wasm-bindgen --target nodejs --out-dir target/web-pkg target/wasm32-unknown-unknown/release/worldforge_lib.wasm
+wasm-bindgen --target nodejs --out-dir target/web-pkg target/wasm32-unknown-unknown/release/inkally_lib.wasm
 ```
 
 ## Test
@@ -89,10 +89,10 @@ How it fits together:
 - `src/lib/data/make.ts`: `makeAdapter(invoke)`, the single mapping from `DataAdapter` methods to command names.
   `tauri.ts` passes Tauri's `invoke`; `wasm.ts` passes the worker client's.
 - `src/lib/data/web/core.ts`: the worker's message handler (init, call), free of the Worker API; one request at a time.
-  `worker.ts` loads `/wasm/worldforge_lib.js` and wires it to `postMessage`; `client.ts` is the promise RPC (errors
+  `worker.ts` loads `/wasm/inkally_lib.js` and wires it to `postMessage`; `client.ts` is the promise RPC (errors
   reject with the Rust error string, like Tauri's invoke).
 - `src/lib/data/index.ts` picks the adapter: Tauri when `__TAURI_INTERNALS__` is in `window`, otherwise wasm. The root
-  layout shows "Loading WorldForge..." until the core is ready, and a plain error (with "Try again") if it cannot start.
+  layout shows "Loading InkAlly..." until the core is ready, and a plain error (with "Try again") if it cannot start.
 - `src/lib/dialogs.ts` wraps the Tauri file pickers; in a browser they fall back to the browser's own chooser/download (Phase 4, below).
 
 Still not in the browser: the desktop shell commands and the desktop backup zip (Phase 5 added print, custom themes and spelling).
@@ -106,12 +106,12 @@ Tests: `src-tauri/web-tests/build.sh nodejs && pnpm test` runs `src/lib/data/web
 `sqlite-wasm-rs` 0.6) inside the worker. Spiked first in a real browser: data written, page reloaded, data present.
 The alternative (in-memory DB plus debounced `export_db` snapshots) was not needed. Every write is durable once SQLite
 commits (rollback journal; the VFS has no WAL). Cost: about +75 KB of wasm (4.38 MB to 4.45 MB). The database is the
-OPFS file `worldforge.db` in the `.opfs-sahpool` directory (it holds opaque slot files, not a readable `.db`).
+OPFS file `inkally.db` in the `.opfs-sahpool` directory (it holds opaque slot files, not a readable `.db`).
 
 Boot order (`src/lib/data/wasm.ts` `beforeInit`, `web/core.ts`):
 
 1. Main thread probes `navigator.storage.getDirectory()`. If it is missing or throws, the app runs in memory with a banner.
-2. Otherwise the page takes `navigator.locks` `worldforge-database` (`ifAvailable`, retried for ~1.2 s so a reload does not
+2. Otherwise the page takes `navigator.locks` `inkally-database` (`ifAvailable`, retried for ~1.2 s so a reload does not
    trip over its own previous page) for the lifetime of the page. If another tab holds it, the "already open in another
    tab" screen shows and the worker is never started (so the database is never opened); that screen re-checks every
    2.5 s and carries on by itself when the other tab closes ("Try again" also works). Without the Web Locks API the VFS's
@@ -128,7 +128,7 @@ chapters or entries; "Install app" (needs `static/manifest.webmanifest` and icon
 the real PWA/service worker; the manifest link is injected only in the browser build) and iOS "Add to Home Screen" help.
 The Backup page shows `WebBackup` instead of the file-path based desktop page.
 
-Backup: "Download backup" runs `export_db` in the worker and downloads `worldforge-backup-YYYY-MM-DD.db` (a plain SQLite
+Backup: "Download backup" runs `export_db` in the worker and downloads `inkally-backup-YYYY-MM-DD.db` (a plain SQLite
 file). The time is stored in the `settings` table (`web.last_backup`) before the export. Restore: pick a file, confirm,
 `restore_db` (validated and migrated in memory first; copied in one transaction), then the page reloads. Pending edits are
 flushed first and nothing is flushed after (`web.restoring`). Restore is disabled in the in-memory fallback.
@@ -262,7 +262,7 @@ and works with no network. Decisions are plain functions in `src/lib/web/swCore.
   only the hashed files it does not already have, and prunes the ones no longer listed. `wf-shell-<version>` holds the rest
   (HTML, manifest, icons), one per release; old ones are deleted when the new worker activates.
 - **Updates never interrupt.** A new worker installs in the background and waits. The page (`src/lib/web/update.ts`, shown by
-  `WebNotices`) says "A new version of WorldForge is ready. Reload to use it. Your work is saved first." On "Reload now" pending
+  `WebNotices`) says "A new version of InkAlly is ready. Reload to use it. Your work is saved first." On "Reload now" pending
   edits are flushed, the worker is told to take over (`SKIP_WAITING`) and the page reloads when it has. "Later" dismisses it; the
   new version also takes over naturally once every tab is closed. The page re-checks for a new version hourly and when the tab
   becomes visible. The database is in OPFS, untouched by cache changes, so no data is lost. Migrations run on the next open as always.
@@ -292,7 +292,7 @@ benchmarked; the smoke test and browser checks ran normally.) **Budget: 1,800,00
 (`src/lib/web/build.test.ts`, skipped when the wasm is not built) and in CI. Raise it deliberately and note why here. CI uses Ubuntu's
 older binaryen, so its result can differ a little from a Mac with a newer one; there is about 6% headroom.
 
-`scripts/wasm-finish.mjs` copies the output to `static/wasm` as `worldforge_lib_bg.<hash>.wasm` and `worldforge_lib.<hash>.js` and writes
+`scripts/wasm-finish.mjs` copies the output to `static/wasm` as `inkally_lib_bg.<hash>.wasm` and `inkally_lib.<hash>.js` and writes
 `manifest.json`; `vite.config.js` reads it and defines `__WF_WASM__` for the worker. The hosting config serves `/wasm/*` as immutable.
 
 ### Hosting on Vercel
@@ -328,7 +328,7 @@ in a browser. The headers were verified through it in Chromium (the app boots un
 deployed headers with `curl -I` (see the checklist).
 
 CI (`.github/workflows/ci.yml`, job `web` on Ubuntu) builds the wasm, runs the node smoke test and all vitest tests (the wasm tests no
-longer skip), checks the budget, runs `pnpm build:web`, uploads `build/` as the artifact `worldforge-web`, then makes a desktop build and
+longer skip), checks the budget, runs `pnpm build:web`, uploads `build/` as the artifact `inkally-web`, then makes a desktop build and
 fails if it contains `wasm/` or `service-worker.js`. The workflow was validated only by parsing the YAML locally; it has not run on GitHub.
 
 ### Desktop builds exclude the web parts
@@ -341,11 +341,11 @@ builds is gone (`#[cfg_attr(not(test), allow(dead_code))]`: only tests read them
 ### Launch checklist (you, not the code)
 
 1. Make sure the CI `web` job is green on GitHub (first real run of that job).
-2. Pick the app address and a Vercel project: New Project, import this repo or create an empty one, and deploy the `worldforge-web`
+2. Pick the app address and a Vercel project: New Project, import this repo or create an empty one, and deploy the `inkally-web`
    artifact: download it (or run `src-tauri/web-tests/build.sh web && pnpm build:web` locally), then from that `build/` folder run
    `npx vercel deploy --prod` (log in, link the project; no build command, framework Other). Add the domain, for example `app.yourdomain`.
    Do not use Git-based builds for this project: Vercel cannot build the wasm.
-3. In `site/index.html` replace `https://app.worldforge.example/` with the real address; redeploy the landing project.
+3. In `site/index.html` replace `https://app.inkally.example/` with the real address; redeploy the landing project.
 4. Check on the live URL: `curl -sI https://<app>/wasm/<file>.wasm` shows `content-type: application/wasm` and `cache-control: ... immutable`;
    `curl -sI https://<app>/` shows the Content-Security-Policy and `max-age=0, must-revalidate`; `curl -sI https://<app>/service-worker.js` is not cached.
 5. Open it in Chrome: create a chapter, reload, go offline (DevTools, Network), reload: still works. Download and restore a backup.

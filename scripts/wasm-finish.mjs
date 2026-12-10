@@ -13,14 +13,14 @@ if (!inDir || !outDir) {
 }
 const hash = (buf) => createHash('sha256').update(buf).digest('hex').slice(0, 12);
 
-const wasmBytes = readFileSync(join(inDir, 'worldforge_lib_bg.wasm'));
-const jsBytes = readFileSync(join(inDir, 'worldforge_lib.js'));
-const wasm = `worldforge_lib_bg.${hash(wasmBytes)}.wasm`;
-const js = `worldforge_lib.${hash(jsBytes)}.js`;
+const wasmBytes = readFileSync(join(inDir, 'inkally_lib_bg.wasm'));
+const jsBytes = readFileSync(join(inDir, 'inkally_lib.js'));
+const wasm = `inkally_lib_bg.${hash(wasmBytes)}.wasm`;
+const js = `inkally_lib.${hash(jsBytes)}.js`;
 
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
-copyFileSync(join(inDir, 'worldforge_lib_bg.wasm'), join(outDir, wasm));
-copyFileSync(join(inDir, 'worldforge_lib.js'), join(outDir, js));
+copyFileSync(join(inDir, 'inkally_lib_bg.wasm'), join(outDir, wasm));
+copyFileSync(join(inDir, 'inkally_lib.js'), join(outDir, js));
 writeFileSync(join(outDir, 'manifest.json'), JSON.stringify({ js, wasm }) + '\n');
 console.log(`${outDir}: ${wasm} ${wasmBytes.length} bytes (${gzipBytes(wasmBytes)} gzipped), ${js}`);

@@ -7,6 +7,8 @@ mod db;
 mod dispatch;
 mod export;
 mod import;
+#[cfg(feature = "desktop")]
+mod legacy;
 mod mentions;
 mod spell;
 #[cfg(feature = "web")]
@@ -30,7 +32,7 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let conn = db::open(&dir.join("worldforge.db"))?;
+            let conn = db::open(&dir.join("inkally.db"))?;
             app.manage(Db(Mutex::new(conn)));
             std::fs::create_dir_all(dir.join("assets"))?;
             commands::themes::seed_examples(&commands::themes::themes_dir(&dir));
@@ -220,6 +222,8 @@ pub fn run() {
             prune_dismissals_cmd,
             list_themes_cmd,
             open_themes_folder_cmd,
+            legacy_find_cmd,
+            legacy_import_cmd,
             save_theme_cmd,
             delete_theme_cmd,
             import_theme_json_cmd,

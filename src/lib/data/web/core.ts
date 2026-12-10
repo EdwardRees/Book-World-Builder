@@ -12,6 +12,8 @@ export interface WasmCore {
   open_persistent(name: string): void;
   is_persistent(): boolean;
   restore_db(bytes: Uint8Array): void;
+  /** TEMPORARY: the database kept under the old name (WorldForge), or empty when there is none. */
+  legacy_db(): Uint8Array;
 }
 
 /** What `dispatch_bytes` answers: the result as JSON and the file it built (empty unless it is an export). */
@@ -32,6 +34,7 @@ export type WorkerRequest =
   | { type: 'call'; id: number; name: string; args?: Record<string, unknown> }
   | { type: 'callb'; id: number; name: string; args?: Record<string, unknown>; input?: ArrayBuffer }
   | { type: 'export'; id: number }
+  | { type: 'legacy'; id: number }
   | { type: 'restore'; id: number; bytes: ArrayBuffer };
 
 export type WorkerResponse =
@@ -43,7 +46,7 @@ export type WorkerResponse =
   | { type: 'error'; id: number; message: string };
 
 /** The name of the database on OPFS. */
-export const DB_NAME = 'worldforge.db';
+export const DB_NAME = 'inkally.db';
 
 /** What a thrown value says: the Rust error is a plain string; anything else is turned into text. */
 export function errorText(e: unknown): string {
@@ -87,7 +90,7 @@ export function createHandler(load: () => Promise<WasmCore>, options: HandlerOpt
       } catch (e) {
         const text = errorText(e);
         if (text.startsWith('BUSY:')) {
-          if (attempt >= busyRetries) throw new BusyError('WorldForge is still closing in another tab or window. Please close it and try again.');
+          if (attempt >= busyRetries) throw new BusyError('InkAlly is still closing in another tab or window. Please close it and try again.');
           await new Promise((r) => setTimeout(r, busyDelayMs));
           continue;
         }
@@ -115,8 +118,8 @@ export function createHandler(load: () => Promise<WasmCore>, options: HandlerOpt
     }
     try {
       const { core } = await boot();
-      if (req.type === 'export') {
-        const u8 = core.export_db();
+      if (req.type === 'export' || req.type === 'legacy') {
+        const u8 = req.type === 'export' ? core.export_db() : core.legacy_db();
         const bytes = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
         return { type: 'exported', id: req.id, bytes };
       }

@@ -166,7 +166,7 @@ mod tests {
     fn ctx() -> Ctx {
         Ctx {
             db: crate::commands::Db(std::sync::Mutex::new(crate::db::open_in_memory().unwrap())),
-            dir: crate::commands::AppDir(std::path::PathBuf::from("/nonexistent-worldforge-web")),
+            dir: crate::commands::AppDir(std::path::PathBuf::from("/nonexistent-inkally-web")),
             speller: std::sync::Arc::new(crate::spell::Speller::new()),
         }
     }

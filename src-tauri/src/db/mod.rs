@@ -75,7 +75,7 @@ pub(crate) fn configure(conn: &Connection) -> DbResult<()> {
 pub fn connection_from_bytes(bytes: &[u8]) -> Result<Connection, String> {
     let mut conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
     if !bytes.is_empty() {
-        let bad = |e: rusqlite::Error| format!("That file is not a WorldForge database: {e}");
+        let bad = |e: rusqlite::Error| format!("That file is not a InkAlly database: {e}");
         conn.deserialize_read_exact(rusqlite::MAIN_DB, bytes, bytes.len(), false).map_err(bad)?;
         // `deserialize` accepts any bytes; reading the schema is what shows whether they are a database.
         conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).map_err(bad)?;
@@ -166,7 +166,7 @@ pub(crate) mod tests {
     #[test]
     fn bytes_that_are_not_a_database_are_rejected() {
         let err = connection_from_bytes(b"this is definitely not a sqlite database file, just some text padding it out").unwrap_err();
-        assert!(err.contains("not a WorldForge database"), "{err}");
+        assert!(err.contains("not a InkAlly database"), "{err}");
     }
 
     #[test]

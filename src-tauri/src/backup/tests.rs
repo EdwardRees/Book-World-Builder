@@ -32,7 +32,7 @@ fn env() -> Env {
     let t = Tmp::new();
     let data = t.0.join("data");
     std::fs::create_dir_all(data.join("assets")).unwrap();
-    let conn = crate::db::open(&data.join("worldforge.db")).unwrap();
+    let conn = crate::db::open(&data.join("inkally.db")).unwrap();
     let b = ensure_default_book(&conn).unwrap();
     Env { t, data, conn, book_id: b.book_id, world_id: b.world_id }
 }
@@ -146,17 +146,17 @@ fn backup_is_a_valid_zip_with_manifest_and_a_consistent_database() {
 
     let entries = read_zip(&dest);
     let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
-    assert!(names.contains(&"manifest.json") && names.contains(&"worldforge.db") && names.contains(&"themes/mine.json"));
+    assert!(names.contains(&"manifest.json") && names.contains(&"inkally.db") && names.contains(&"themes/mine.json"));
     assert!(names.contains(&format!("assets/{}", apath.file_name().unwrap().to_string_lossy()).as_str()));
     let m: Manifest = serde_json::from_slice(&entries.iter().find(|(n, _)| n == "manifest.json").unwrap().1).unwrap();
-    assert_eq!((m.app.as_str(), m.format, m.kind.as_str()), ("worldforge", 1, "manual"));
+    assert_eq!((m.app.as_str(), m.format, m.kind.as_str()), ("inkally", 1, "manual"));
     assert_eq!(m.schema_version as usize, MIGRATIONS.len());
     assert_eq!((m.counts.chapters, m.counts.words, m.counts.assets, m.counts.asset_files, m.counts.theme_files), (1, 3, 1, 1, 1));
     assert!(!m.app_version.is_empty() && !m.created_at.is_empty());
 
     // The database inside opens on its own, passes integrity_check and holds the data (including WAL-resident writes).
     let out = e.t.0.join("extracted.db");
-    std::fs::write(&out, &entries.iter().find(|(n, _)| n == "worldforge.db").unwrap().1).unwrap();
+    std::fs::write(&out, &entries.iter().find(|(n, _)| n == "inkally.db").unwrap().1).unwrap();
     let c = Connection::open(&out).unwrap();
     check_integrity(&c).unwrap();
     let title: String = c.query_row("SELECT title FROM chapters", [], |r| r.get(0)).unwrap();
@@ -253,7 +253,7 @@ fn newer_schema_or_format_is_refused_with_a_clear_message() {
     let newer = (MIGRATIONS.len() + 1) as u64;
     let p = tampered(&e, "newer.zip", |en| set_manifest(en, |m| m["schema_version"] = json!(newer)));
     let msg = e.restore(&p).unwrap_err().to_string();
-    assert!(msg.contains("newer version of WorldForge") && msg.contains("Update WorldForge"), "{msg}");
+    assert!(msg.contains("newer version of InkAlly") && msg.contains("Update InkAlly"), "{msg}");
     let p = tampered(&e, "newfmt.zip", |en| set_manifest(en, |m| m["format"] = json!(99)));
     assert!(e.restore(&p).unwrap_err().to_string().contains("newer version"));
     // manifest and database disagreeing about the version is refused too
@@ -271,12 +271,12 @@ fn corrupt_or_non_database_files_are_rejected() {
     let mut e = env();
     e.chapter("Alpha", "x");
     // Not SQLite at all.
-    let p = tampered(&e, "junk.zip", |en| en.iter_mut().find(|(n, _)| n == "worldforge.db").unwrap().1 = b"this is definitely not a database file, just text".repeat(50));
+    let p = tampered(&e, "junk.zip", |en| en.iter_mut().find(|(n, _)| n == "inkally.db").unwrap().1 = b"this is definitely not a database file, just text".repeat(50));
     let msg = e.restore(&p).unwrap_err().to_string();
     assert!(msg.contains("damaged"), "{msg}");
     // A real database with its pages overwritten.
     let p = tampered(&e, "garbled.zip", |en| {
-        let db = &mut en.iter_mut().find(|(n, _)| n == "worldforge.db").unwrap().1;
+        let db = &mut en.iter_mut().find(|(n, _)| n == "inkally.db").unwrap().1;
         for b in db.iter_mut().skip(4096) {
             *b = 0xAB;
         }
@@ -285,7 +285,7 @@ fn corrupt_or_non_database_files_are_rejected() {
     // Not a zip, and a zip that is not a backup.
     let notzip = e.dest("plain.zip");
     std::fs::write(&notzip, b"hello").unwrap();
-    assert!(e.restore(&notzip).unwrap_err().to_string().contains("not a WorldForge backup"));
+    assert!(e.restore(&notzip).unwrap_err().to_string().contains("not a InkAlly backup"));
     let other = e.dest("other.zip");
     write_zip(&other, &[("a.txt".into(), b"a".to_vec())]);
     assert!(e.restore(&other).is_err());
@@ -425,7 +425,7 @@ fn stale_scratch_files_are_cleaned_up() {
     assert!(!e.data.join("tmp-restore-abc").exists() && !e.data.join("tmp-old-assets-abc").exists());
     assert!(!backups_dir(&e.data).join(".auto-x.zip.1.tmp").exists());
     assert!(backups_dir(&e.data).join("auto-20260101T000000Z.zip").exists());
-    assert!(e.data.join("assets").is_dir() && e.data.join("worldforge.db").is_file());
+    assert!(e.data.join("assets").is_dir() && e.data.join("inkally.db").is_file());
 }
 
 #[test]
@@ -546,7 +546,7 @@ fn a_version_2_backup_still_restores_and_is_upgraded() {
     }
     let bytes = std::fs::read(&old).unwrap();
     let p = tampered(&e, "v2.zip", |en| {
-        en.iter_mut().find(|(n, _)| n == "worldforge.db").unwrap().1 = bytes.clone();
+        en.iter_mut().find(|(n, _)| n == "inkally.db").unwrap().1 = bytes.clone();
         set_manifest(en, |m| m["schema_version"] = json!(2));
     });
     let before = e.titles();
