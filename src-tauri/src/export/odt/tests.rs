@@ -724,3 +724,24 @@ fn odt_book_default_applies_to_unset_top_level_body_paragraphs_only() {
     assert_eq!(style_of(&c, "Quoted."), "Quote");
     assert_eq!(style_of(&c, "Item."), "ListParagraph");
 }
+
+#[test]
+fn formatted_headings_and_quotes_survive_an_odt_round_trip() {
+    let f = fx();
+    f.add("chapter", Some("1"), "Formats", doc(vec![
+        p(vec![text("Before.")]),
+        json!({"type":"heading","attrs":{"level":2,"indentFirst":0},"content":[text("Sub heading")]}),
+        json!({"type":"blockquote","content":[fmt_p("Quoted words.", json!({"align":"center"}))]}),
+        fmt_p("Justified body.", json!({"indentFirst":36,"align":"justify"})),
+    ]));
+    let prev = imported(&f.odt(&bare()));
+    let c = prev.chapters.iter().find(|c| c.title == "Formats").expect("chapter").content.to_string();
+    let blocks = prev.chapters.iter().find(|c| c.title == "Formats").unwrap().content["content"].as_array().unwrap().clone();
+    let find = |t: &str| blocks.iter().find(|b| b.to_string().contains(t)).unwrap_or_else(|| panic!("{t} missing: {c}")).clone();
+    let h = find("Sub heading");
+    assert_eq!(h["type"], "heading", "a heading with its own automatic style is still a heading");
+    assert_eq!(h["attrs"]["indentFirst"], 0.0);
+    // The importers have no blockquote node: a quote comes back as a paragraph (as before), keeping its alignment.
+    assert_eq!(find("Quoted words.")["attrs"]["align"], "center");
+    assert_eq!(find("Justified body.")["attrs"]["align"], "justify");
+}
