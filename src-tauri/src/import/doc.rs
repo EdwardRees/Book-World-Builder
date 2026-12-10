@@ -264,7 +264,7 @@ pub fn build(paras: &[Para], ctx: &BuildCtx, extra_comments: Vec<(usize, String)
             ParaKind::Heading(n) => {
                 b.flush_list();
                 let level = heading_level(n, ctx.heading_base);
-                let fa = attrs_for(p, ctx);
+                let fa = attrs_for(p, &ParaFormat::default());
                 let blocks = b.inline_blocks(p, &|n| with_attrs(json!({"type":"heading","attrs":{"level":level},"content":n}), &fa));
                 b.blocks.extend(blocks);
             }
@@ -273,7 +273,7 @@ pub fn build(paras: &[Para], ctx: &BuildCtx, extra_comments: Vec<(usize, String)
                 if p.table_start {
                     b.counts.tables += 1;
                 }
-                let fa = attrs_for(p, ctx);
+                let fa = attrs_for(p, ctx.default);
                 let blocks = b.inline_blocks(p, &|n| with_attrs(json!({"type":"paragraph","content":n}), &fa));
                 b.blocks.extend(blocks);
             }
@@ -381,17 +381,17 @@ pub fn body_default(paras: &[Para]) -> ParaFormat {
     }
 }
 
-/// The paragraph's format fields that differ from the book default, as node attrs; `None` when all match.
-/// A field the paragraph leaves unset means the format's neutral value (no indent or spacing, single
-/// line height, left aligned), so when the book default sets that field the neutral value is written
-/// out; otherwise the paragraph would pick up the book's value in the editor.
-fn attrs_for(p: &Para, ctx: &BuildCtx) -> Option<serde_json::Map<String, Value>> {
+/// The fields of `full` that differ from `default`. A field `full` leaves unset means the format's
+/// neutral value (no indent or spacing, single line height, left aligned), so when `default` sets that
+/// field the neutral value is returned; otherwise the paragraph would pick up the default's value.
+/// With an empty `default` this is `full` unchanged.
+pub fn diff_against(full: &ParaFormat, default: &ParaFormat) -> ParaFormat {
     fn eff<T: PartialEq + Clone>(v: &Option<T>, d: &Option<T>, neutral: T) -> Option<T> {
         let v = v.clone().or_else(|| d.as_ref().map(|_| neutral));
         v.filter(|x| Some(x) != d.as_ref())
     }
-    let (f, d) = (&p.fmt, ctx.default);
-    let diff = ParaFormat {
+    let (f, d) = (full, default);
+    ParaFormat {
         indent_first: eff(&f.indent_first, &d.indent_first, 0.0),
         indent_left: eff(&f.indent_left, &d.indent_left, 0.0),
         indent_right: eff(&f.indent_right, &d.indent_right, 0.0),
@@ -399,8 +399,14 @@ fn attrs_for(p: &Para, ctx: &BuildCtx) -> Option<serde_json::Map<String, Value>>
         space_after: eff(&f.space_after, &d.space_after, 0.0),
         line_height: eff(&f.line_height, &d.line_height, 1.0),
         align: eff(&f.align, &d.align, "left".to_string()),
-    };
-    match serde_json::to_value(diff) {
+    }
+}
+
+/// The paragraph's format fields that differ from `default`, as node attrs; `None` when all match.
+/// Body paragraphs pass the book default; headings pass an empty default (the book default never
+/// applies to them), so they keep exactly what the source set.
+fn attrs_for(p: &Para, default: &ParaFormat) -> Option<serde_json::Map<String, Value>> {
+    match serde_json::to_value(diff_against(&p.fmt, default)) {
         Ok(Value::Object(m)) if !m.is_empty() => Some(m),
         _ => None,
     }
@@ -513,9 +519,11 @@ mod tests {
             "indentFirst": 0.0, "indentLeft": 0.0, "indentRight": 0.0, "spaceBefore": 0.0, "spaceAfter": 0.0, "lineHeight": 1.0,
         });
         assert_eq!(c[0]["attrs"], neutral, "align stays unset because the default has none");
-        let mut h = neutral.clone();
-        h["level"] = json!(2);
-        assert_eq!(c[1]["attrs"], h);
+        // the book default never applies to headings, so they are diffed against nothing: no neutral fill
+        assert_eq!(c[1]["attrs"], json!({"level": 2}));
+        let own = ParaFormat { indent_first: Some(36.0), space_after: Some(12.0), ..Default::default() };
+        let doc = build_with(&[para(ParaKind::Heading(1), "Same as body", own)], &default, false);
+        assert_eq!(doc["content"][0]["attrs"], json!({"level": 2, "indentFirst": 36.0, "spaceAfter": 12.0}), "a value equal to the body default is kept");
 
         let centred = ParaFormat { align: Some("center".into()), ..Default::default() };
         let doc = build_with(&[para(ParaKind::Normal, "x", ParaFormat::default())], &centred, false);
