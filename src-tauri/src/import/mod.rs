@@ -106,13 +106,58 @@ pub struct Para {
     /// The paragraph style makes the text bold / sets a size (direct formatting is on the runs).
     pub style_bold: bool,
     pub style_size_hp: Option<u32>,
+    /// Resolved indent / spacing / alignment (points; `line_height` is a multiplier).
+    pub fmt: ParaFormat,
+}
+
+/// Paragraph layout read from the source file. `None` means "not specified".
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ParaFormat {
+    pub indent_first: Option<f64>,
+    pub indent_left: Option<f64>,
+    pub indent_right: Option<f64>,
+    pub space_before: Option<f64>,
+    pub space_after: Option<f64>,
+    pub line_height: Option<f64>,
+    pub align: Option<String>,
+}
+
+impl ParaFormat {
+    /// `self`'s specified values win; anything unspecified comes from `base`.
+    pub fn merged_over(&self, base: &ParaFormat) -> ParaFormat {
+        ParaFormat {
+            indent_first: self.indent_first.or(base.indent_first),
+            indent_left: self.indent_left.or(base.indent_left),
+            indent_right: self.indent_right.or(base.indent_right),
+            space_before: self.space_before.or(base.space_before),
+            space_after: self.space_after.or(base.space_after),
+            line_height: self.line_height.or(base.line_height),
+            align: self.align.clone().or_else(|| base.align.clone()),
+        }
+    }
+
+    /// Rounds (0.5pt, line height 0.05) and clamps; drops non-finite values and unknown alignments.
+    pub fn normalised(self) -> ParaFormat {
+        fn pt(v: Option<f64>, lo: f64, hi: f64) -> Option<f64> {
+            v.filter(|x| x.is_finite()).map(|x| ((x * 2.0).round() / 2.0).clamp(lo, hi))
+        }
+        ParaFormat {
+            indent_first: pt(self.indent_first, -360.0, 720.0),
+            indent_left: pt(self.indent_left, 0.0, 720.0),
+            indent_right: pt(self.indent_right, 0.0, 720.0),
+            space_before: pt(self.space_before, 0.0, 720.0),
+            space_after: pt(self.space_after, 0.0, 720.0),
+            line_height: self.line_height.filter(|x| x.is_finite()).map(|x| ((x * 20.0).round() / 20.0).clamp(0.5, 10.0)),
+            align: self.align.filter(|a| matches!(a.as_str(), "left" | "center" | "right" | "justify")),
+        }
+    }
 }
 
 impl Para {
     pub fn new(kind: ParaKind) -> Self {
         Para {
             runs: vec![], kind, style: None, scene_break_style: false, centered: false, page_break_before: false,
-            list: None, table_start: false, comments: vec![], toc: false, style_bold: false, style_size_hp: None,
+            list: None, table_start: false, comments: vec![], toc: false, style_bold: false, style_size_hp: None, fmt: ParaFormat::default(),
         }
     }
     pub fn text(&self) -> String {
