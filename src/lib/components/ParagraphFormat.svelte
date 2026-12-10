@@ -1,9 +1,9 @@
 <script lang="ts">
   /**
    * Toolbar disclosure for the selected paragraph's layout (indents, spacing, line height, alignment).
-   * Shows the effective values (own attr, else the book default, else the app look). Editing one field
-   * sends that field merged onto the paragraph's own explicit attrs; an emptied field goes back to the
-   * default. "Reset to book default" clears every field. Pure apart from the editor commands it issues.
+   * Shows the effective values (own attr, else the book default, else the app look); a field the selected
+   * blocks disagree on shows blank, "mixed". Editing a field patches only that field on every selected block;
+   * an emptied field goes back to the default. "Reset to book default" clears every field. Pure apart from the editor commands it issues.
    */
   import type { Editor } from '@tiptap/core';
   import type { ParaFormat } from '$lib/types';
@@ -32,50 +32,53 @@
   let wrap = $state<HTMLDivElement>();
   let button = $state<HTMLButtonElement>();
 
-  const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
-
-  /** The first paragraph or heading in the selection: its own explicit attrs (null ones are absent). */
-  const own = $derived.by<ParaFormat | null>(() => {
+  /** Every paragraph or heading in the selection, with its own explicit attrs (null ones are absent). */
+  const blocks = $derived.by<ParaFormat[]>(() => {
     void tick;
-    if (!editor || editor.isDestroyed) return null;
+    if (!editor || editor.isDestroyed) return [];
     const { from, to } = editor.state.selection;
-    let found: Record<string, unknown> | null = null;
+    const out: ParaFormat[] = [];
     editor.state.doc.nodesBetween(from, to, (node) => {
-      if (found) return false;
-      if (node.type.name === 'paragraph' || node.type.name === 'heading') { found = node.attrs; return false; }
+      if (node.type.name !== 'paragraph' && node.type.name !== 'heading') return;
+      const a = node.attrs as Record<string, unknown>;
+      const own: Record<string, unknown> = {};
+      for (const k of FORMAT_KEYS) if (a[k] != null) own[k] = a[k];
+      out.push(own as ParaFormat);
+      return false;
     });
-    if (!found) return null;
-    const a: Record<string, unknown> = found;
-    const out: Record<string, unknown> = {};
-    for (const k of FORMAT_KEYS) if (a[k] != null) out[k] = a[k];
-    return out as ParaFormat;
+    return out;
   });
+  const hasBlock = $derived(blocks.length > 0);
 
-  const effective = (k: NumKey): number | undefined => num(own?.[k]) ?? num(defaults?.[k]);
-  const effectiveAlign = $derived(own?.align ?? defaults?.align ?? 'left');
+  /** A field's effective value per block (own, else book default); mixed when the blocks disagree, else the shared value. */
+  function shown<K extends keyof ParaFormat>(k: K): { mixed: boolean; value: ParaFormat[K] | undefined } {
+    const vals = blocks.map((b) => b[k] ?? defaults?.[k]);
+    return { mixed: vals.some((v) => v !== vals[0]), value: vals[0] };
+  }
+  const alignShown = $derived(shown('align'));
 
-  function apply(fmt: ParaFormat) {
-    editor?.chain().focus().setParagraphFormat(fmt).run();
+  function patch(p: Parameters<Editor['commands']['updateParagraphFormat']>[0]) {
+    // no .focus(): focus stays in the field so the popover stays open and a keyboard user can keep editing
+    editor?.chain().updateParagraphFormat(p).run();
   }
 
   function commit(f: (typeof FIELDS)[number], el: HTMLInputElement) {
-    if (!own) return;
-    const next: ParaFormat = { ...own };
+    if (!hasBlock) return;
     const raw = el.value.trim();
-    if (raw === '') delete next[f.key];
-    else {
-      const n = Number(raw);
-      if (!Number.isFinite(n)) { el.value = String(effective(f.key) ?? f.fallback ?? ''); return; }
-      const v = Math.min(f.max, Math.max(f.min, n));
-      next[f.key] = v;
-      el.value = String(v); // show the clamped value even if the state is unchanged
-    }
-    apply(next);
+    const revert = () => {
+      const s = shown(f.key);
+      el.value = s.mixed ? '' : String(s.value ?? f.fallback ?? '');
+    };
+    if (raw === '') { patch({ [f.key]: null }); return; }
+    const n = Number(raw);
+    if (!Number.isFinite(n)) { revert(); return; }
+    const v = Math.min(f.max, Math.max(f.min, n));
+    el.value = String(v); // show the clamped value even if the state is unchanged
+    patch({ [f.key]: v });
   }
 
   function commitAlign(value: string) {
-    if (!own) return;
-    apply({ ...own, align: value as NonNullable<ParaFormat['align']> });
+    if (value) patch({ align: value });
   }
 
   function close(restore: boolean) {
@@ -93,25 +96,27 @@
 </script>
 
 <div class="pf" bind:this={wrap} {onkeydown} onfocusout={onfocusout} role="presentation">
-  <button type="button" bind:this={button} class:on={open} aria-expanded={open} aria-controls={`pf-${uid}`} onclick={() => (open = !open)}>Paragraph</button>
+  <button type="button" bind:this={button} class:on={open} aria-expanded={open} aria-controls={open ? `pf-${uid}` : undefined} onclick={() => (open = !open)}>Paragraph</button>
   {#if open}
     <div class="panel" id={`pf-${uid}`} role="group" aria-label="Paragraph format">
       {#each FIELDS as f (f.key)}
+        {@const s = shown(f.key)}
         <label>{f.label}{f.unit === 'pt' ? ' (pt)' : ''}
-          <input type="number" min={f.min} max={f.max} step={f.step} disabled={!own}
-                 value={effective(f.key) ?? f.fallback ?? ''} placeholder={f.hint ?? ''}
+          <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" disabled={!hasBlock}
+                 value={s.mixed ? '' : (s.value ?? f.fallback ?? '')} placeholder={s.mixed ? 'mixed' : (f.hint ?? '')}
                  onchange={(e) => commit(f, e.currentTarget)} />
         </label>
       {/each}
       <label>Alignment
-        <select disabled={!own} value={effectiveAlign} onchange={(e) => commitAlign(e.currentTarget.value)}>
+        <select disabled={!hasBlock} value={alignShown.mixed ? '' : (alignShown.value ?? 'left')} onchange={(e) => commitAlign(e.currentTarget.value)}>
+          {#if alignShown.mixed}<option value="" disabled>Mixed</option>{/if}
           <option value="left">Left</option>
           <option value="center">Centre</option>
           <option value="right">Right</option>
           <option value="justify">Justified</option>
         </select>
       </label>
-      <button type="button" class="reset" disabled={!own} onclick={() => apply({})}>Reset to book default</button>
+      <button type="button" class="reset" disabled={!hasBlock} onclick={() => editor?.chain().setParagraphFormat({}).run()}>Reset to book default</button>
     </div>
   {/if}
 </div>
