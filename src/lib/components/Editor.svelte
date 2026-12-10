@@ -12,6 +12,7 @@
   import { bookStyle } from '$lib/stores/bookStyle.svelte';
   import type { SceneBreakStyle } from '$lib/types';
   import { Indent, moveBlock } from '$lib/editor/extensions/indent';
+  import { ParagraphFormat } from '$lib/editor/extensions/paragraphFormat';
   import { ProtectedTypography } from '$lib/editor/extensions/protectedTypography';
   import { BlockHandles } from '$lib/editor/extensions/blockHandles';
   import { Spellcheck, type SpellMenuInfo } from '$lib/editor/extensions/spellcheck';
@@ -81,6 +82,7 @@
         StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
         ProtectedTypography.configure({ getProtectedTerms: () => dictionary.protectedTerms }),
         SmallCaps,
+        ParagraphFormat,
         // always in the schema (a body must never lose its links when loaded); the `[[` behaviour needs `wikiLinks`
         WikiLink.configure({ enabled: () => !!wikiLinks, getTargets: () => wikiLinks?.targets() ?? [], onSuggest: (ui) => (suggest = ui), listId }),
         SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl }),
@@ -275,7 +277,8 @@
   </div>
 {/if}
 {#if notice}<div class="notice" role="alert">{notice}</div>{/if}
-<div class="editor" class:compact bind:this={el}></div>
+<!-- the book's paragraph default (CSS variables) applies to chapter text only, not notes or entry bodies -->
+<div class="editor" class:compact bind:this={el} style={compact ? undefined : bookStyle.paraDefaultsCss || undefined}></div>
 <WikiSuggest ui={suggest} />
 {#if menu}
   <SpellMenu info={menu} bookId={manuscript.book?.book_id ?? null} onreplace={replaceWord}
@@ -298,6 +301,12 @@
   .editor { flex: 1; overflow: auto; padding: 2rem 2.5rem; }
   .editor :global(.prose) { max-width: 42rem; margin: 0 auto; outline: none; font-family: var(--font-prose); font-size: calc(var(--font-size-base) * 1.1); line-height: var(--line-height); min-height: 60vh; }
   .editor :global(.prose p) { margin: 0 0 0.9em; }
+  /* Body paragraphs take the book's paragraph default when it sets a field (variables from paraDefaultsVars);
+     fallbacks are the look above. A paragraph's own format is an inline style, so it wins. */
+  .editor :global(.prose > p) {
+    margin: var(--para-space-before, 0) var(--para-indent-right, 0) var(--para-space-after, 0.9em) var(--para-indent-left, 0);
+    text-indent: var(--para-indent-first, 0); line-height: var(--para-line-height, inherit); text-align: var(--para-align, start);
+  }
   .editor :global(.scene-break) { text-align: center; margin: 1.5em 0; color: var(--muted); letter-spacing: 0.4em; }
   .editor :global(.scene-break-img) { max-height: 2.5em; max-width: 60%; vertical-align: middle; }
   .editor :global(.wf-image) { margin: 1.2em 0; text-align: center; }
