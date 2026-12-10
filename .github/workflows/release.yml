@@ -1,6 +1,6 @@
 name: Release
 
-# Run by pushing a tag such as v2.0.0 (see RELEASING.md). Creates a DRAFT release with installers
+# Run by pushing a tag such as v3.0.0 (see RELEASING.md). Creates a DRAFT release with installers
 # attached; publish it by hand once you have tried the builds.
 on:
   push:

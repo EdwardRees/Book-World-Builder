@@ -1,6 +1,6 @@
 [package]
 name = "inkally"
-version = "2.0.0"
+version = "3.0.0"
 description = "Manuscript editor with a linked world-building database"
 authors = ["Edward Rees"]
 license = "MIT"
