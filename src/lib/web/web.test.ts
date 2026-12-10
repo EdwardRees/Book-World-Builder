@@ -62,7 +62,7 @@ describe('OPFS probe and persistence request', () => {
 
 describe('backup helpers', () => {
   it('names the file by local date', () => {
-    expect(backupFileName(new Date(2026, 10, 9))).toBe('worldforge-backup-2026-11-09.db');
+    expect(backupFileName(new Date(2026, 10, 9))).toBe('inkally-backup-2026-11-09.db');
   });
 
   it('counts whole days and tolerates junk', () => {

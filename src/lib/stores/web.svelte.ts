@@ -7,7 +7,7 @@ import { activate, registerServiceWorker, reloadWhenReplaced, type WorkerLike } 
 
 const LAST_BACKUP = 'web.last_backup';
 const FIRST_SEEN = 'web.first_seen';
-const FIRST_RUN_KEY = 'worldforge.firstRunSeen';
+const FIRST_RUN_KEY = 'inkally.firstRunSeen';
 
 /** Wraps localStorage so a blocked or full one never breaks the page. */
 function local(op: 'get' | 'set', key: string, value?: string): string | null {
@@ -124,7 +124,7 @@ class WebState {
     local('set', FIRST_RUN_KEY, '1');
   }
 
-  /** Downloads the whole database as `worldforge-backup-YYYY-MM-DD.db` and remembers when. */
+  /** Downloads the whole database as `inkally-backup-YYYY-MM-DD.db` and remembers when. */
   async downloadBackup(): Promise<boolean> {
     this.error = null;
     this.busy = true;
@@ -152,17 +152,21 @@ class WebState {
     this.error = null;
     this.busy = true;
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      await flush(); // what is on screen goes in first, and nothing may write after the restore
-      this.restoring = true;
-      await webCore.restoreDb(bytes);
-      await data.setSetting(LAST_BACKUP, new Date().toISOString());
-      location.reload();
+      await this.restoreBytes(new Uint8Array(await file.arrayBuffer()), flush);
     } catch (e) {
       this.restoring = false;
       this.error = typeof e === 'string' ? e : e instanceof Error ? e.message : String(e);
       this.busy = false;
     }
+  }
+
+  /** The restore itself, then a reload. Throws on failure (the caller reports it and resets `busy`/`restoring`). */
+  async restoreBytes(bytes: Uint8Array, flush: () => Promise<void>): Promise<void> {
+    await flush(); // what is on screen goes in first, and nothing may write after the restore
+    this.restoring = true;
+    await webCore.restoreDb(bytes);
+    await data.setSetting(LAST_BACKUP, new Date().toISOString());
+    location.reload();
   }
 
   /** Switches to the downloaded version and reloads. The caller saves pending edits first. */

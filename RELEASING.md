@@ -1,4 +1,4 @@
-# Releasing WorldForge
+# Releasing InkAlly
 
 ## Before you tag
 
@@ -18,7 +18,7 @@ pnpm install
 pnpm tauri build
 ```
 
-Output is in `src-tauri/target/release/bundle/` (`macos/WorldForge.app`, `dmg/`). On Linux you need the
+Output is in `src-tauri/target/release/bundle/` (`macos/InkAlly.app`, `dmg/`). On Linux you need the
 WebKitGTK packages listed in `.github/workflows/release.yml`. Each OS builds its own installers.
 
 Smoke test checklist: it opens, create a world and a book, write a chapter, add an entry and see it
@@ -39,7 +39,7 @@ installers to a **draft** release. Try the downloads, then press Publish on GitH
 Unsigned apps work, but the OS warns:
 
 - **macOS**: Gatekeeper says the app "cannot be opened". Users can right-click the app and choose Open, or run
-  `xattr -dr com.apple.quarantine /Applications/WorldForge.app`. To sign and notarise you need an Apple
+  `xattr -dr com.apple.quarantine /Applications/InkAlly.app`. To sign and notarise you need an Apple
   Developer account (paid). Add these repository secrets and the workflow picks them up:
   `APPLE_CERTIFICATE` (base64 .p12), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`,
   `APPLE_PASSWORD` (an app-specific password), `APPLE_TEAM_ID`.
@@ -48,8 +48,8 @@ Unsigned apps work, but the OS warns:
 
 ## Where user data lives
 
-The database and assets are in the app data folder for the identifier `com.worldforge.app`
-(macOS: `~/Library/Application Support/com.worldforge.app`). Uninstalling the app does not remove it, and
+The database and assets are in the app data folder for the identifier `com.inkally.app`
+(macOS: `~/Library/Application Support/com.inkally.app`). Uninstalling the app does not remove it, and
 a new version opens and migrates the same data. Back up that folder before a major upgrade.
 
 ## Not set up yet

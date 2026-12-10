@@ -119,6 +119,19 @@ pub fn dispatch_bytes(name: &str, args_json: &str, input: &[u8]) -> Result<Reply
     })
 }
 
+/// TEMPORARY (see `legacy.rs`): the database the app kept under its old name, WorldForge, as a SQLite file, or an
+/// empty array when this browser has none. Needs `opfs_init`. Opens the old file without creating it and only reads.
+#[wasm_bindgen]
+pub fn legacy_db() -> Result<Vec<u8>, String> {
+    if !is_persistent() {
+        return Ok(Vec::new());
+    }
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE; // no CREATE: a missing file is an error, not a new database
+    let Ok(mut conn) = Connection::open_with_flags("worldforge.db", flags) else { return Ok(Vec::new()) };
+    let data = conn.serialize(MAIN_DB).map_err(|e| e.to_string())?;
+    Ok(data.to_vec())
+}
+
 /// The whole database as a SQLite file (what `open` accepts).
 #[wasm_bindgen]
 pub fn export_db() -> Result<Vec<u8>, String> {

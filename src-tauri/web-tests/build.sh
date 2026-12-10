@@ -39,13 +39,13 @@ fi
 OUT=target/web-pkg
 [ "$TARGET" = web ] && OUT=target/web-pkg-web
 rm -rf "$OUT"
-wasm-bindgen --target "$TARGET" --out-dir "$OUT" target/wasm32-unknown-unknown/web/worldforge_lib.wasm
+wasm-bindgen --target "$TARGET" --out-dir "$OUT" target/wasm32-unknown-unknown/web/inkally_lib.wasm
 if [ "$TARGET" = nodejs ]; then
   # The repo's root package.json says "type": "module"; the nodejs glue is CommonJS.
   printf '{"type":"commonjs"}\n' > "$OUT/package.json"
 fi
 if [ "$TARGET" = web ]; then
-  WASM="$OUT/worldforge_lib_bg.wasm"
+  WASM="$OUT/inkally_lib_bg.wasm"
   if [ "${WASM_OPT:-}" = skip ]; then
     echo "wasm-opt skipped (WASM_OPT=skip)"
   elif command -v wasm-opt >/dev/null 2>&1; then

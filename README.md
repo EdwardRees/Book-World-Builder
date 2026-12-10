@@ -1,4 +1,4 @@
-# WorldForge (working name)
+# InkAlly (working name)
 
 A desktop app for authors that combines a manuscript editor with a linked world-building database. Your characters, places, and lore live next to the chapters that mention them, and the app keeps the two connected: aliases are understood, mentions are indexed, and search finds a character by any of their names.
 
@@ -69,16 +69,16 @@ pnpm install
 pnpm tauri dev      # run the desktop app with hot reload
 ```
 
-The database is created on first launch as `worldforge.db` in the app data directory. A daily automatic backup is made while the app runs.
+The database is created on first launch as `inkally.db` in the app data directory. A daily automatic backup is made while the app runs.
 
 ## Platforms and installing
 
 macOS (11+) and Windows (10/11, uses the built-in WebView2) are the supported desktop targets; Linux builds come from the same release workflow. Release builds are produced by `.github/workflows/release.yml` (tag `vX.Y.Z`): Apple Silicon and Intel macOS (the Intel build is cross-compiled on an Apple Silicon runner), Windows and Linux. CI runs the full test suite on macOS and Windows. Windows-specific notes:
 
-- macOS builds are unsigned: right-click the app and choose Open, or run `xattr -dr com.apple.quarantine /Applications/WorldForge.app`.
+- macOS builds are unsigned: right-click the app and choose Open, or run `xattr -dr com.apple.quarantine /Applications/InkAlly.app`.
 - Windows needs the [MSVC build tools](https://tauri.app/start/prerequisites/#windows) and WebView2 (preinstalled on Windows 11) to build from source.
 - Installers are an NSIS `.exe` and an `.msi`. They are unsigned until you add a certificate, so SmartScreen shows "More info", then "Run anyway".
-- Data lives in `%APPDATA%\com.worldforge.app`; on macOS in `~/Library/Application Support/com.worldforge.app`.
+- Data lives in `%APPDATA%\com.inkally.app`; on macOS in `~/Library/Application Support/com.inkally.app`.
 - Printing to PDF uses the system print dialog ("Microsoft Print to PDF" on Windows).
 - Not yet tried on a real Windows machine: the code avoids OS-specific paths and CI compiles and tests it there, but nobody has clicked through it. Please report anything that looks off.
 

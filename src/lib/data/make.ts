@@ -263,6 +263,8 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     backupStatus: () => invoke('backup_status_cmd'),
     createBackup: (destPath) => invoke('create_backup_cmd', { destPath }),
     inspectBackup: (source) => invoke('inspect_backup_cmd', { source }),
-    restoreBackup: (source) => invoke('restore_backup_cmd', { source })
+    restoreBackup: (source) => invoke('restore_backup_cmd', { source }),
+    legacyFind: () => invoke('legacy_find_cmd'),
+    legacyImport: () => invoke('legacy_import_cmd')
   };
 }

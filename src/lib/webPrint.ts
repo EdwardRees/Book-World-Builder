@@ -22,7 +22,7 @@ function loaded(frame: HTMLIFrameElement): Promise<void> {
 }
 
 /** Opens the print dialog for `html` (a complete HTML document). Rejects with a message fit to show the user. */
-export async function printHtml(html: string, title = 'WorldForge', doc: Document = document): Promise<void> {
+export async function printHtml(html: string, title = 'InkAlly', doc: Document = document): Promise<void> {
   const frame = doc.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');
   frame.title = title;

@@ -6,6 +6,7 @@
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { web } from '$lib/stores/web.svelte';
   import WebBackup from '$lib/components/WebBackup.svelte';
+  import LegacyMigration from '$lib/components/LegacyMigration.svelte';
   import type { BackupFile, BackupInfo, BackupPreview, BackupRef, BackupStatus, RestoreReport } from '$lib/types';
 
   let status = $state<BackupStatus | null>(null);
@@ -52,8 +53,8 @@
     busy = true;
     try {
       await manuscript.flush(); // the backup must include what is on screen
-      const base = (manuscript.book?.title ?? 'WorldForge').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
-      let dest = await save({ defaultPath: `${base || 'WorldForge'} backup ${stamp()}.zip`, filters: [{ name: 'Backup', extensions: ['zip'] }] });
+      const base = (manuscript.book?.title ?? 'InkAlly').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
+      let dest = await save({ defaultPath: `${base || 'InkAlly'} backup ${stamp()}.zip`, filters: [{ name: 'Backup', extensions: ['zip'] }] });
       if (typeof dest !== 'string') return; // this page is the desktop one; the browser shows WebBackup
       if (!dest.toLowerCase().endsWith('.zip')) dest += '.zip';
       made = await data.createBackup(dest);
@@ -148,8 +149,8 @@
       <p>Your book now matches the backup from {fmt(restored.restored.created_at)}
         ({restored.restored.counts.chapters} chapters, {n(restored.restored.counts.words)} words).</p>
       <p>What you had before was saved first, in case you want it back:<br /><code>{restored.pre_restore.path}</code></p>
-      <p>WorldForge must reload to show the restored book.</p>
-      <button class="primary" type="button" bind:this={reloadButton} onclick={() => window.location.assign('/write')}>Reload WorldForge</button>
+      <p>InkAlly must reload to show the restored book.</p>
+      <button class="primary" type="button" bind:this={reloadButton} onclick={() => window.location.assign('/write')}>Reload InkAlly</button>
     </section>
   {:else}
     <section aria-labelledby="now-h">
@@ -162,7 +163,7 @@
       <section class="confirm" aria-labelledby="confirm-h">
         <h2 id="confirm-h" tabindex="-1" bind:this={confirmHeading}>Replace your book with this backup?</h2>
         <p><strong>{pending.preview.file_name}</strong> ({size(pending.preview.size)}), made {fmt(pending.preview.manifest.created_at)}
-          by WorldForge {pending.preview.manifest.app_version}. The file passed all checks.</p>
+          by InkAlly {pending.preview.manifest.app_version}. The file passed all checks.</p>
         <table>
           <caption class="sr">What will be replaced</caption>
           <thead><tr><th scope="col"></th><th scope="col" class="num">Chapters</th><th scope="col" class="num">Words</th><th scope="col" class="num">Entries</th><th scope="col" class="num">Images</th></tr></thead>
@@ -172,7 +173,7 @@
           </tbody>
         </table>
         <p>Everything in your current book, including chapters, characters, images and settings stored with them, is
-          replaced by the backup. Before anything changes, WorldForge saves a backup of your current book in
+          replaced by the backup. Before anything changes, InkAlly saves a backup of your current book in
           <code>{status?.dir ?? 'the backups folder'}</code> so you can undo this.</p>
         <div class="row">
           <button type="button" class="danger" onclick={confirmRestore} disabled={busy}>{busy ? 'Restoring…' : 'Replace my book with this backup'}</button>
@@ -189,7 +190,7 @@
 
     <section aria-labelledby="auto-h">
       <h2 id="auto-h">Automatic backups</h2>
-      <p class="muted">WorldForge keeps the {status?.keep_auto ?? 5} most recent automatic backups (at most one a day, made
+      <p class="muted">InkAlly keeps the {status?.keep_auto ?? 5} most recent automatic backups (at most one a day, made
         when you open the app after the book has changed) in <code>{status?.dir ?? ''}</code>. Backups made just before a
         restore are listed too and are kept separately.</p>
       {#if status && status.backups.length === 0}
@@ -211,6 +212,8 @@
         </table>
       {/if}
     </section>
+
+    <LegacyMigration />
   {/if}
 </main>
 {/if}
