@@ -12,7 +12,7 @@
   import { bookStyle } from '$lib/stores/bookStyle.svelte';
   import type { SceneBreakStyle } from '$lib/types';
   import { Indent, moveBlock } from '$lib/editor/extensions/indent';
-  import { ParagraphFormat } from '$lib/editor/extensions/paragraphFormat';
+  import { ParagraphFormat, stripNullFormat } from '$lib/editor/extensions/paragraphFormat';
   import { ProtectedTypography } from '$lib/editor/extensions/protectedTypography';
   import { BlockHandles } from '$lib/editor/extensions/blockHandles';
   import { Spellcheck, type SpellMenuInfo } from '$lib/editor/extensions/spellcheck';
@@ -106,7 +106,7 @@
       editorProps: {
         attributes: { class: 'prose', 'aria-label': label, spellcheck: 'false' }
       },
-      onUpdate: ({ editor }) => onchange(JSON.stringify(editor.getJSON())),
+      onUpdate: ({ editor }) => onchange(JSON.stringify(stripNullFormat(editor.getJSON()))),
       onTransaction: () => tick++
     });
   });
