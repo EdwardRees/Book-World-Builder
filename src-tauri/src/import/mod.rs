@@ -116,6 +116,8 @@ pub const MIN_INDENT_FIRST_PT: f64 = -360.0;
 pub const MIN_PARA_LINE_HEIGHT: f64 = 0.5;
 pub const MAX_PARA_LINE_HEIGHT: f64 = 10.0;
 pub const PARA_ALIGNS: &[&str] = &["left", "center", "right", "justify"];
+/// The node attr names `ParaFormat` serialises to.
+pub const PARA_FORMAT_KEYS: &[&str] = &["indentFirst", "indentLeft", "indentRight", "spaceBefore", "spaceAfter", "lineHeight", "align"];
 
 /// Paragraph layout read from the source file. `None` means "not specified".
 /// Serialises with the editor's node attr names (`indentFirst`, …), leaving out unset fields.

@@ -273,10 +273,14 @@ mod tests {
             a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             a
         };
-        dispatch(&c, "commit_import_cmd", &args(json!({}))).unwrap();
         let st = dispatch(&c, "get_book_layout_cmd", &json!({"bookId": book_id})).unwrap();
         assert!(st["settings"]["body"].get("para_defaults").is_none());
+        // the first import into a new book sets its default
         dispatch(&c, "commit_import_cmd", &args(json!({"paraDefault": {"indentFirst": 18, "align": "justify"}}))).unwrap();
+        let st = dispatch(&c, "get_book_layout_cmd", &json!({"bookId": book_id})).unwrap();
+        assert_eq!(st["settings"]["body"]["para_defaults"], json!({"indentFirst": 18.0, "align": "justify"}));
+        // the argument is optional; leaving it out keeps the book's default
+        dispatch(&c, "commit_import_cmd", &args(json!({}))).unwrap();
         let st = dispatch(&c, "get_book_layout_cmd", &json!({"bookId": book_id})).unwrap();
         assert_eq!(st["settings"]["body"]["para_defaults"], json!({"indentFirst": 18.0, "align": "justify"}));
     }
