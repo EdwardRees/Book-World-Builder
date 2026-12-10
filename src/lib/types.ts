@@ -102,7 +102,14 @@ export interface ImportPreview {
   chapters: ProposedChapter[];
   /** One line per picture that could not be imported. */
   skipped_images: string[];
+  /** The paragraph layout most of the body text uses, or null; it becomes the book's default when the import is committed. */
+  para_default: ParaFormat | null;
 }
+/** Paragraph layout, named like the paragraph node attrs: points, except `lineHeight` (a multiplier). Unset fields use the book default. */
+export type ParaFormat = {
+  indentFirst?: number; indentLeft?: number; indentRight?: number; spaceBefore?: number; spaceAfter?: number; lineHeight?: number;
+  align?: 'left' | 'center' | 'right' | 'justify';
+};
 export interface ImportChapterInput {
   kind: ChapterKind; number_label: string | null; title: string; confidence: number | null; content: TipTapDoc;
   notes: TipTapDoc | null;
@@ -272,7 +279,11 @@ export interface MatterText { include: boolean; text: string }
 export interface BookLayoutSettings {
   trim: { preset: string; width_mm: number; height_mm: number };
   margins: { inner_mm: number; outer_mm: number; top_mm: number; bottom_mm: number };
-  body: { font_family: string; font_size_pt: number; line_height: number; paragraph_style: 'indent' | 'spaced' };
+  body: {
+    font_family: string; font_size_pt: number; line_height: number; paragraph_style: 'indent' | 'spaced';
+    /** The book's paragraph default (usually from an import); `paragraph_style` applies when it is absent. Set to null to clear. */
+    para_defaults?: ParaFormat | null;
+  };
   scene_break_glyph: string;
   chapter: { number_format: NumberFormat; show_title: boolean; new_page: boolean; drop_mm: number };
   matter: {

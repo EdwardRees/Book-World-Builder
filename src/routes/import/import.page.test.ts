@@ -38,7 +38,7 @@ const proposed = (over: Record<string, unknown> = {}) => ({
   reason: 'Heading 1 + text pattern "Chapter 1. One"', flags: [], suggest_skip: false, counts, notes: null, ...over
 });
 const previewOf = (chapters: unknown[], over: Record<string, unknown> = {}) => ({
-  source_name: 'm.docx', format: 'docx', tracked_changes_found: false, split_note: 'Chapters split at Heading 1 (1 found).', skipped_images: [], chapters, ...over
+  source_name: 'm.docx', format: 'docx', tracked_changes_found: false, split_note: 'Chapters split at Heading 1 (1 found).', skipped_images: [], para_default: null, chapters, ...over
 });
 
 beforeEach(() => {
@@ -82,6 +82,22 @@ describe('import target book', () => {
     expect(api.commitImport).toHaveBeenCalledWith(expect.objectContaining({ bookId: 'b2', sourceName: 'm.docx' }));
     expect(store.manuscript.switchBook).toHaveBeenCalledWith('b2');
     expect(goto).toHaveBeenCalledWith('/write');
+  });
+
+  it('passes the preview\'s paragraph default to the commit (or null when there is none)', async () => {
+    api.previewImport.mockResolvedValue(previewOf([proposed()], { para_default: { indentFirst: 18, spaceAfter: 0 } }));
+    await reviewScreen();
+    button('Add 1 chapters').click();
+    await settle();
+    expect(api.commitImport).toHaveBeenCalledWith(expect.objectContaining({ paraDefault: { indentFirst: 18, spaceAfter: 0 } }));
+    unmount(app!);
+    app = undefined;
+    api.commitImport.mockClear();
+    api.previewImport.mockResolvedValue(previewOf([proposed()]));
+    await reviewScreen();
+    button('Add 1 chapters').click();
+    await settle();
+    expect(api.commitImport).toHaveBeenCalledWith(expect.objectContaining({ paraDefault: null }));
   });
 
   it('imports into the active book without switching when that stays selected', async () => {

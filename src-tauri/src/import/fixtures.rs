@@ -659,7 +659,7 @@ fn pictures_are_stored_then_committed_with_asset_ids_alt_text_and_notes() {
     assert!(dir.0.join(format!("assets/{}.png", a.id)).exists());
 
     // committing writes the chapters, the asset references and the author notes
-    commit::commit_import(&conn, &book.book_id, "p.docx", "docx", false, prev.chapters.iter().map(commit_input).collect()).unwrap();
+    commit::commit_import(&conn, &book.book_id, "p.docx", "docx", false, prev.chapters.iter().map(commit_input).collect(), prev.para_default.clone()).unwrap();
     let ch = list_chapters(&conn, &book.book_id).unwrap();
     assert_eq!(ch.len(), 2);
     let saved = get_chapter(&conn, &ch[0].id).unwrap();
@@ -676,7 +676,7 @@ fn pictures_are_stored_then_committed_with_asset_ids_alt_text_and_notes() {
 
     // a placeholder that was never stored is refused at commit
     let unstored = preview_from_bytes("p.docx", &bytes).unwrap();
-    assert!(commit::commit_import(&conn, &book.book_id, "p.docx", "docx", false, unstored.chapters.iter().map(commit_input).collect()).is_err());
+    assert!(commit::commit_import(&conn, &book.book_id, "p.docx", "docx", false, unstored.chapters.iter().map(commit_input).collect(), None).is_err());
 }
 
 #[test]
@@ -698,7 +698,7 @@ fn commit_validates_notes() {
         kind: "chapter".into(), number_label: None, title: "x".into(), confidence: None,
         content: serde_json::json!({"type":"doc","content":[{"type":"paragraph"}]}), notes: Some(serde_json::json!({"type":"paragraph"})),
     };
-    assert!(commit::commit_import(&conn, &book.book_id, "x.docx", "docx", false, vec![bad]).is_err());
+    assert!(commit::commit_import(&conn, &book.book_id, "x.docx", "docx", false, vec![bad], None).is_err());
 }
 
 #[test]

@@ -87,7 +87,14 @@ pub struct Body {
     pub line_height: f64,
     /// "indent" (first-line indent) or "spaced" (no indent, space between paragraphs).
     pub paragraph_style: String,
+    /// The book's paragraph layout default (camelCase keys, matching the editor's paragraph attrs), usually set by
+    /// an import. When absent, `paragraph_style` decides how paragraphs look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub para_defaults: Option<ParaDefaults>,
 }
+
+/// Indent, spacing, line height and alignment, in the same units and names as the paragraph node attrs.
+pub type ParaDefaults = crate::import::ParaFormat;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -144,7 +151,7 @@ impl Default for Margins {
 }
 impl Default for Body {
     fn default() -> Self {
-        Body { font_family: "Georgia".into(), font_size_pt: 11.0, line_height: 1.4, paragraph_style: "indent".into() }
+        Body { font_family: "Georgia".into(), font_size_pt: 11.0, line_height: 1.4, paragraph_style: "indent".into(), para_defaults: None }
     }
 }
 impl Default for ChapterStyle {
@@ -208,6 +215,30 @@ impl MatterText {
     }
 }
 
+/// Range-checks a paragraph default (limits inclusive, as for paragraph attrs), then rounds it like the importer does.
+fn checked_para_defaults(pd: ParaDefaults) -> DbResult<ParaDefaults> {
+    use crate::import::{MAX_PARA_LINE_HEIGHT, MAX_PARA_PT, MIN_INDENT_FIRST_PT, MIN_PARA_LINE_HEIGHT, PARA_ALIGNS};
+    let pts = [
+        ("Paragraph first-line indent", pd.indent_first, MIN_INDENT_FIRST_PT),
+        ("Paragraph left indent", pd.indent_left, 0.0),
+        ("Paragraph right indent", pd.indent_right, 0.0),
+        ("Paragraph space before", pd.space_before, 0.0),
+        ("Paragraph space after", pd.space_after, 0.0),
+    ];
+    for (label, v, lo) in pts {
+        if let Some(v) = v {
+            in_range(label, v, lo, MAX_PARA_PT, "pt")?;
+        }
+    }
+    if let Some(v) = pd.line_height {
+        in_range("Paragraph line height", v, MIN_PARA_LINE_HEIGHT, MAX_PARA_LINE_HEIGHT, "(times the font size)")?;
+    }
+    if pd.align.as_deref().is_some_and(|a| !PARA_ALIGNS.contains(&a)) {
+        return bad("Paragraph alignment must be 'left', 'center', 'right' or 'justify'.");
+    }
+    Ok(pd.normalised())
+}
+
 /// Sets width and height from the preset (a preset always wins over stored numbers) and checks every field.
 pub fn normalize_and_validate(s: &mut StyleSettings) -> DbResult<()> {
     match trim_preset(&s.trim.preset) {
@@ -239,6 +270,10 @@ pub fn normalize_and_validate(s: &mut StyleSettings) -> DbResult<()> {
     in_range("Line height", s.body.line_height, MIN_LINE_HEIGHT, MAX_LINE_HEIGHT, "(times the font size)")?;
     if !matches!(s.body.paragraph_style.as_str(), "indent" | "spaced") {
         return bad("Paragraph style must be 'indent' or 'spaced'.");
+    }
+    if let Some(pd) = s.body.para_defaults.take() {
+        let pd = checked_para_defaults(pd)?;
+        s.body.para_defaults = (pd != ParaDefaults::default()).then_some(pd);
     }
     let glyph = s.scene_break_glyph.trim();
     if glyph.is_empty() || s.scene_break_glyph.chars().count() > MAX_GLYPH_CHARS || s.scene_break_glyph.chars().any(char::is_control) {
@@ -302,12 +337,25 @@ pub fn update_style_settings(conn: &Connection, book_id: &str, patch: &Value) ->
     merge(&mut v, patch);
     let mut next: StyleSettings = serde_json::from_value(v).map_err(|e| DbError::Invalid(format!("Invalid style settings: {e}")))?;
     normalize_and_validate(&mut next)?;
+    save(conn, book_id, next)
+}
+
+/// Replaces the book's paragraph default as a whole (a merge patch would keep fields the new default leaves unset)
+/// and saves the settings, keeping everything else. Nothing is written when validation fails.
+pub fn set_para_defaults(conn: &Connection, book_id: &str, pd: ParaDefaults) -> DbResult<StyleState> {
+    let mut next = get_style_settings(conn, book_id)?.settings;
+    next.body.para_defaults = Some(pd);
+    normalize_and_validate(&mut next)?;
+    save(conn, book_id, next)
+}
+
+fn save(conn: &Connection, book_id: &str, s: StyleSettings) -> DbResult<StyleState> {
     conn.execute(
         "INSERT INTO book_style_settings (book_id, settings, updated_at) VALUES (?1,?2,?3)
          ON CONFLICT(book_id) DO UPDATE SET settings=excluded.settings, updated_at=excluded.updated_at",
-        params![book_id, serde_json::to_string(&next)?, now()],
+        params![book_id, serde_json::to_string(&s)?, now()],
     )?;
-    Ok(StyleState { settings: next, saved: true })
+    Ok(StyleState { settings: s, saved: true })
 }
 
 /// Removes the book's settings (back to the built-in defaults) and returns them.
@@ -437,6 +485,54 @@ mod tests {
         c.execute("UPDATE book_style_settings SET settings='{\"scene_break_glyph\":\"~\"}' WHERE book_id=?1", [&id]).unwrap();
         let st = get_style_settings(&c, &id).unwrap();
         assert!(st.saved && st.settings.scene_break_glyph == "~" && st.settings.body == Body::default());
+    }
+
+    #[test]
+    fn paragraph_defaults_are_optional_validated_and_normalised() {
+        let (c, id) = fx();
+        // A row saved before the field existed still loads, with no paragraph default.
+        c.execute("INSERT INTO book_style_settings (book_id, settings, updated_at) VALUES (?1,?2,'t')",
+            params![id, r#"{"body":{"font_family":"Georgia","font_size_pt":11,"line_height":1.4,"paragraph_style":"spaced"}}"#]).unwrap();
+        let st = get_style_settings(&c, &id).unwrap();
+        assert!(st.saved);
+        assert_eq!(st.settings.body.para_defaults, None);
+        assert_eq!(st.settings.body.paragraph_style, "spaced", "the older paragraph style is kept");
+        assert!(!serde_json::to_string(&st.settings).unwrap().contains("para_defaults"), "an absent default is not written out");
+
+        let st = update_style_settings(&c, &id, &json!({"body": {"para_defaults": {"indentFirst": 18.2, "spaceAfter": 0, "lineHeight": 1.52, "align": "justify"}}})).unwrap();
+        let pd = st.settings.body.para_defaults.clone().unwrap();
+        assert_eq!((pd.indent_first, pd.space_after, pd.line_height, pd.align.as_deref()), (Some(18.0), Some(0.0), Some(1.5), Some("justify")), "rounded like node attrs");
+        assert_eq!(pd.indent_left, None);
+        assert_eq!(get_style_settings(&c, &id).unwrap(), st, "round-trips through the stored row");
+        let saved: String = c.query_row("SELECT settings FROM book_style_settings WHERE book_id=?1", [&id], |r| r.get(0)).unwrap();
+        assert!(saved.contains(r#""para_defaults":{"indentFirst":18.0"#), "{saved}");
+
+        let before = st;
+        assert!(invalid(&c, &id, json!({"body": {"para_defaults": {"spaceAfter": 5000}}})).contains("Paragraph"));
+        assert!(invalid(&c, &id, json!({"body": {"para_defaults": {"indentFirst": -361}}})).contains("Paragraph"));
+        assert!(invalid(&c, &id, json!({"body": {"para_defaults": {"indentLeft": -1}}})).contains("Paragraph"));
+        assert!(invalid(&c, &id, json!({"body": {"para_defaults": {"lineHeight": 0}}})).contains("Paragraph"));
+        assert!(invalid(&c, &id, json!({"body": {"para_defaults": {"align": "middle"}}})).contains("Paragraph"));
+        assert!(invalid(&c, &id, json!({"body": {"para_defaults": {"colour": "red"}}})).contains("Invalid style settings"));
+        assert_eq!(get_style_settings(&c, &id).unwrap(), before, "failed updates change nothing");
+        // limits are inclusive
+        update_style_settings(&c, &id, &json!({"body": {"para_defaults": {"indentFirst": -360, "indentRight": 720, "spaceBefore": 720}}})).unwrap();
+        // an empty default is no default; null clears it
+        let st = update_style_settings(&c, &id, &json!({"body": {"para_defaults": null}})).unwrap();
+        assert_eq!(st.settings.body.para_defaults, None);
+        let st = update_style_settings(&c, &id, &json!({"body": {"para_defaults": {}}})).unwrap();
+        assert_eq!(st.settings.body.para_defaults, None);
+    }
+
+    #[test]
+    fn setting_the_paragraph_default_replaces_it_whole() {
+        let (c, id) = fx();
+        update_style_settings(&c, &id, &json!({"scene_break_glyph": "~", "body": {"para_defaults": {"indentFirst": 18, "align": "justify"}}})).unwrap();
+        let st = set_para_defaults(&c, &id, ParaDefaults { space_after: Some(12.0), ..Default::default() }).unwrap();
+        assert_eq!(st.settings.body.para_defaults, Some(ParaDefaults { space_after: Some(12.0), ..Default::default() }), "no fields left over from the old default");
+        assert_eq!(st.settings.scene_break_glyph, "~", "other settings kept");
+        assert_eq!(get_style_settings(&c, &id).unwrap(), st);
+        assert!(matches!(set_para_defaults(&c, &id, ParaDefaults { space_after: Some(5000.0), ..Default::default() }), Err(DbError::Invalid(m)) if m.contains("Paragraph")));
     }
 
     #[test]

@@ -64,6 +64,7 @@
         sourceName: preview.source_name,
         format: preview.format,
         trackedChangesFound: preview.tracked_changes_found,
+        paraDefault: preview.para_default ?? null,
         chapters: included.map((c) => ({
           kind: c.kind, number_label: c.number_label, title: c.title, confidence: c.confidence, content: c.content, notes: c.notes
         }))

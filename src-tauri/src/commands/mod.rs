@@ -187,9 +187,10 @@ pub fn commit_import_cmd(
     format: String,
     tracked_changes_found: bool,
     chapters: Vec<crate::import::commit::ImportChapter>,
+    para_default: Option<crate::import::ParaFormat>,
 ) -> DbResult<Vec<ChapterSummary>> {
     db.with(|c| {
-        crate::import::commit::commit_import(c, &book_id, &source_name, &format, tracked_changes_found, chapters)?;
+        crate::import::commit::commit_import(c, &book_id, &source_name, &format, tracked_changes_found, chapters, para_default)?;
         list_chapters(c, &book_id)
     })
 }

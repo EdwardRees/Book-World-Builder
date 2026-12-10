@@ -260,4 +260,24 @@ mod tests {
         let err = dispatch(&c, "list_books_cmd", &json!({})).unwrap_err();
         assert!(err.contains("worldId"), "{err}");
     }
+
+    #[test]
+    fn commit_import_takes_an_optional_paragraph_default() {
+        let c = ctx();
+        let book = dispatch(&c, "get_book", &json!({})).unwrap();
+        let book_id = book["book_id"].as_str().unwrap().to_string();
+        let chapter = json!({"kind": "chapter", "number_label": null, "title": "A", "confidence": null,
+            "content": {"type": "doc", "content": [{"type": "paragraph"}]}, "notes": null});
+        let args = |extra: Value| {
+            let mut a = json!({"bookId": book_id, "sourceName": "m.docx", "format": "docx", "trackedChangesFound": false, "chapters": [chapter.clone()]});
+            a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            a
+        };
+        dispatch(&c, "commit_import_cmd", &args(json!({}))).unwrap();
+        let st = dispatch(&c, "get_book_layout_cmd", &json!({"bookId": book_id})).unwrap();
+        assert!(st["settings"]["body"].get("para_defaults").is_none());
+        dispatch(&c, "commit_import_cmd", &args(json!({"paraDefault": {"indentFirst": 18, "align": "justify"}}))).unwrap();
+        let st = dispatch(&c, "get_book_layout_cmd", &json!({"bookId": book_id})).unwrap();
+        assert_eq!(st["settings"]["body"]["para_defaults"], json!({"indentFirst": 18.0, "align": "justify"}));
+    }
 }

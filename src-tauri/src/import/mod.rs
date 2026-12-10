@@ -15,7 +15,7 @@ pub mod store;
 mod fixtures;
 
 use crate::db::{DbError, DbResult};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 
@@ -110,10 +110,17 @@ pub struct Para {
     pub fmt: ParaFormat,
 }
 
+/// Limits for paragraph layout values (points, except the line-height multiplier).
+pub const MAX_PARA_PT: f64 = 720.0;
+pub const MIN_INDENT_FIRST_PT: f64 = -360.0;
+pub const MIN_PARA_LINE_HEIGHT: f64 = 0.5;
+pub const MAX_PARA_LINE_HEIGHT: f64 = 10.0;
+pub const PARA_ALIGNS: &[&str] = &["left", "center", "right", "justify"];
+
 /// Paragraph layout read from the source file. `None` means "not specified".
 /// Serialises with the editor's node attr names (`indentFirst`, …), leaving out unset fields.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParaFormat {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indent_first: Option<f64>,
@@ -151,13 +158,13 @@ impl ParaFormat {
             v.filter(|x| x.is_finite()).map(|x| ((x * 2.0).round() / 2.0).clamp(lo, hi))
         }
         ParaFormat {
-            indent_first: pt(self.indent_first, -360.0, 720.0),
-            indent_left: pt(self.indent_left, 0.0, 720.0),
-            indent_right: pt(self.indent_right, 0.0, 720.0),
-            space_before: pt(self.space_before, 0.0, 720.0),
-            space_after: pt(self.space_after, 0.0, 720.0),
-            line_height: self.line_height.filter(|x| x.is_finite()).map(|x| ((x * 20.0).round() / 20.0).clamp(0.5, 10.0)),
-            align: self.align.filter(|a| matches!(a.as_str(), "left" | "center" | "right" | "justify")),
+            indent_first: pt(self.indent_first, MIN_INDENT_FIRST_PT, MAX_PARA_PT),
+            indent_left: pt(self.indent_left, 0.0, MAX_PARA_PT),
+            indent_right: pt(self.indent_right, 0.0, MAX_PARA_PT),
+            space_before: pt(self.space_before, 0.0, MAX_PARA_PT),
+            space_after: pt(self.space_after, 0.0, MAX_PARA_PT),
+            line_height: self.line_height.filter(|x| x.is_finite()).map(|x| ((x * 20.0).round() / 20.0).clamp(MIN_PARA_LINE_HEIGHT, MAX_PARA_LINE_HEIGHT)),
+            align: self.align.filter(|a| PARA_ALIGNS.contains(&a.as_str())),
         }
     }
 }

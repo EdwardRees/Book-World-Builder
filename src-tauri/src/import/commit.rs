@@ -34,6 +34,7 @@ pub fn commit_import(
     format: &str,
     tracked_changes_found: bool,
     chapters: Vec<ImportChapter>,
+    para_default: Option<ParaFormat>,
 ) -> DbResult<usize> {
     if chapters.is_empty() {
         return Err(DbError::Invalid("Nothing to import.".into()));
@@ -66,9 +67,19 @@ pub fn commit_import(
         let rows = st.query_map([book_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
         rows.collect::<Result<_, _>>()?
     };
+    let mut was_empty = existing.is_empty();
     if let [(id, 0, title, plain)] = existing.as_slice() {
         if title == "Untitled" && plain.is_empty() {
             tx.execute("DELETE FROM chapters WHERE id=?1", [id])?;
+            was_empty = true;
+        }
+    }
+
+    // The import's paragraph default becomes the book's, unless the book already has chapters and a default.
+    if let Some(pd) = para_default.map(ParaFormat::normalised).filter(|p| *p != ParaFormat::default()) {
+        let current = crate::commands::book_styles::get_style_settings(&tx, book_id)?.settings.body.para_defaults;
+        if was_empty || current.is_none() {
+            crate::commands::book_styles::set_para_defaults(&tx, book_id, pd)?;
         }
     }
 
@@ -126,7 +137,7 @@ mod tests {
         let b = ensure_default_book(&conn).unwrap();
         create_chapter(&conn, &b.book_id, "chapter", Some("1".into()), "Untitled", None).unwrap();
         let n = commit_import(&conn, &b.book_id, "m.docx", "docx", true,
-            vec![ch("introduction", None, "Introduction", "a b c"), ch("chapter", Some("1"), "Start", "d e")]).unwrap();
+            vec![ch("introduction", None, "Introduction", "a b c"), ch("chapter", Some("1"), "Start", "d e")], None).unwrap();
         assert_eq!(n, 2);
         let list = list_chapters(&conn, &b.book_id).unwrap();
         assert_eq!(list.iter().map(|c| (c.position, c.title.as_str(), c.word_count)).collect::<Vec<_>>(),
@@ -142,11 +153,74 @@ mod tests {
         let first = create_chapter(&conn, &b.book_id, "chapter", Some("1".into()), "Real", None).unwrap();
         crate::commands::chapters::save_chapter_content(&conn, &first.id,
             r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"words"}]}]}"#, 300).unwrap();
-        commit_import(&conn, &b.book_id, "m.odt", "odt", false, vec![ch("chapter", Some("2"), "More", "x")]).unwrap();
+        commit_import(&conn, &b.book_id, "m.odt", "odt", false, vec![ch("chapter", Some("2"), "More", "x")], None).unwrap();
         assert_eq!(list_chapters(&conn, &b.book_id).unwrap().len(), 2);
-        assert!(commit_import(&conn, &b.book_id, "m.odt", "odt", false, vec![]).is_err());
-        assert!(commit_import(&conn, &b.book_id, "m.odt", "odt", false, vec![ch("bogus", None, "x", "y")]).is_err());
-        assert!(commit_import(&conn, &b.book_id, "m.pdf", "pdf", false, vec![ch("chapter", None, "x", "y")]).is_err());
+        assert!(commit_import(&conn, &b.book_id, "m.odt", "odt", false, vec![], None).is_err());
+        assert!(commit_import(&conn, &b.book_id, "m.odt", "odt", false, vec![ch("bogus", None, "x", "y")], None).is_err());
+        assert!(commit_import(&conn, &b.book_id, "m.pdf", "pdf", false, vec![ch("chapter", None, "x", "y")], None).is_err());
+    }
+
+    fn pd(first: f64) -> ParaFormat {
+        ParaFormat { indent_first: Some(first), space_after: Some(0.0), ..Default::default() }
+    }
+    fn book_default(conn: &Connection, id: &str) -> Option<ParaFormat> {
+        crate::commands::book_styles::get_style_settings(conn, id).unwrap().settings.body.para_defaults
+    }
+
+    #[test]
+    fn the_import_default_becomes_the_book_default_of_a_new_or_unstyled_book() {
+        let conn = open_in_memory().unwrap();
+        let b = ensure_default_book(&conn).unwrap();
+        create_chapter(&conn, &b.book_id, "chapter", Some("1".into()), "Untitled", None).unwrap();
+        // no default and an empty default write nothing
+        commit_import(&conn, &b.book_id, "m.docx", "docx", false, vec![ch("chapter", None, "A", "x")], None).unwrap();
+        commit_import(&conn, &b.book_id, "m.docx", "docx", false, vec![ch("chapter", None, "B", "x")], Some(ParaFormat::default())).unwrap();
+        let rows: i64 = conn.query_row("SELECT count(*) FROM book_style_settings", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 0);
+        // a book with chapters but no default takes the import's (normalised)
+        commit_import(&conn, &b.book_id, "m.docx", "docx", false, vec![ch("chapter", None, "C", "x")],
+            Some(ParaFormat { indent_first: Some(18.2), line_height: Some(1.52), ..Default::default() })).unwrap();
+        assert_eq!(book_default(&conn, &b.book_id), Some(ParaFormat { indent_first: Some(18.0), line_height: Some(1.5), ..Default::default() }));
+    }
+
+    #[test]
+    fn an_import_does_not_overwrite_the_default_of_a_book_that_already_has_chapters() {
+        let conn = open_in_memory().unwrap();
+        let b = ensure_default_book(&conn).unwrap();
+        create_chapter(&conn, &b.book_id, "chapter", Some("1".into()), "Untitled", None).unwrap();
+        commit_import(&conn, &b.book_id, "one.docx", "docx", false, vec![ch("chapter", None, "One", "x")], Some(pd(36.0))).unwrap();
+        assert_eq!(book_default(&conn, &b.book_id), Some(pd(36.0)));
+        commit_import(&conn, &b.book_id, "two.docx", "docx", false, vec![ch("chapter", None, "Two", "x")], Some(pd(18.0))).unwrap();
+        assert_eq!(book_default(&conn, &b.book_id), Some(pd(36.0)), "the existing default is kept");
+    }
+
+    #[test]
+    fn an_import_into_a_book_without_chapters_replaces_its_default() {
+        use crate::commands::book_styles::update_style_settings;
+        let conn = open_in_memory().unwrap();
+        let b = ensure_default_book(&conn).unwrap();
+        // Only the untouched placeholder chapter: the book counts as empty.
+        create_chapter(&conn, &b.book_id, "chapter", Some("1".into()), "Untitled", None).unwrap();
+        update_style_settings(&conn, &b.book_id, &json!({"scene_break_glyph": "~", "body": {"para_defaults": {"indentFirst": 36, "align": "justify"}}})).unwrap();
+        commit_import(&conn, &b.book_id, "m.docx", "docx", false, vec![ch("chapter", None, "One", "x")], Some(pd(18.0))).unwrap();
+        assert_eq!(book_default(&conn, &b.book_id), Some(pd(18.0)), "replaced whole: no align left over");
+        let st = crate::commands::book_styles::get_style_settings(&conn, &b.book_id).unwrap().settings;
+        assert_eq!(st.scene_break_glyph, "~", "the rest of the style is kept");
+        // A book with no chapters at all, too.
+        let b2 = crate::commands::books::create_book(&conn, &b.world_id, "Two", None, None).unwrap();
+        conn.execute("DELETE FROM chapters WHERE book_id=?1", [&b2.book_id]).unwrap();
+        update_style_settings(&conn, &b2.book_id, &json!({"body": {"para_defaults": {"indentFirst": 36}}})).unwrap();
+        commit_import(&conn, &b2.book_id, "m.docx", "docx", false, vec![ch("chapter", None, "One", "x")], Some(pd(9.0))).unwrap();
+        assert_eq!(book_default(&conn, &b2.book_id), Some(pd(9.0)));
+    }
+
+    #[test]
+    fn a_failed_import_writes_no_default() {
+        let conn = open_in_memory().unwrap();
+        let b = ensure_default_book(&conn).unwrap();
+        let bad = ImportChapter { content: json!({"type":"doc","content":[{"type":"image","attrs":{"importKey":"k"}}]}), ..ch("chapter", None, "x", "y") };
+        assert!(commit_import(&conn, &b.book_id, "m.docx", "docx", false, vec![bad], Some(pd(18.0))).is_err());
+        assert_eq!(book_default(&conn, &b.book_id), None);
     }
 
     #[test]
@@ -158,7 +232,7 @@ mod tests {
         create_chapter(&conn, &b1.book_id, "chapter", Some("1".into()), "Mine", None).unwrap();
         create_chapter(&conn, &b2.book_id, "chapter", Some("1".into()), "Untitled", None).unwrap();
         let e = crate::commands::entries::create_entry(&conn, &b1.world_id, "character", "Mira").unwrap().summary.id;
-        commit_import(&conn, &b2.book_id, "two.docx", "docx", false, vec![ch("chapter", Some("1"), "Landfall", "Mira lands"), ch("chapter", Some("2"), "Camp", "x")]).unwrap();
+        commit_import(&conn, &b2.book_id, "two.docx", "docx", false, vec![ch("chapter", Some("1"), "Landfall", "Mira lands"), ch("chapter", Some("2"), "Camp", "x")], None).unwrap();
         let t = |id: &str| list_chapters(&conn, id).unwrap().into_iter().map(|c| c.title).collect::<Vec<_>>();
         assert_eq!(t(&b1.book_id), ["Mine"], "the other book is untouched");
         assert_eq!(t(&b2.book_id), ["Landfall", "Camp"], "the placeholder in the target book was replaced");
@@ -168,6 +242,6 @@ mod tests {
         let ap = crate::commands::entries::entry_appearances(&conn, &e).unwrap();
         assert_eq!(ap.len(), 1);
         assert_eq!(ap[0].book_id, b2.book_id);
-        assert!(matches!(commit_import(&conn, "nope", "x.docx", "docx", false, vec![ch("chapter", None, "x", "y")]), Err(DbError::NotFound(_))));
+        assert!(matches!(commit_import(&conn, "nope", "x.docx", "docx", false, vec![ch("chapter", None, "x", "y")], None), Err(DbError::NotFound(_))));
     }
 }

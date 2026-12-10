@@ -64,8 +64,8 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     listRevisions: (chapterId) => invoke('list_revisions_cmd', { chapterId }),
     restoreRevision: (revisionId) => invoke('restore_revision_cmd', { revisionId }),
     previewImport: (path, worldId) => (isWebFile(path) ? readWeb('preview_import_cmd', { worldId }, path) : invoke('preview_import_cmd', { path, worldId })),
-    commitImport: ({ bookId, sourceName, format, trackedChangesFound, chapters }) =>
-      invoke('commit_import_cmd', { bookId, sourceName, format, trackedChangesFound, chapters }),
+    commitImport: ({ bookId, sourceName, format, trackedChangesFound, chapters, paraDefault }) =>
+      invoke('commit_import_cmd', { bookId, sourceName, format, trackedChangesFound, chapters, paraDefault }),
 
     createEntry: (worldId, entryType, name) => invoke('create_entry_cmd', { worldId, entryType, name }),
     getEntry: (id) => invoke('get_entry_cmd', { id }),
