@@ -25,18 +25,53 @@ const SPECS: Record<Key, Spec> = {
 export const FORMAT_KEYS = Object.keys(SPECS) as Key[];
 const ALIGNS = ['left', 'center', 'right', 'justify'] as const;
 
-const has = (v: unknown) => v !== null && v !== undefined;
-const decl = (k: Key, v: number | string, prop: string) => `${prop}: ${v}${SPECS[k].unit}`;
+/** Point ranges (same limits as the importer and the Rust style settings); lineHeight is a multiplier. */
+const RANGE: Record<Exclude<Key, 'align'>, [number, number]> = {
+  indentFirst: [-360, 720], indentLeft: [0, 720], indentRight: [0, 720],
+  spaceBefore: [0, 720], spaceAfter: [0, 720], lineHeight: [0.5, 10]
+};
 
-/** Inline CSS for a paragraph's own format. Set fields only (0 is set); '' when nothing is. */
+/**
+ * A field's value made safe for CSS, or null when absent or invalid. Values from stored JSON or the
+ * book settings skip parseHTML, so this is the only guard: finite numbers (clamped) and the align whitelist.
+ */
+function clean(k: Key, v: unknown): number | string | null {
+  if (k === 'align') return typeof v === 'string' && (ALIGNS as readonly string[]).includes(v) ? v : null;
+  if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+  const [lo, hi] = RANGE[k];
+  return Math.min(hi, Math.max(lo, v));
+}
+function decls(fmt: Record<string, unknown>, prop: (k: Key) => string): string {
+  return FORMAT_KEYS.flatMap((k) => {
+    const v = clean(k, fmt[k]);
+    return v === null ? [] : [`${prop(k)}: ${v}${SPECS[k].unit}`];
+  }).join('; ');
+}
+
+/** Inline CSS for a paragraph's own format. Valid set fields only (0 is set); '' when there are none. */
 export function formatToStyle(fmt: ParaFormat): string {
-  return FORMAT_KEYS.filter((k) => has(fmt[k])).map((k) => decl(k, fmt[k]!, SPECS[k].css)).join('; ');
+  return decls(fmt, (k) => SPECS[k].css);
 }
 
 /** The book default as CSS variables for the editor root; the editor's paragraph CSS falls back to today's look for unset ones. */
 export function paraDefaultsVars(fmt: ParaFormat | null | undefined): string {
-  if (!fmt) return '';
-  return FORMAT_KEYS.filter((k) => has(fmt[k])).map((k) => decl(k, fmt[k]!, SPECS[k].cssVar)).join('; ');
+  return fmt ? decls(fmt, (k) => SPECS[k].cssVar) : '';
+}
+
+type JsonNode = { type?: string; attrs?: Record<string, unknown>; content?: JsonNode[]; [key: string]: unknown };
+/**
+ * Saved-content form of a TipTap doc: drops null/undefined format attrs from paragraphs and headings
+ * (and `attrs` when nothing is left), so old chapters keep their shape after an edit. Returns a copy.
+ */
+export function stripNullFormat<T extends JsonNode>(node: T): T {
+  const out: JsonNode = { ...node };
+  if (node.content) out.content = node.content.map((c) => stripNullFormat(c));
+  if (node.attrs && (node.type === 'paragraph' || node.type === 'heading')) {
+    const attrs = Object.fromEntries(Object.entries(node.attrs).filter(([k, v]) => !((FORMAT_KEYS as string[]).includes(k) && v == null)));
+    if (Object.keys(attrs).length) out.attrs = attrs;
+    else delete out.attrs;
+  }
+  return out as T;
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -50,7 +85,7 @@ function parseLength(v: string): number | null {
 function parseValue(k: Key, el: HTMLElement): number | string | null {
   const raw = el.style.getPropertyValue(SPECS[k].css);
   if (!raw) return null;
-  if (k === 'align') return (ALIGNS as readonly string[]).includes(raw) ? raw : null;
+  if (k === 'align') return clean(k, raw);
   if (k === 'lineHeight') {
     const m = /^(\d*\.?\d+)(%?)$/.exec(raw.trim());
     return m ? round(m[2] ? parseFloat(m[1]) / 100 : parseFloat(m[1])) : null;
@@ -64,8 +99,8 @@ function attributes(keepOnSplit: boolean) {
     keepOnSplit,
     parseHTML: (el: HTMLElement) => parseValue(k, el),
     renderHTML: (attrs: Record<string, unknown>) => {
-      const v = attrs[k] as number | string | null | undefined;
-      return has(v) ? { style: decl(k, v!, SPECS[k].css) } : {};
+      const style = formatToStyle({ [k]: attrs[k] } as ParaFormat);
+      return style ? { style } : {};
     }
   }]));
 }

@@ -3,7 +3,8 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { TextSelection } from '@tiptap/pm/state';
-import { ParagraphFormat, formatToStyle, FORMAT_KEYS, paraDefaultsVars } from './extensions/paragraphFormat';
+import { ParagraphFormat, formatToStyle, FORMAT_KEYS, paraDefaultsVars, stripNullFormat } from './extensions/paragraphFormat';
+import type { ParaFormat } from '$lib/types';
 
 // jsdom has no layout; ProseMirror's scrollIntoView / coordsAtPos need these.
 beforeAll(() => {
@@ -57,6 +58,61 @@ describe('formatToStyle', () => {
   it('is empty when nothing is set', () => {
     expect(formatToStyle({})).toBe('');
     expect(formatToStyle({ indentFirst: undefined, align: undefined })).toBe('');
+  });
+});
+
+describe('formatToStyle sanitising (values from stored JSON skip parseHTML)', () => {
+  const bad = (f: object) => f as unknown as ParaFormat;
+  it('ignores string values for every numeric key', () => {
+    for (const k of ['indentFirst', 'indentLeft', 'indentRight', 'spaceBefore', 'spaceAfter', 'lineHeight']) {
+      expect(formatToStyle(bad({ [k]: '0pt; background:url(https://x/y)', align: 'left' }))).toBe('text-align: left');
+      expect(formatToStyle(bad({ [k]: '12' }))).toBe('');
+    }
+  });
+  it('ignores align values outside the whitelist', () => {
+    expect(formatToStyle(bad({ align: 'left; position:fixed;inset:0', indentFirst: 18 }))).toBe('text-indent: 18pt');
+    expect(formatToStyle(bad({ align: 'start' }))).toBe('');
+  });
+  it('ignores NaN and Infinity', () => {
+    expect(formatToStyle({ indentFirst: NaN, spaceAfter: Infinity, lineHeight: -Infinity })).toBe('');
+  });
+  it('clamps out-of-range numbers', () => {
+    expect(formatToStyle({ indentFirst: -500, indentLeft: -5, spaceAfter: 9999, lineHeight: 0.1 }))
+      .toBe('text-indent: -360pt; margin-left: 0pt; margin-bottom: 720pt; line-height: 0.5');
+    expect(formatToStyle({ indentFirst: 800, lineHeight: 20 })).toBe('text-indent: 720pt; line-height: 10');
+  });
+  it('paraDefaultsVars drops injected values', () => {
+    expect(paraDefaultsVars(bad({ indentFirst: '1pt; color:red', align: 'left;x:y', lineHeight: 1.5 }))).toBe('--para-line-height: 1.5');
+  });
+  it('renderHTML drops injected node attrs', () => {
+    const ed = make({ type: 'doc', content: [p('One', { indentFirst: '0pt; background:red', align: 'left; position:fixed' })] });
+    expect(ed.view.dom.querySelector('p')!.hasAttribute('style')).toBe(false);
+  });
+});
+
+describe('stripNullFormat', () => {
+  it('editing an old chapter saves paragraphs without attrs', () => {
+    const ed = make({ type: 'doc', content: [p('One'), { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'H' }] }] });
+    endOf(ed, 0);
+    press(ed, 'Enter');
+    const json = stripNullFormat(ed.getJSON());
+    expect(json.content!.map((n) => n.attrs)).toEqual([undefined, undefined, { level: 2 }, undefined]); // the last is StarterKit's trailing paragraph
+    expect(JSON.stringify(json)).not.toContain('null');
+  });
+  it('keeps set values only', () => {
+    const ed = make({ type: 'doc', content: [p('One', { indentFirst: 36 })] });
+    const json = stripNullFormat(ed.getJSON());
+    expect(json.content![0].attrs).toEqual({ indentFirst: 36 });
+    ed.destroy();
+    expect(stripNullFormat(make(json).getJSON()).content![0].attrs).toEqual({ indentFirst: 36 });
+  });
+  it('reaches nested paragraphs and leaves other nodes alone', () => {
+    const json = stripNullFormat({ type: 'doc', content: [
+      { type: 'blockquote', content: [{ type: 'paragraph', attrs: { indentFirst: null, align: 'right' } }] },
+      { type: 'sceneBreak', attrs: { style: 'default', assetId: null } }
+    ] });
+    expect(json.content![0].content![0].attrs).toEqual({ align: 'right' });
+    expect(json.content![1].attrs).toEqual({ style: 'default', assetId: null });
   });
 });
 
