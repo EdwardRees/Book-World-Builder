@@ -612,7 +612,7 @@ mod tests {
         // a tampered DB row cannot be used to read or delete outside the folder
         let (c, w, _t2, data2) = setup();
         let a = import_asset(&c, &data2, &w, &t.file("p.png", &png(1, 1, 9))).unwrap();
-        c.execute("UPDATE assets SET rel_path='../worldforge.db' WHERE id=?1", [&a.id]).unwrap();
+        c.execute("UPDATE assets SET rel_path='../inkally.db' WHERE id=?1", [&a.id]).unwrap();
         assert!(asset_data_url(&c, &data2, &a.id).is_err());
         assert!(delete_asset(&c, &data2, &a.id, false).is_err());
     }

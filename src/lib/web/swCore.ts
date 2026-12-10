@@ -17,7 +17,7 @@ const NOT_APP = new Set(['/tauri.svg', '/vite.svg', '/svelte.svg', '/vercel.json
 
 /** True when the file name carries a content hash, so its bytes never change. */
 export function isImmutable(path: string): boolean {
-  return path.startsWith('/_app/immutable/') || /^\/wasm\/worldforge_lib(_bg)?\.[0-9a-f]{12}\.(js|wasm)$/.test(path);
+  return path.startsWith('/_app/immutable/') || /^\/wasm\/inkally_lib(_bg)?\.[0-9a-f]{12}\.(js|wasm)$/.test(path);
 }
 
 export interface Plan {

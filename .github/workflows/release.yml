@@ -64,8 +64,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: WorldForge ${{ github.ref_name }}
-          releaseBody: See the assets below to download WorldForge for your system. The builds are unsigned unless noted; see the README for first-run steps.
+          releaseName: InkAlly ${{ github.ref_name }}
+          releaseBody: See the assets below to download InkAlly for your system. The builds are unsigned unless noted; see the README for first-run steps.
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}

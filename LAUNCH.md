@@ -1,4 +1,4 @@
-# WorldForge launch checklist
+# InkAlly launch checklist
 
 Everything the code cannot do for you. Nothing here has been run yet: all commits are local and unpushed, and neither the CI `web` job nor the Vercel config has run anywhere. Details live in `WEB.md` (web) and `RELEASING.md` (desktop).
 
@@ -7,7 +7,7 @@ Everything the code cannot do for you. Nothing here has been run yet: all commit
 - [ ] Review the local commits (`git log --oneline origin/main..main`), then `git push`.
 - [ ] Watch the GitHub Actions run. The existing job and the new **`web`** job (first real run) must both be green.
   - If `web` fails, the likely culprits are untested: apt package names, `LLVM_PREFIX=/usr`, and Ubuntu's older binaryen (the wasm may come out slightly larger and trip the 1.8 MB gzip budget).
-- [ ] Download the `worldforge-web` artifact (the finished static `build/` folder).
+- [ ] Download the `inkally-web` artifact (the finished static `build/` folder).
 
 ## 2. Deploy the web app (second Vercel project)
 
@@ -31,18 +31,18 @@ The app lives on its own address (for example `app.yourdomain`), separate from t
 - [ ] Create a custom theme, reload, confirm it persists.
 - [ ] Try the "Install app" button.
 - [ ] Try Edge, then Safari and Firefox. Untested: OPFS in private windows, print-to-PDF in Safari, install behaviour, two tabs open during an update.
-- [ ] Release a trivial update and confirm open tabs show "A new version of WorldForge is ready", and the text survives the reload.
+- [ ] Release a trivial update and confirm open tabs show "A new version of InkAlly is ready", and the text survives the reload.
 
 ## 4. Landing page
 
-- [ ] In `site/index.html`, replace the placeholder `https://app.worldforge.example/` with the real app address.
+- [ ] In `site/index.html`, replace the placeholder `https://app.inkally.example/` with the real app address.
 - [ ] Vercel landing project: set **Root Directory** to `site`, then redeploy.
-- [ ] Confirm the "Open WorldForge in your browser" link works. Keep `site/` free of inline styles and scripts (strict CSP).
+- [ ] Confirm the "Open InkAlly in your browser" link works. Keep `site/` free of inline styles and scripts (strict CSP).
 
 ## 5. Desktop release
 
 - [ ] Delete `static/wasm/` before any desktop build (the `pnpm build` script also strips it, but be sure), then `pnpm tauri build`.
-- [ ] First-run check of the real app: CSP, creating data, close and reopen. Never point tests at `~/Library/Application Support/com.worldforge.app`.
+- [ ] First-run check of the real app: CSP, creating data, close and reopen. Never point tests at `~/Library/Application Support/com.inkally.app`.
 - [ ] Bump the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` if releasing something newer than 2.0.0, and add it to `CHANGELOG.md`.
 - [ ] `pnpm check && pnpm test && cargo test --manifest-path src-tauri/Cargo.toml`.
 - [ ] Smoke test: opens, create world/book/chapter, add an entry, close and reopen, export DOCX and EPUB, Print / PDF, switch themes.

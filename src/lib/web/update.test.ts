@@ -64,15 +64,15 @@ describe('watching for a new version', () => {
 describe('service worker decisions', () => {
   it('knows which files are content-hashed', () => {
     expect(isImmutable('/_app/immutable/chunks/abc.js')).toBe(true);
-    expect(isImmutable('/wasm/worldforge_lib_bg.c1486416d04b.wasm')).toBe(true);
-    expect(isImmutable('/wasm/worldforge_lib.d5d527288ae5.js')).toBe(true);
+    expect(isImmutable('/wasm/inkally_lib_bg.c1486416d04b.wasm')).toBe(true);
+    expect(isImmutable('/wasm/inkally_lib.d5d527288ae5.js')).toBe(true);
     expect(isImmutable('/wasm/manifest.json')).toBe(false);
     expect(isImmutable('/index.html')).toBe(false);
   });
 
   it('splits the build into hashed and per-release files, adds the page, drops desktop leftovers', () => {
-    const plan = planPrecache(['/_app/immutable/a.js', '/_app/version.json'], ['/favicon.png', '/tauri.svg', '/wasm/worldforge_lib_bg.aaaaaaaaaaaa.wasm']);
-    expect(plan.immutable.sort()).toEqual(['/_app/immutable/a.js', '/wasm/worldforge_lib_bg.aaaaaaaaaaaa.wasm']);
+    const plan = planPrecache(['/_app/immutable/a.js', '/_app/version.json'], ['/favicon.png', '/tauri.svg', '/wasm/inkally_lib_bg.aaaaaaaaaaaa.wasm']);
+    expect(plan.immutable.sort()).toEqual(['/_app/immutable/a.js', '/wasm/inkally_lib_bg.aaaaaaaaaaaa.wasm']);
     expect(plan.shell.sort()).toEqual([APP_PAGE, '/_app/version.json', '/favicon.png'].sort());
   });
 

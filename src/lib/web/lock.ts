@@ -1,6 +1,6 @@
 /** The single-tab lock: only one page at a time may open the browser database (two would corrupt it). */
 
-export const LOCK_NAME = 'worldforge-database';
+export const LOCK_NAME = 'inkally-database';
 
 /** The part of `navigator.locks` used here (so tests can pass a fake). */
 export interface LockManagerLike {

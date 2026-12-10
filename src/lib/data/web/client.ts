@@ -32,13 +32,15 @@ export interface WebCoreClient {
   storage(): StorageInfo | null;
   /** The whole database as a SQLite file. */
   exportDb(): Promise<Uint8Array>;
+  /** TEMPORARY: the database the browser kept under the old name (WorldForge); empty when there is none. */
+  legacyDb(): Promise<Uint8Array>;
   /** Replaces the database with the contents of a backup file (validated and migrated first; rejects with a string). */
   restoreDb(bytes: Uint8Array): Promise<void>;
 }
 
 /** Why this browser cannot run the core, or null. (Whether Workers exist is checked where the Worker is created.) */
 export function unsupportedReason(): string | null {
-  if (typeof WebAssembly === 'undefined') return 'This browser does not support WebAssembly, which WorldForge needs. Please use a current version of Chrome, Edge, Firefox or Safari.';
+  if (typeof WebAssembly === 'undefined') return 'This browser does not support WebAssembly, which InkAlly needs. Please use a current version of Chrome, Edge, Firefox or Safari.';
   return null;
 }
 
@@ -72,7 +74,7 @@ export function createClient(makeWorker: () => WorkerLike, beforeInit: () => Pro
           worker?.terminate?.();
           worker = makeWorker();
         } catch (e) {
-          return fail(new BootError(`WorldForge could not start its background engine: ${e instanceof Error ? e.message : String(e)}`));
+          return fail(new BootError(`InkAlly could not start its background engine: ${e instanceof Error ? e.message : String(e)}`));
         }
         worker.onmessage = ({ data }) => {
           if (data.type === 'ready') {
@@ -103,7 +105,7 @@ export function createClient(makeWorker: () => WorkerLike, beforeInit: () => Pro
           }
         };
         worker.onerror = (ev) => {
-          const message = `WorldForge's background engine failed: ${ev.message ?? 'unknown error'}`;
+          const message = `InkAlly's background engine failed: ${ev.message ?? 'unknown error'}`;
           for (const q of pending.values()) q.reject(message);
           pending.clear();
           worker = null;
@@ -138,6 +140,7 @@ export function createClient(makeWorker: () => WorkerLike, beforeInit: () => Pro
     },
     storage: () => info,
     exportDb: () => send<Uint8Array>((id) => ({ msg: { type: 'export', id } })),
+    legacyDb: () => send<Uint8Array>((id) => ({ msg: { type: 'legacy', id } })),
     restoreDb(bytes) {
       const copy = bytes.slice().buffer as ArrayBuffer;
       return send<void>((id) => ({ msg: { type: 'restore', id, bytes: copy }, transfer: [copy] }));

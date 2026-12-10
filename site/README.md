@@ -1,4 +1,4 @@
-# WorldForge landing page
+# InkAlly landing page
 
 A static, single-page site: plain HTML and CSS, no JavaScript, no build step, no external fonts, scripts or trackers (it works offline). Colours and fonts come from the app's own Light and Dark themes, and the page follows the visitor's light or dark preference.
 
@@ -35,7 +35,7 @@ Every push to the production branch deploys, and other branches and pull request
 
 ## Editing the page
 
-- The "Open WorldForge in your browser" link in the Download section points at the placeholder `https://app.worldforge.example/`. **Replace it with the real address of the web app** (see WEB.md, Phase 6, for how it is hosted) before launching.
+- The "Open InkAlly in your browser" link in the Download section points at the placeholder `https://app.inkally.example/`. **Replace it with the real address of the web app** (see WEB.md, Phase 6, for how it is hosted) before launching.
 - Download links all point at `https://github.com/EdwardRees/Book-World-Builder/releases/latest`. Asset file names are deliberately not hard-coded.
 - Keep the claims in sync with the root `README.md` (Features, Platforms and installing, Known gaps) and `RELEASING.md` (the unsigned-build first-run steps).
 - Screenshots need `width` and `height` attributes in `index.html` that match the PNGs (the page uses them to avoid layout jumps).
