@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0
+
+WorldForge is now InkAlly. The bundle identifier is now `com.inkally.app`, so the app data folder is new and
+starts empty. The database file and backups are named `inkally.db` / `inkally`. A temporary "Bring over your
+WorldForge book" button on the backup page (desktop and browser) finds the old book, shows what it holds and
+replaces the current book with it, after a safety backup. The old data is only read. WorldForge backup zips are
+not accepted by InkAlly's restore. Nothing else changes in the editor.
+
 ## 2.0.0
 
 First release. Manuscript editor with a linked world-building database (entries, mentions, wiki, maps,
