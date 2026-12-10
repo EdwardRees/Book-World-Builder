@@ -57,6 +57,9 @@ pub struct ExportBook {
     pub cover_asset: Option<String>,
     /// The book's resolved style settings; set only for the 'book' layout.
     pub style: Option<style::ResolvedStyle>,
+    /// The book's paragraph layout default (`body.para_defaults`), for every layout: paragraph node attrs are stored
+    /// relative to it, so it applies wherever they do (unset top-level body paragraphs only).
+    pub para_default: Option<crate::import::ParaFormat>,
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +148,8 @@ fn load_book(conn: &Connection, book_id: &str, use_style: bool) -> DbResult<Expo
         .ok_or_else(|| DbError::NotFound(format!("book {book_id}")))?;
     let style = get_book_style(conn, book_id)?;
     let sb = style.get("scene_break");
+    let settings = get_style_settings(conn, book_id)?.settings;
+    let para_default = settings.body.para_defaults.clone().map(crate::import::ParaFormat::normalised).filter(|d| *d != Default::default());
     Ok(ExportBook {
         title,
         subtitle,
@@ -153,7 +158,8 @@ fn load_book(conn: &Connection, book_id: &str, use_style: bool) -> DbResult<Expo
         scene_break_style: sb.and_then(|s| s.get("style")).and_then(Value::as_str).unwrap_or("***").to_string(),
         scene_break_asset: sb.and_then(|s| s.get("asset_id")).and_then(Value::as_str).map(str::to_string),
         cover_asset,
-        style: if use_style { Some(style::resolve(&get_style_settings(conn, book_id)?.settings)) } else { None },
+        style: if use_style { Some(style::resolve(&settings)) } else { None },
+        para_default,
     })
 }
 

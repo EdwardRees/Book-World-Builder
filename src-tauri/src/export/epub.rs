@@ -184,9 +184,25 @@ struct Renderer<'a> {
     media_name: HashMap<String, String>,
     webp: usize,
     unreadable: usize,
+    /// How many containers (quote, letter, list) the current block sits in; 0 = top level of the chapter.
+    depth: u32,
+}
+
+/// ` style="..."` for a paragraph format, or nothing when no field is set. The CSS is built from numbers and the
+/// alignment whitelist only (`style::para_css`), so it needs no escaping.
+fn style_attr(f: &crate::import::ParaFormat) -> String {
+    let css = style::para_css(f);
+    if css.is_empty() { css } else { format!(" style=\"{css}\"") }
 }
 
 impl Renderer<'_> {
+    /// `blocks` one container deeper.
+    fn nested(&mut self, nodes: &[Value], out: &mut String) {
+        self.depth += 1;
+        self.blocks(nodes, out);
+        self.depth -= 1;
+    }
+
     fn blocks(&mut self, nodes: &[Value], out: &mut String) {
         for n in nodes {
             self.block(n, out);
@@ -196,7 +212,9 @@ impl Renderer<'_> {
     fn para(&self, n: &Value, out: &mut String) {
         let c = inline(children(n));
         if !c.is_empty() {
-            out.push_str(&format!("<p>{c}</p>"));
+            // The book default is for top-level body paragraphs only, as in the editor.
+            let default = if self.depth == 0 { self.book.para_default.as_ref() } else { None };
+            out.push_str(&format!("<p{}>{c}</p>", style_attr(&style::para_format(n, default))));
         }
     }
 
@@ -208,17 +226,17 @@ impl Renderer<'_> {
                 let tag = if n.pointer("/attrs/level").and_then(Value::as_u64).unwrap_or(2) >= 3 { "h3" } else { "h2" };
                 let c = inline(children(n));
                 if !c.is_empty() {
-                    out.push_str(&format!("<{tag}>{c}</{tag}>"));
+                    out.push_str(&format!("<{tag}{}>{c}</{tag}>", style_attr(&style::para_format(n, None))));
                 }
             }
             Some("blockquote") => {
                 out.push_str("<blockquote>");
-                self.blocks(children(n), out);
+                self.nested(children(n), out);
                 out.push_str("</blockquote>");
             }
             Some("letter") => {
                 out.push_str("<div class=\"letter\">");
-                self.blocks(children(n), out);
+                self.nested(children(n), out);
                 out.push_str("</div>");
             }
             Some("textThread") => self.text_thread(n, out),
@@ -278,7 +296,7 @@ impl Renderer<'_> {
             out.push_str("<li>");
             let kids = children(item);
             if kids.iter().any(|k| k.get("type").is_some()) {
-                self.blocks(kids, out);
+                self.nested(kids, out);
             }
             out.push_str("</li>");
         }
@@ -476,7 +494,7 @@ pub(super) fn book_title(book: &ExportBook) -> String {
 pub(super) fn assemble(book: &ExportBook, chapters: &[ExportChapter], images: &mut dyn ImageSource) -> DbResult<Package> {
     let fallback = style::resolve(&Default::default());
     let rs: &ResolvedStyle = book.style.as_ref().unwrap_or(&fallback);
-    let mut r = Renderer { book, style: rs, images, media: vec![], media_name: HashMap::new(), webp: 0, unreadable: 0 };
+    let mut r = Renderer { book, style: rs, images, media: vec![], media_name: HashMap::new(), webp: 0, unreadable: 0, depth: 0 };
     let mut pages: Vec<Page> = vec![];
     let push = |pages: &mut Vec<Page>, prefix: &str, kind: PageKind, title: String, toc: bool, body: String| {
         let n = pages.len() + 1;

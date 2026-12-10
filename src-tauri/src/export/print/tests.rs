@@ -36,6 +36,7 @@ fn book(st: StyleSettings) -> ExportBook {
         scene_break_style: "***".into(),
         scene_break_asset: None,
         cover_asset: None,
+        para_default: st.body.para_defaults.clone(),
         style: Some(style::resolve(&st)),
     }
 }
@@ -224,4 +225,24 @@ fn write_print_samples() {
         let d = make(st.clone(), &c, &o);
         std::fs::write(std::path::Path::new(&dir).join(format!("{name}.html")), d.html).unwrap();
     }
+}
+
+#[test]
+fn paragraph_formats_and_the_book_default_print_as_inline_css() {
+    let fp = |t: &str, a: Value| json!({"type":"paragraph","attrs":a,"content":[text(t)]});
+    let c = vec![ch("One", doc(vec![
+        fp("Justified.", json!({"indentFirst":36,"spaceAfter":12,"lineHeight":1.5,"align":"justify"})),
+        fp("Hanging.", json!({"indentFirst":-18,"indentLeft":36})),
+        json!({"type":"heading","attrs":{"level":2,"spaceBefore":24},"content":[text("Sec")]}),
+        p("Plain."),
+    ]))];
+    let h = make(StyleSettings::default(), &c, &PrintOptions::default()).html;
+    assert!(h.contains("<p style=\"text-indent: 36pt; margin-bottom: 12pt; line-height: 1.5; text-align: justify\">Justified.</p>"), "{h}");
+    assert!(h.contains("<p style=\"text-indent: -18pt; margin-left: 36pt\">Hanging.</p>"));
+    assert!(h.contains("<h2 style=\"margin-top: 24pt\">Sec</h2><p>Plain.</p>"));
+    let mut st = StyleSettings::default();
+    st.body.para_defaults = Some(crate::import::ParaFormat { line_height: Some(1.25), ..Default::default() });
+    let h = make(st, &c, &PrintOptions::default()).html;
+    assert!(h.contains("<p style=\"text-indent: -18pt; margin-left: 36pt; line-height: 1.25\">Hanging.</p>"));
+    assert!(h.contains("<h2 style=\"margin-top: 24pt\">Sec</h2><p style=\"line-height: 1.25\">Plain.</p>"), "the default skips headings");
 }

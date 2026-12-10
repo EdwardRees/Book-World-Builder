@@ -704,3 +704,179 @@ fn round_trip_keeps_numbered_lists_scene_breaks_images_and_notes() {
     let prev = preview_from_bytes("rt.docx", &bytes).unwrap();
     assert_rich_round_trip(&prev);
 }
+
+// ---- golden output: exports of books without paragraph formats must not change ----
+
+/// A book touching every block the exporters write, with no paragraph-format attrs (one paragraph carries all-null
+/// format keys, as older editor builds saved them) and no `para_defaults`, plus matter pages for the book layout.
+fn golden_book(f: &Fx) {
+    sample_book(f);
+    let msg = |side: &str, who: &str, body: Vec<Value>| json!({"type":"textMessage","attrs":{"side":side},"content":[
+        {"type":"textSender","content":[text(who)]}, {"type":"textBody","content":body}]});
+    let nulls = json!({"indentFirst":null,"indentLeft":null,"indentRight":null,"spaceBefore":null,"spaceAfter":null,"lineHeight":null,"align":null});
+    f.add("chapter", Some("3"), "Customs", doc(vec![
+        p(vec![text("Plain.")]),
+        json!({"type":"paragraph","attrs":nulls,"content":[text("Null attrs.")]}),
+        json!({"type":"heading","attrs":{"level":3,"indentFirst":null,"align":null},"content":[text("Small heading")]}),
+        json!({"type":"letter","content":[p(vec![text("Dear Mara,")]), p(vec![text("Come home.")])]}),
+        json!({"type":"textThread","content":[msg("left", "Mara", vec![text("On my way")]), msg("right", "Jonas", vec![text("Soon")])]}),
+        json!({"type":"codeBlock","content":[text("let x = 1;\nx")]}),
+        json!({"type":"paragraph"}),
+        p(vec![text("The end of customs.")]),
+    ]));
+    set_style(f, json!({"matter": {"dedication": {"include": true, "text": "For Mira"}, "epigraph": {"include": true, "text": "Words."},
+        "acknowledgements": {"include": true, "text": "Thanks."}}}));
+}
+
+/// The export parts compared by the golden test (no parts with timestamps).
+fn golden_parts(f: &Fx) -> Vec<(String, String)> {
+    let mut out = vec![];
+    let full = ExportOptions { title_page: true, toc: true, ..Default::default() };
+    for (tag, opts) in [("bare", bare()), ("book", ExportOptions { title_page: true, toc: true, ..book_opts() }), ("full", full)] {
+        let d = export_docx_bytes(&f.c, &f.data, &f.book_id, &opts).unwrap().bytes;
+        for n in ["word/document.xml", "word/styles.xml"] {
+            out.push((format!("docx-{tag}-{}", n.replace('/', "-")), part(&d, n).unwrap()));
+        }
+        let o = export_odt_bytes(&f.c, &f.data, &f.book_id, &opts).unwrap().bytes;
+        for n in ["content.xml", "styles.xml"] {
+            out.push((format!("odt-{tag}-{n}"), part(&o, n).unwrap()));
+        }
+    }
+    let e = export_epub_bytes(&f.c, &f.data, &f.book_id, &EpubOptions::default()).unwrap().bytes;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&e)).unwrap();
+    let mut names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().to_string()).collect();
+    names.retain(|n| n.ends_with(".xhtml") || n.ends_with(".css"));
+    names.sort();
+    for n in names {
+        out.push((format!("epub-{}", n.replace('/', "-")), part(&e, &n).unwrap()));
+    }
+    out.push(("print.html".into(), print_document(&f.c, &f.data, &f.book_id, &print::PrintOptions::default()).unwrap().html));
+    out
+}
+
+/// Byte-for-byte comparison with the output captured before paragraph formats were exported. Set
+/// `UPDATE_EXPORT_GOLDEN=1` to rewrite the files (only when an intended change to the output is made).
+#[test]
+fn exports_without_paragraph_formats_match_the_golden_output() {
+    let f = fx();
+    golden_book(&f);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/export/testdata/golden");
+    let update = std::env::var("UPDATE_EXPORT_GOLDEN").is_ok();
+    if update {
+        std::fs::create_dir_all(&dir).unwrap();
+    }
+    for (name, got) in golden_parts(&f) {
+        let path = dir.join(&name);
+        if update {
+            std::fs::write(&path, &got).unwrap();
+            continue;
+        }
+        let want = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing golden file {name}"));
+        assert!(got == want, "{name} differs from the golden output");
+    }
+}
+
+// ---- paragraph formats (indent, spacing, line height, alignment) ----
+
+fn fmt_p(t: &str, attrs: Value) -> Value {
+    json!({"type":"paragraph","attrs":attrs,"content":[text(t)]})
+}
+/// The `<w:pPr>` of the paragraph holding `needle`.
+fn ppr_of(d: &str, needle: &str) -> String {
+    let at = d.find(needle).unwrap_or_else(|| panic!("{needle} not in document"));
+    let start = d[..at].rfind("<w:p>").unwrap();
+    let p = &d[start..at];
+    match (p.find("<w:pPr>"), p.find("</w:pPr>")) {
+        (Some(a), Some(b)) => p[a + 7..b].to_string(),
+        _ => String::new(),
+    }
+}
+
+#[test]
+fn docx_writes_paragraph_formats_from_node_attrs() {
+    let f = fx();
+    f.add("chapter", Some("1"), "Formats", doc(vec![
+        fmt_p("Justified.", json!({"indentFirst":36,"spaceAfter":12,"lineHeight":1.5,"align":"justify"})),
+        fmt_p("Hanging.", json!({"indentFirst":-18,"indentLeft":36,"indentRight":9,"spaceBefore":6})),
+        fmt_p("Flush.", json!({"indentFirst":0})),
+        fmt_p("Nulls.", json!({"indentFirst":null,"align":null,"lineHeight":"2","spaceAfter":"12pt"})),
+        json!({"type":"heading","attrs":{"level":2,"align":"right","spaceBefore":3},"content":[text("Heading.")]}),
+        json!({"type":"blockquote","content":[fmt_p("Quoted.", json!({"align":"center"}))]}),
+    ]));
+    for opts in [bare(), book_opts()] {
+        let bytes = f.export(&opts);
+        parse_all_xml(&bytes);
+        let d = part(&bytes, "word/document.xml").unwrap();
+        assert_eq!(ppr_of(&d, "Justified."), r#"<w:pStyle w:val="BodyText"/><w:spacing w:after="240" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="720"/><w:jc w:val="both"/>"#);
+        assert_eq!(ppr_of(&d, "Hanging."), r#"<w:pStyle w:val="BodyText"/><w:spacing w:before="120"/><w:ind w:left="720" w:right="180" w:hanging="360"/>"#);
+        assert_eq!(ppr_of(&d, "Flush."), r#"<w:pStyle w:val="BodyText"/><w:ind w:firstLine="0"/>"#, "an explicit 0 beats the style's indent");
+        assert_eq!(ppr_of(&d, "Nulls."), r#"<w:pStyle w:val="BodyText"/>"#, "null and non-numeric values are absent");
+        assert_eq!(ppr_of(&d, "Heading."), r#"<w:pStyle w:val="Heading2"/><w:spacing w:before="60"/><w:jc w:val="right"/>"#);
+        assert_eq!(ppr_of(&d, "Quoted."), r#"<w:pStyle w:val="Quote"/><w:jc w:val="center"/>"#);
+    }
+}
+
+#[test]
+fn docx_book_default_applies_to_unset_top_level_body_paragraphs_only() {
+    let f = fx();
+    f.add("chapter", Some("1"), "Defaults", doc(vec![
+        p(vec![text("Plain.")]),
+        fmt_p("Own align.", json!({"align":"left","indentFirst":null})),
+        json!({"type":"heading","attrs":{"level":2},"content":[text("Heading.")]}),
+        json!({"type":"blockquote","content":[p(vec![text("Quoted.")])]}),
+        json!({"type":"bulletList","content":[{"type":"listItem","content":[p(vec![text("Item.")])]}]}),
+        json!({"type":"letter","content":[p(vec![text("Dear.")])]}),
+    ]));
+    set_style(&f, json!({"body": {"para_defaults": {"indentFirst": 18, "lineHeight": 1.2, "align": "justify"}}}));
+    for opts in [bare(), book_opts()] {
+        let d = part(&f.export(&opts), "word/document.xml").unwrap();
+        assert_eq!(ppr_of(&d, "Plain."), r#"<w:pStyle w:val="BodyText"/><w:spacing w:line="288" w:lineRule="auto"/><w:ind w:firstLine="360"/><w:jc w:val="both"/>"#);
+        assert_eq!(ppr_of(&d, "Own align."), r#"<w:pStyle w:val="BodyText"/><w:spacing w:line="288" w:lineRule="auto"/><w:ind w:firstLine="360"/><w:jc w:val="left"/>"#);
+        assert_eq!(ppr_of(&d, "Heading."), r#"<w:pStyle w:val="Heading2"/>"#, "headings keep their own look");
+        assert_eq!(ppr_of(&d, "Quoted."), r#"<w:pStyle w:val="Quote"/>"#);
+        assert!(ppr_of(&d, "Item.").starts_with(r#"<w:pStyle w:val="ListParagraph"/><w:numPr>"#) && !ppr_of(&d, "Item.").contains("w:ind"));
+        assert_eq!(ppr_of(&d, "Dear."), r#"<w:pStyle w:val="Letter"/>"#);
+    }
+}
+
+struct NoImages;
+impl ImageSource for NoImages {
+    fn image(&mut self, _: &str) -> Option<Rc<ImageData>> {
+        None
+    }
+}
+
+/// Import a .docx with indents and spacing, export it again, re-import: every paragraph's format survives.
+#[test]
+fn paragraph_formats_round_trip_through_docx() {
+    use crate::import::{doc, docx as import_docx, ParaFormat};
+    // Every field is set directly, so nothing falls back to the exported paragraph style on the way back.
+    let para = |t: &str, ind: &str, spacing: &str, jc: &str| {
+        format!(r#"<w:p><w:pPr><w:spacing {spacing}/><w:ind {ind}/><w:jc w:val="{jc}"/></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>"#)
+    };
+    let usual = (r#"w:left="0" w:right="0" w:firstLine="360""#, r#"w:before="0" w:after="0" w:line="276" w:lineRule="auto""#, "both");
+    let mut body = String::new();
+    for t in ["One body.", "Two body.", "Three body."] {
+        body.push_str(&para(t, usual.0, usual.1, usual.2));
+    }
+    body.push_str(&para("Hanging list-like.", r#"w:left="720" w:right="180" w:hanging="360""#, r#"w:before="120" w:after="240" w:line="360" w:lineRule="auto""#, "left"));
+    body.push_str(&para("Centred.", r#"w:left="0" w:right="0" w:firstLine="0""#, r#"w:before="240" w:after="240" w:line="240" w:lineRule="auto""#, "center"));
+    let src = import_docx::parse(std::io::Cursor::new(import_docx::tests::build_docx(&body, None))).unwrap();
+    let default = doc::body_default(&src.paras);
+    assert_eq!(default.indent_first, Some(18.0), "the common format becomes the book default");
+    let built = doc::build(&src.paras, &doc::BuildCtx { images: &[], notes: &[], comments: &[], heading_base: 1, blank_breaks: false, default: &default }, vec![]);
+    let book = ExportBook {
+        title: "T".into(), subtitle: None, author: None, language: "en".into(), scene_break_style: "***".into(), scene_break_asset: None,
+        cover_asset: None, style: None, para_default: Some(default.clone()),
+    };
+    let chapter = ExportChapter { id: "c".into(), kind: "chapter".into(), number_label: Some("1".into()), title: "One".into(), content: built.doc, notes: Value::Null };
+    let out = docx::build(&book, &[chapter], &bare(), &mut NoImages).unwrap().bytes;
+    let back = import_docx::parse(std::io::Cursor::new(out)).unwrap();
+    let fmt_of = |paras: &[crate::import::Para], t: &str| -> ParaFormat {
+        paras.iter().find(|p| p.text() == t).unwrap_or_else(|| panic!("{t} missing")).fmt.clone().normalised()
+    };
+    for t in ["One body.", "Two body.", "Three body.", "Hanging list-like.", "Centred."] {
+        assert_eq!(fmt_of(&back.paras, t), fmt_of(&src.paras, t), "{t}");
+    }
+    assert_eq!(fmt_of(&back.paras, "Hanging list-like.").indent_first, Some(-18.0));
+}

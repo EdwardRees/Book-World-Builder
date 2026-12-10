@@ -2,6 +2,7 @@
 //! DOCX today, EPUB and print PDF later. No XML, CSS or database access here; converters turn these numbers
 //! into their own units. Also holds the chapter-heading text rule, so all formats number chapters alike.
 use crate::commands::book_styles::{StyleSettings, FONTS};
+use crate::import::ParaFormat;
 
 /// First-line indent for "indent" paragraphs, in ems.
 pub const INDENT_EM: f64 = 1.5;
@@ -161,6 +162,79 @@ pub fn resolve(s: &StyleSettings) -> ResolvedStyle {
         .flatten()
         .collect(),
     }
+}
+
+// ---- paragraph formats ----
+//
+// Paragraph and heading nodes may carry `indentFirst`, `indentLeft`, `indentRight`, `spaceBefore`, `spaceAfter` (points),
+// `lineHeight` (a multiplier) and `align` (left | center | right | justify). Exporters write only the fields that are
+// set, so anything unset falls through to the exporter's own paragraph style (the book style or the layout preset).
+
+/// A node's own paragraph format. Only numbers (and a whitelisted alignment) are read, then rounded and clamped like
+/// the importer's values; null, strings and other types count as absent. Exporters build markup from these numbers only.
+pub fn fmt_from_node(n: &serde_json::Value) -> ParaFormat {
+    let attrs = n.get("attrs");
+    let num = |k: &str| attrs.and_then(|a| a.get(k)).and_then(serde_json::Value::as_f64);
+    ParaFormat {
+        indent_first: num("indentFirst"),
+        indent_left: num("indentLeft"),
+        indent_right: num("indentRight"),
+        space_before: num("spaceBefore"),
+        space_after: num("spaceAfter"),
+        line_height: num("lineHeight"),
+        align: attrs.and_then(|a| a.get("align")).and_then(serde_json::Value::as_str).map(str::to_string),
+    }
+    .normalised()
+}
+
+/// The format to write for a node: its own values over `default`. Pass the book default (`ExportBook::para_default`)
+/// only for top-level body paragraphs, as the editor does; headings, list items, quotes, letters and messages keep
+/// their own look apart from explicit attrs. Nodes other than paragraphs and headings have no format.
+pub fn para_format(n: &serde_json::Value, default: Option<&ParaFormat>) -> ParaFormat {
+    if !matches!(n.get("type").and_then(serde_json::Value::as_str), Some("paragraph") | Some("heading")) {
+        return ParaFormat::default();
+    }
+    let own = fmt_from_node(n);
+    match default {
+        Some(d) => own.merged_over(&d.clone().normalised()),
+        None => own,
+    }
+}
+
+/// A number for markup: at most three decimals, no trailing zeros, never "-0".
+pub fn fmt_num(v: f64) -> String {
+    let s = format!("{:.3}", v + 0.0);
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".to_string() } else { s.to_string() }
+}
+
+/// The alignment as CSS / ODF `text-align` (from the whitelist only).
+pub fn align_keyword(a: &str) -> Option<&'static str> {
+    match a {
+        "left" => Some("left"),
+        "center" => Some("center"),
+        "right" => Some("right"),
+        "justify" => Some("justify"),
+        _ => None,
+    }
+}
+
+/// Inline CSS for a format, in the editor's order and units (pt, unitless line height); "" when nothing is set.
+pub fn para_css(f: &ParaFormat) -> String {
+    let pt = |prop: &str, v: Option<f64>| v.map(|v| format!("{prop}: {}pt", fmt_num(v)));
+    [
+        pt("text-indent", f.indent_first),
+        pt("margin-left", f.indent_left),
+        pt("margin-right", f.indent_right),
+        pt("margin-top", f.space_before),
+        pt("margin-bottom", f.space_after),
+        f.line_height.map(|v| format!("line-height: {}", fmt_num(v))),
+        f.align.as_deref().and_then(align_keyword).map(|a| format!("text-align: {a}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("; ")
 }
 
 // ---- chapter numbers ----
@@ -386,5 +460,37 @@ mod tests {
         assert_eq!(k, [MatterKind::Copyright, MatterKind::Dedication, MatterKind::Epigraph]);
         let k: Vec<_> = r.back.iter().map(|p| p.kind).collect();
         assert_eq!(k, [MatterKind::Acknowledgements, MatterKind::AboutAuthor]);
+    }
+
+    #[test]
+    fn node_formats_are_typed_clamped_and_null_means_absent() {
+        use crate::import::ParaFormat;
+        use serde_json::json;
+        let n = |a: serde_json::Value| json!({"type": "paragraph", "attrs": a});
+        assert_eq!(
+            fmt_from_node(&n(json!({"indentFirst": 36, "spaceAfter": 12.2, "lineHeight": 1.52, "align": "justify", "level": 2}))),
+            ParaFormat { indent_first: Some(36.0), space_after: Some(12.0), line_height: Some(1.5), align: Some("justify".into()), ..Default::default() }
+        );
+        let junk = json!({"indentFirst": null, "indentLeft": "12pt", "indentRight": true, "spaceBefore": [1], "spaceAfter": {"a": 1}, "lineHeight": null, "align": "middle"});
+        assert_eq!(fmt_from_node(&n(junk)), ParaFormat::default());
+        assert_eq!(fmt_from_node(&json!({"type": "paragraph"})), ParaFormat::default());
+        assert_eq!(fmt_from_node(&n(json!({"indentFirst": -9999, "spaceBefore": 9999, "indentLeft": -5, "lineHeight": 0}))),
+            ParaFormat { indent_first: Some(-360.0), space_before: Some(720.0), indent_left: Some(0.0), line_height: Some(0.5), ..Default::default() });
+        let fmt = ParaFormat { indent_first: Some(-18.0), indent_left: Some(36.0), line_height: Some(1.25), align: Some("center".into()), ..Default::default() };
+        assert_eq!(para_css(&fmt), "text-indent: -18pt; margin-left: 36pt; line-height: 1.25; text-align: center");
+        assert_eq!(para_css(&ParaFormat { indent_first: Some(-0.0), ..Default::default() }), "text-indent: 0pt");
+        assert_eq!(para_css(&ParaFormat::default()), "");
+    }
+
+    #[test]
+    fn effective_format_merges_the_book_default_only_where_asked() {
+        use crate::import::ParaFormat;
+        use serde_json::json;
+        let default = ParaFormat { indent_first: Some(18.0), align: Some("justify".into()), ..Default::default() };
+        let p = json!({"type": "paragraph", "attrs": {"indentFirst": 0, "align": null}});
+        assert_eq!(para_format(&p, Some(&default)), ParaFormat { indent_first: Some(0.0), align: Some("justify".into()), ..Default::default() });
+        assert_eq!(para_format(&p, None), ParaFormat { indent_first: Some(0.0), ..Default::default() });
+        let other = json!({"type": "textBody", "attrs": {"indentFirst": 10}});
+        assert_eq!(para_format(&other, Some(&default)), ParaFormat::default(), "only paragraphs and headings carry formats");
     }
 }

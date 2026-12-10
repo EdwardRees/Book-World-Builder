@@ -40,6 +40,7 @@ fn book(style: Option<StyleSettings>) -> ExportBook {
         scene_break_style: "***".into(),
         scene_break_asset: None,
         cover_asset: None,
+        para_default: style.as_ref().and_then(|s| s.body.para_defaults.clone()),
         style: Some(style::resolve(&style.unwrap_or_default())),
     }
 }
@@ -591,4 +592,56 @@ fn the_xml_check_rejects_html_entities() {
 #[should_panic]
 fn the_xml_check_rejects_a_bare_ampersand() {
     parse("<a>Tom & Jerry</a>");
+}
+
+fn fmt_p(t: &str, attrs: Value) -> Value {
+    json!({"type":"paragraph","attrs":attrs,"content":[text(t)]})
+}
+
+#[test]
+fn paragraph_formats_become_inline_css() {
+    let c = vec![ch("chapter", Some("1"), "T", doc(vec![
+        json!({"type":"heading","attrs":{"level":2},"content":[text("Sec")]}),
+        fmt_p("Justified.", json!({"indentFirst":36,"spaceAfter":12,"lineHeight":1.5,"align":"justify"})),
+        fmt_p("Hanging.", json!({"indentFirst":-18,"indentLeft":36,"indentRight":9.5,"spaceBefore":6})),
+        fmt_p("Nulls.", json!({"indentFirst":null,"align":"middle","lineHeight":"2","spaceAfter":"1;color:red"})),
+        json!({"type":"heading","attrs":{"level":3,"align":"right","indentFirst":null},"content":[text("Sub")]}),
+        json!({"type":"blockquote","content":[fmt_p("Quoted.", json!({"align":"center"}))]}),
+    ]))];
+    let x = part(&make(&book(None), &c), "OEBPS/text/chapter002.xhtml");
+    parse(&x);
+    for needle in [
+        "<h2>Sec</h2><p style=\"text-indent: 36pt; margin-bottom: 12pt; line-height: 1.5; text-align: justify\">Justified.</p>",
+        "<p style=\"text-indent: -18pt; margin-left: 36pt; margin-right: 9.5pt; margin-top: 6pt\">Hanging.</p>",
+        "<p>Nulls.</p>",
+        "<h3 style=\"text-align: right\">Sub</h3>",
+        "<blockquote><p style=\"text-align: center\">Quoted.</p></blockquote>",
+    ] {
+        assert!(x.contains(needle), "missing {needle} in {x}");
+    }
+}
+
+#[test]
+fn book_default_applies_inline_to_unset_top_level_body_paragraphs_only() {
+    let mut st = StyleSettings::default();
+    st.body.para_defaults = Some(crate::import::ParaFormat { indent_first: Some(18.0), align: Some("justify".into()), ..Default::default() });
+    let c = vec![ch("chapter", Some("1"), "T", doc(vec![
+        p(vec![text("Plain.")]),
+        fmt_p("Flush.", json!({"indentFirst":0})),
+        json!({"type":"heading","attrs":{"level":2},"content":[text("Sec")]}),
+        json!({"type":"blockquote","content":[p(vec![text("Quoted.")])]}),
+        json!({"type":"bulletList","content":[{"type":"listItem","content":[p(vec![text("Item.")])]}]}),
+        json!({"type":"letter","content":[p(vec![text("Dear.")])]}),
+    ]))];
+    let x = part(&make(&book(Some(st)), &c), "OEBPS/text/chapter002.xhtml");
+    for needle in [
+        "<p style=\"text-indent: 18pt; text-align: justify\">Plain.</p>",
+        "<p style=\"text-indent: 0pt; text-align: justify\">Flush.</p>",
+        "<h2>Sec</h2>",
+        "<blockquote><p>Quoted.</p></blockquote>",
+        "<li><p>Item.</p></li>",
+        "<div class=\"letter\"><p>Dear.</p></div>",
+    ] {
+        assert!(x.contains(needle), "missing {needle} in {x}");
+    }
 }
