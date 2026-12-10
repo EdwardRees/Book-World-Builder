@@ -345,8 +345,47 @@ fn labelled_tocs(paras: &[Para]) -> Vec<(usize, usize)> {
     out
 }
 
+/// When blank paragraphs are spacing rather than scene breaks, each run of them between two body
+/// paragraphs is folded into the previous paragraph's space after (one line per blank: the blank's size,
+/// else the body size, times its line height, else 1.2; 12pt when no size is known), so the gap survives
+/// the blanks being dropped. Leading and trailing blanks are not folded. Nothing is removed here.
+fn fold_blank_spacing(paras: &[Para]) -> Vec<Para> {
+    let mut out = paras.to_vec();
+    if blank_lines_are_breaks(paras) {
+        return out;
+    }
+    let body = |p: &Para| matches!(p.kind, ParaKind::Normal) && !p.is_blank() && !p.is_break();
+    let body_pt = body_size(paras).map(|hp| f64::from(hp) / 2.0);
+    let mut i = 0;
+    while i < paras.len() {
+        if !paras[i].is_blank() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < paras.len() && paras[i].is_blank() {
+            i += 1;
+        }
+        if start == 0 || i == paras.len() || !body(&paras[start - 1]) || !body(&paras[i]) {
+            continue;
+        }
+        let gap: f64 = paras[start..i]
+            .iter()
+            .map(|b| match b.size_hp().map(|hp| f64::from(hp) / 2.0).or(body_pt) {
+                Some(pt) => pt * b.fmt.line_height.unwrap_or(1.2),
+                None => 12.0,
+            })
+            .sum();
+        let prev = &mut out[start - 1].fmt;
+        prev.space_after = Some(prev.space_after.unwrap_or(0.0) + gap);
+        *prev = std::mem::take(prev).normalised();
+    }
+    out
+}
+
 pub fn detect(parsed: &Parsed) -> Detected {
-    let paras = &parsed.paras;
+    let folded = fold_blank_spacing(&parsed.paras);
+    let paras = &folded;
     let n = paras.len();
     let body = body_size(paras);
     let tocs = labelled_tocs(paras);
@@ -846,6 +885,59 @@ mod tests {
         assert_eq!(d.chapters.len(), 1);
         assert!(d.chapters[0].needs_review && d.chapters[0].confidence == 0.0);
         assert!(d.chapters[0].reason.contains("No chapter headings"));
+    }
+
+    #[test]
+    fn blank_line_spacing_becomes_space_after() {
+        let body = |t: &str| {
+            let mut p = para(ParaKind::Normal, t);
+            p.style_size_hp = Some(24); // 12pt
+            p.fmt = ParaFormat { space_after: Some(0.0), ..Default::default() };
+            p
+        };
+        let blank = || Para::new(ParaKind::Normal);
+        let paras = vec![
+            blank(), // leading: not folded
+            body("One."), blank(),
+            body("Two."), blank(),
+            body("Three."), blank(), blank(),
+            body("Four."), blank(),
+            body("Five."), blank(),
+            body("Six."),
+            blank(), // trailing: not folded
+        ];
+        let d = detect(&parsed(paras));
+        // one 12pt line at the 1.2 default line height per blank
+        assert_eq!(d.para_default, Some(ParaFormat { space_after: Some(14.5), ..Default::default() }));
+        let c = d.chapters[0].content["content"].as_array().unwrap();
+        let types: Vec<&str> = c.iter().map(|n| n["type"].as_str().unwrap()).collect();
+        assert_eq!(types, ["paragraph"; 6], "the blank paragraphs are still removed");
+        let after: Vec<Value> = c.iter().map(|n| n["attrs"]["spaceAfter"].clone()).collect();
+        let j = |v: f64| serde_json::json!(v);
+        assert_eq!(after, [Value::Null, Value::Null, j(29.0), Value::Null, Value::Null, j(0.0)]);
+
+        // a blank with its own size and line height counts that line
+        let mut tall = blank();
+        tall.style_size_hp = Some(20);
+        tall.fmt.line_height = Some(2.0);
+        let d = detect(&parsed(vec![body("A."), tall, body("B."), blank(), body("C.")]));
+        let c = d.chapters[0].content["content"].as_array().unwrap();
+        let after: Vec<Value> = c.iter().map(|n| n["attrs"]["spaceAfter"].clone()).collect();
+        assert_eq!(after, [j(20.0), j(14.5), j(0.0)], "10pt double spaced, then a body-size line");
+        let unknown = |mut p: Para| { p.style_size_hp = None; p };
+        let d = detect(&parsed(vec![unknown(body("A.")), blank(), unknown(body("B.")), blank(), unknown(body("C."))]));
+        assert_eq!(d.para_default.and_then(|f| f.space_after), Some(12.0), "12pt per blank when the size is unknown");
+    }
+
+    #[test]
+    fn blank_lines_used_as_scene_breaks_are_not_folded() {
+        let mut paras: Vec<Para> = (0..30).map(|i| para(ParaKind::Normal, &format!("Body {i}."))).collect();
+        paras.insert(15, Para::new(ParaKind::Normal));
+        let d = detect(&parsed(paras));
+        let c = d.chapters[0].content["content"].as_array().unwrap();
+        assert_eq!(c.iter().filter(|n| n["type"] == "sceneBreak").count(), 1);
+        assert!(c.iter().all(|n| n.get("attrs").is_none() || n["type"] == "sceneBreak"), "no space after added");
+        assert_eq!(d.para_default, None);
     }
 
     #[test]
