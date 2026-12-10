@@ -140,20 +140,31 @@ fn twips(e: &quick_xml::events::BytesStart, name: &str) -> Option<f64> {
 fn read_ppr_fmt(name: &str, e: &quick_xml::events::BytesStart, f: &mut ParaFormat) {
     match name {
         "ind" => {
-            f.indent_first = twips(e, "firstLine");
+            if let Some(v) = twips(e, "firstLine") {
+                f.indent_first = Some(v);
+            }
             if let Some(h) = twips(e, "hanging") {
                 f.indent_first = Some(-h);
             }
-            f.indent_left = twips(e, "left").or_else(|| twips(e, "start"));
-            f.indent_right = twips(e, "right").or_else(|| twips(e, "end"));
+            if let Some(v) = twips(e, "left").or_else(|| twips(e, "start")) {
+                f.indent_left = Some(v);
+            }
+            if let Some(v) = twips(e, "right").or_else(|| twips(e, "end")) {
+                f.indent_right = Some(v);
+            }
         }
         "spacing" => {
-            f.space_before = twips(e, "before");
-            f.space_after = twips(e, "after");
-            f.line_height = match attr(e, "lineRule").as_deref() {
-                None | Some("auto") => attr(e, "line").and_then(|v| v.trim().parse::<f64>().ok()).map(|v| v / 240.0),
-                _ => None,
-            };
+            if let Some(v) = twips(e, "before") {
+                f.space_before = Some(v);
+            }
+            if let Some(v) = twips(e, "after") {
+                f.space_after = Some(v);
+            }
+            if matches!(attr(e, "lineRule").as_deref(), None | Some("auto")) {
+                if let Some(v) = attr(e, "line").and_then(|v| v.trim().parse::<f64>().ok()) {
+                    f.line_height = Some(v / 240.0);
+                }
+            }
         }
         "jc" => {
             f.align = match attr(e, "val").as_deref() {
@@ -173,6 +184,7 @@ fn parse_styles(xml: &str) -> Styles {
     let mut rd = Reader::from_str(xml);
     let mut cur: Option<StyleInfo> = None;
     let (mut in_ppr, mut in_rpr, mut in_numpr) = (false, false, false);
+    let mut in_change = false;
     let mut num_id: Option<String> = None;
     let mut ilvl: u8 = 0;
     loop {
@@ -196,9 +208,10 @@ fn parse_styles(xml: &str) -> Styles {
                             c.based_on = attr(e, "val");
                         }
                     }
+                    "pPrChange" => in_change = !empty,
                     "pPr" => in_ppr = !empty,
                     "rPr" => in_rpr = !empty,
-                    n @ ("ind" | "spacing") if in_ppr => match cur.as_mut() {
+                    n @ ("ind" | "spacing") if in_ppr && !in_change => match cur.as_mut() {
                         Some(c) => read_ppr_fmt(n, e, &mut c.fmt),
                         None => read_ppr_fmt(n, e, &mut st.doc_default),
                     },
@@ -209,7 +222,7 @@ fn parse_styles(xml: &str) -> Styles {
                     }
                     "ilvl" if in_numpr => ilvl = attr(e, "val").and_then(|v| v.parse().ok()).unwrap_or(0),
                     "numId" if in_numpr => num_id = attr(e, "val"),
-                    "jc" if in_ppr => {
+                    "jc" if in_ppr && !in_change => {
                         match cur.as_mut() {
                             Some(c) => read_ppr_fmt("jc", e, &mut c.fmt),
                             None => read_ppr_fmt("jc", e, &mut st.doc_default),
@@ -242,6 +255,7 @@ fn parse_styles(xml: &str) -> Styles {
                         st.map.insert(c.id.clone(), c);
                     }
                 }
+                "pPrChange" => in_change = false,
                 "pPr" => in_ppr = false,
                 "rPr" => in_rpr = false,
                 "numPr" => {
@@ -402,6 +416,7 @@ struct PState {
     num: Option<(String, u8)>,
     direct_center: Option<bool>,
     direct_fmt: ParaFormat,
+    in_ppr_change: bool,
     in_ppr: bool,
     in_numpr: bool,
     in_sectpr: bool,
@@ -481,7 +496,7 @@ fn is_toc_style(id: &str) -> bool {
 
 fn new_pstate() -> PState {
     PState {
-        para: Para::new(ParaKind::Normal), style_id: None, num: None, direct_center: None, direct_fmt: ParaFormat::default(),
+        para: Para::new(ParaKind::Normal), style_id: None, num: None, direct_center: None, direct_fmt: ParaFormat::default(), in_ppr_change: false,
         in_ppr: false, in_numpr: false, in_sectpr: false, in_run: false, in_rpr: false, in_t: false,
         fmt: Run::default(), draw: None,
     }
@@ -574,6 +589,7 @@ fn run_part<R: Read + Seek>(xml: &str, env: &mut Env<R>) -> DbResult<PartOut> {
                     _ => {
                         let Some(s) = stack.last_mut() else { continue };
                         match name {
+                            "pPrChange" => s.in_ppr_change = !is_empty,
                             "pPr" => s.in_ppr = !is_empty,
                             "pStyle" if s.in_ppr => s.style_id = attr(e, "val"),
                             "numPr" if s.in_ppr => s.in_numpr = !is_empty,
@@ -586,8 +602,8 @@ fn run_part<R: Read + Seek>(xml: &str, env: &mut Env<R>) -> DbResult<PartOut> {
                                 let lvl = s.num.take().map(|n| n.1).unwrap_or(0);
                                 s.num = Some((id, lvl));
                             }
-                            n @ ("ind" | "spacing") if s.in_ppr => read_ppr_fmt(n, e, &mut s.direct_fmt),
-                            "jc" if s.in_ppr => {
+                            n @ ("ind" | "spacing") if s.in_ppr && !s.in_ppr_change => read_ppr_fmt(n, e, &mut s.direct_fmt),
+                            "jc" if s.in_ppr && !s.in_ppr_change => {
                                 s.direct_center = Some(matches!(attr(e, "val").as_deref(), Some("center") | Some("centre")));
                                 read_ppr_fmt("jc", e, &mut s.direct_fmt);
                             }
@@ -730,6 +746,11 @@ fn run_part<R: Read + Seek>(xml: &str, env: &mut Env<R>) -> DbResult<PartOut> {
                                 first_row = false;
                             }
                             out.paras.push(p);
+                        }
+                    }
+                    "pPrChange" => {
+                        if let Some(s) = stack.last_mut() {
+                            s.in_ppr_change = false;
                         }
                     }
                     "pPr" => {
@@ -1099,5 +1120,25 @@ pub(crate) mod tests {
         let f = fmt_of(body, None);
         assert_eq!(f.indent_left, Some(720.0));
         assert_eq!(f.space_after, None);
+    }
+
+    #[test]
+    fn tracked_ppr_change_formatting_is_ignored() {
+        let body = r#"<w:p><w:pPr><w:ind w:left="720"/><w:jc w:val="right"/><w:pPrChange w:id="1"><w:pPr><w:ind w:left="0"/><w:spacing w:after="999"/><w:jc w:val="center"/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#;
+        let parsed = parse(std::io::Cursor::new(build_docx(body, None))).unwrap();
+        let f = &parsed.paras[0].fmt;
+        assert_eq!(f.indent_left, Some(36.0));
+        assert_eq!(f.space_after, None);
+        assert_eq!(f.align.as_deref(), Some("right"));
+        assert!(!parsed.paras[0].centered);
+        let styles = r#"<w:style w:styleId="S"><w:name w:val="S"/><w:pPr><w:ind w:left="720"/><w:pPrChange w:id="2"><w:pPr><w:ind w:left="0"/></w:pPr></w:pPrChange></w:pPr></w:style>"#;
+        assert_eq!(fmt_of(&p(Some("S"), "x"), Some(styles)).indent_left, Some(36.0));
+    }
+
+    #[test]
+    fn partial_ind_elements_do_not_clear_earlier_values() {
+        let body = r#"<w:p><w:pPr><w:ind w:left="720"/><w:ind w:firstLine="360"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#;
+        let f = fmt_of(body, None);
+        assert_eq!((f.indent_left, f.indent_first), (Some(36.0), Some(18.0)));
     }
 }
