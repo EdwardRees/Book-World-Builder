@@ -65,23 +65,25 @@ describe('ParagraphFormat control', () => {
     type(field('First-line indent'), '-9999');
     expect(attrs().indentFirst).toBe(-360);
   });
-  it('keeps the popover open and focus in the field after an edit', () => {
+  it('keeps the popover open and focus in the field after an edit', async () => {
     show();
     openIt();
     const f = field('First-line indent');
     f.focus();
     type(f, '12');
     expect(attrs().indentFirst).toBe(12);
-    expect(editor!.view.hasFocus()).toBe(false); // jsdom reports no relatedTarget on focusout, so check the cause
+    await new Promise((r) => requestAnimationFrame(() => r(null))); // tiptap's focus() runs in a frame
     expect(document.querySelector('.panel')).not.toBeNull();
-    expect(document.querySelector('.panel')!.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(f);
   });
-  it('a non-finite value resets the field and does not change the paragraph', () => {
-    show({ indentFirst: 18 });
+  it('junk the browser reports as empty clears the field and never sends a non-finite number', () => {
+    show({ indentFirst: 18, spaceAfter: 6 });
     openIt();
-    type(field('First-line indent'), '1e999');
-    expect(attrs().indentFirst).toBe(18);
-    expect(field('First-line indent').value).toBe('18');
+    const f = field('First-line indent');
+    expect(f.type).toBe('number');
+    type(f, '1e999'); // jsdom's number sanitising turns this into ''
+    expect(attrs().indentFirst).toBeNull();
+    expect(attrs().spaceAfter).toBe(6);
   });
   it('editing one field on several paragraphs leaves their other attrs alone', () => {
     showMany([{ spaceAfter: 0 }, { spaceAfter: 12, indentFirst: 9 }, { spaceAfter: 24 }]);

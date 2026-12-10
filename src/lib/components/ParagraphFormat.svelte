@@ -19,11 +19,11 @@
 
   type NumKey = Exclude<keyof ParaFormat, 'align'>;
   const FIELDS: { key: NumKey; label: string; min: number; max: number; step: number; unit: string; fallback: number | null; hint?: string }[] = [
-    { key: 'indentFirst', label: 'First-line indent', min: -360, max: 720, step: 1, unit: 'pt', fallback: 0 },
-    { key: 'indentLeft', label: 'Left indent', min: 0, max: 720, step: 1, unit: 'pt', fallback: 0 },
-    { key: 'indentRight', label: 'Right indent', min: 0, max: 720, step: 1, unit: 'pt', fallback: 0 },
-    { key: 'spaceBefore', label: 'Space before', min: 0, max: 720, step: 1, unit: 'pt', fallback: 0 },
-    { key: 'spaceAfter', label: 'Space after', min: 0, max: 720, step: 1, unit: 'pt', fallback: null, hint: 'default' },
+    { key: 'indentFirst', label: 'First-line indent', min: -360, max: 720, step: 0.5, unit: 'pt', fallback: 0 },
+    { key: 'indentLeft', label: 'Left indent', min: 0, max: 720, step: 0.5, unit: 'pt', fallback: 0 },
+    { key: 'indentRight', label: 'Right indent', min: 0, max: 720, step: 0.5, unit: 'pt', fallback: 0 },
+    { key: 'spaceBefore', label: 'Space before', min: 0, max: 720, step: 0.5, unit: 'pt', fallback: 0 },
+    { key: 'spaceAfter', label: 'Space after', min: 0, max: 720, step: 0.5, unit: 'pt', fallback: null, hint: 'default' },
     { key: 'lineHeight', label: 'Line height', min: 0.5, max: 10, step: 0.05, unit: '×', fallback: null, hint: 'inherit' }
   ];
 
@@ -65,13 +65,9 @@
   function commit(f: (typeof FIELDS)[number], el: HTMLInputElement) {
     if (!hasBlock) return;
     const raw = el.value.trim();
-    const revert = () => {
-      const s = shown(f.key);
-      el.value = s.mixed ? '' : String(s.value ?? f.fallback ?? '');
-    };
-    if (raw === '') { patch({ [f.key]: null }); return; }
-    const n = Number(raw);
-    if (!Number.isFinite(n)) { revert(); return; }
+    // empty (including what a browser reports for junk such as "1e999") clears the field
+    const n = raw === '' ? NaN : Number(raw);
+    if (!Number.isFinite(n)) { patch({ [f.key]: null }); return; }
     const v = Math.min(f.max, Math.max(f.min, n));
     el.value = String(v); // show the clamped value even if the state is unchanged
     patch({ [f.key]: v });
@@ -102,7 +98,7 @@
       {#each FIELDS as f (f.key)}
         {@const s = shown(f.key)}
         <label>{f.label}{f.unit === 'pt' ? ' (pt)' : ''}
-          <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" disabled={!hasBlock}
+          <input type="number" min={f.min} max={f.max} step={f.step} disabled={!hasBlock}
                  value={s.mixed ? '' : (s.value ?? f.fallback ?? '')} placeholder={s.mixed ? 'mixed' : (f.hint ?? '')}
                  onchange={(e) => commit(f, e.currentTarget)} />
         </label>
