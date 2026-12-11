@@ -232,7 +232,7 @@
   }
 
   // The whole graph on first show, and on the Fit button.
-    const fitGraph = (size: Size): View =>
+  const fitGraph = (size: Size): View =>
     fitRect(pointsBounds(simNodes.map((n) => ({ x: n.x, y: n.y })), 44), size, 24, 1.5);
   $effect(() => {
     if (canvas && simNodes.length && !fitted) { fitted = true; void tick().then(() => canvas?.fitAll()); }

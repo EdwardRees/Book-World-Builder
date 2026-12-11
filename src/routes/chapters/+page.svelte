@@ -87,7 +87,6 @@
   const counts = $derived(statusCounts(rows));
   const total = $derived(totalWords(rows));
   const maxWords = $derived(Math.max(0, ...rows.map((r) => r.word_count)));
-  const filtered = $derived(settings.chaptersStatus !== 'all' || settings.chaptersPov !== 'all');
   const n = (x: number) => x.toLocaleString();
   const label = (r: ChapterOverview) => chapterLabel(r);
 

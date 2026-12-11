@@ -58,6 +58,8 @@ beforeEach(() => {
   st().homeView = 'shelf';
   st().setHomeView.mockClear();
   goto.mockClear();
+  (m.manuscript as { book: unknown }).book = { book_id: 'b1', title: 'Book 1', world_id: 'w' };
+  (m.manuscript as { ready: boolean }).ready = true;
   m.manuscript.switchBook.mockClear();
   m.manuscript.createBook.mockClear();
 });
@@ -112,6 +114,13 @@ describe('bookshelf home', () => {
     expect(m.manuscript.createBook).toHaveBeenCalledWith('Fourth', null, null);
     expect(m.manuscript.switchBook).toHaveBeenCalledWith('b9');
   });
+  it('opening Manage directly does not take focus; only the + action puts the cursor in the title field', async () => {
+    st().homeView = 'manage';
+    await show();
+    const title = document.querySelector<HTMLInputElement>('#new-book-title')!;
+    expect(title).not.toBeNull();
+    expect(document.activeElement).not.toBe(title);
+  });
   it('after +, picking Shelf returns to the shelf and saves that choice', async () => {
     await show();
     document.querySelector<HTMLButtonElement>('button.add')!.click();
@@ -123,12 +132,10 @@ describe('bookshelf home', () => {
     expect(document.querySelector('form.create')).toBeNull();
   });
   it('shows no shelf (so no +) until the active book is known', async () => {
-    const saved = m.manuscript.book;
     (m.manuscript as { book: unknown }).book = null;
     await show();
     expect(document.querySelector('ul.books')).toBeNull();
     expect(document.querySelector('button.add')).toBeNull();
-    (m.manuscript as { book: unknown }).book = saved;
   });
   it('after +, picking the already-checked Manage saves it as the launch view', async () => {
     await show();
@@ -141,24 +148,19 @@ describe('bookshelf home', () => {
     expect(st().setHomeView).toHaveBeenCalledWith('manage');
   });
   it('shows neither Manage nor the shelf while the manuscript is not ready, even with settings loaded', async () => {
-    const saved = m.manuscript.book;
     (m.manuscript as { book: unknown }).book = null;
     (m.manuscript as { ready: boolean }).ready = false;
     await show();
     expect(document.querySelector('form.create')).toBeNull();
     expect(document.querySelector('ul.books')).toBeNull();
     expect(document.querySelector('h1')!.textContent).toBe('Loading…');
-    (m.manuscript as { book: unknown }).book = saved;
-    (m.manuscript as { ready: boolean }).ready = true;
   });
   it('shows Manage, not a dead end, when settings have loaded and no book is active', async () => {
-    const saved = m.manuscript.book;
     (m.manuscript as { book: unknown }).book = null;
     await show();
     expect(document.querySelector('form.create')).not.toBeNull();
     expect(document.querySelector('ul.books')).toBeNull();
     expect(document.querySelector('h1')!.textContent).not.toBe('Loading…');
-    (m.manuscript as { book: unknown }).book = saved;
   });
   it('shows a book cover image on the shelf', async () => {
     m.manuscript.books = [mk(1, 'a1'), mk(2)];

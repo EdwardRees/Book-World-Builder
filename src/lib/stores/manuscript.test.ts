@@ -42,16 +42,20 @@ beforeEach(() => {
 
 describe('manuscript store with several books', () => {
   it('is not ready before init settles, and is ready after it, also when it fails', async () => {
-    expect(manuscript.ready).toBe(false);
+    // a fresh module instance, so the answer does not depend on which test ran first
+    vi.resetModules();
+    const fresh = (await import('./manuscript.svelte')).manuscript;
+    expect(fresh.ready).toBe(false);
     api.getBook.mockRejectedValueOnce(new Error('no db'));
-    await manuscript.init();
-    expect(manuscript.error).toContain('no db');
-    expect(manuscript.ready).toBe(true);
+    await fresh.init();
+    expect(fresh.error).toContain('no db');
+    expect(fresh.ready).toBe(true);
   });
   it('starts in the active book and lists every book', async () => {
     activeId = 'b2';
     await manuscript.init();
     expect(manuscript.error).toBeNull();
+    expect(manuscript.ready).toBe(true);
     expect(manuscript.book?.book_id).toBe('b2');
     expect(manuscript.chapters.map((c) => c.id)).toEqual(['d1']);
     expect(manuscript.current?.id).toBe('d1');

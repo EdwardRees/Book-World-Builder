@@ -229,19 +229,6 @@ export function makeSimulation(
 }
 
 /**
- * Runs the simulation to rest synchronously and returns final positions. d3-force starts nodes on a
- * fixed phyllotaxis spiral and uses a seeded random source, so the same graph always gives the same layout
- * and nothing keeps moving afterwards.
- */
-export function computeLayout(g: Graph, width = 900, height = 600, pins?: ReadonlyMap<string, { x: number; y: number }>): Layout {
-  const { nodes, links } = layoutInput(g, pins);
-  const sim = makeSimulation(nodes, links, width, height);
-  const ticks = Math.ceil(Math.log(sim.alphaMin()) / Math.log(1 - sim.alphaDecay()));
-  for (let i = 0; i < ticks; i++) sim.tick();
-  return { nodes, links };
-}
-
-/**
  * How many starting arrangements bestLayout tries: a fixed work budget (about 600 nodes plus edges in all), so a big
  * graph is not made slower to open for a small gain. 1 to 6; small graphs get all six, a graph of 300 nodes and 600 edges gets one.
  */

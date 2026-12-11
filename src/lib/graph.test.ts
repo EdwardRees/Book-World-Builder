@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  attemptBudget, bestLayout, layoutAttempt, chapterOptionLabel, computeLayout, countCrossings, edgeGeometry, edgeSentence, edgeText, filterGraph, focusSets, kindLabel, NODE_SHAPE,
-  labelWidth, layoutInput, seedNewNodes, layoutSize, parallelIndex, presentTypes, shapePath, sliderAsOf, spanText, typeAnchors
+  attemptBudget, bestLayout, layoutAttempt, chapterOptionLabel, countCrossings, edgeGeometry, edgeSentence, edgeText, filterGraph, focusSets, kindLabel, NODE_SHAPE,
+  labelWidth, layoutInput, CENTER, seedNewNodes, layoutSize, parallelIndex, presentTypes, shapePath, sliderAsOf, spanText, typeAnchors
 } from './graph';
 import { ENTRY_TYPES } from './world';
-import { CENTER } from './graph';
 import type { EntryType, Graph, GraphEdge, GraphNode, WorldChapter } from './types';
 
 const n = (id: string, type: EntryType = 'character'): GraphNode => ({ id, name: id.toUpperCase(), type, degree: 0 });
@@ -87,22 +86,23 @@ describe('appearance', () => {
   });
 });
 
+const ONE = { attempts: 1 };
 describe('layout', () => {
   it('is deterministic, finite and settled', () => {
-    const a = computeLayout(graph), b = computeLayout(graph);
+    const a = bestLayout(graph, 900, 600, undefined, ONE), b = bestLayout(graph, 900, 600, undefined, ONE);
     expect(a.nodes.map((x) => [x.x, x.y])).toEqual(b.nodes.map((x) => [x.x, x.y]));
     for (const p of a.nodes) { expect(Number.isFinite(p.x)).toBe(true); expect(Number.isFinite(p.y)).toBe(true); }
     expect(new Set(a.nodes.map((x) => `${Math.round(x.x)},${Math.round(x.y)}`)).size).toBe(4);
   });
   it('handles an empty graph and resolves links to node objects', () => {
-    expect(computeLayout({ nodes: [], edges: [] }).nodes).toEqual([]);
-    const l = computeLayout(graph);
+    expect(bestLayout({ nodes: [], edges: [] }, 900, 600, undefined, ONE).nodes).toEqual([]);
+    const l = bestLayout(graph, 900, 600, undefined, ONE);
     expect(typeof l.links[0].source).toBe('object');
   });
   it('keeps a pinned node exactly where it was saved while the others settle around it', () => {
-    const auto = computeLayout(graph);
+    const auto = bestLayout(graph, 900, 600, undefined, ONE);
     const pins = new Map([['b', { x: 700, y: 50 }]]);
-    const pinned = computeLayout(graph, 900, 600, pins);
+    const pinned = bestLayout(graph, 900, 600, pins, ONE);
     const b = pinned.nodes.find((x) => x.id === 'b')!;
     expect([b.x, b.y, b.fx, b.fy]).toEqual([700, 50, 700, 50]);
     expect(pinned.nodes.find((x) => x.id === 'a')!.fx).toBeUndefined();
@@ -112,9 +112,9 @@ describe('layout', () => {
     for (const p of pinned.nodes) { expect(Number.isFinite(p.x)).toBe(true); expect(Number.isFinite(p.y)).toBe(true); }
   });
   it('ignores pins for nodes that are not in the graph, and releasing them gives the automatic layout again', () => {
-    const auto = computeLayout(graph);
-    expect(computeLayout(graph, 900, 600, new Map([['zz', { x: 1, y: 1 }]])).nodes.map((x) => [x.x, x.y])).toEqual(auto.nodes.map((x) => [x.x, x.y]));
-    expect(computeLayout(graph, 900, 600, new Map()).nodes.map((x) => [x.x, x.y])).toEqual(auto.nodes.map((x) => [x.x, x.y]));
+    const auto = bestLayout(graph, 900, 600, undefined, ONE);
+    expect(bestLayout(graph, 900, 600, new Map([['zz', { x: 1, y: 1 }]]), ONE).nodes.map((x) => [x.x, x.y])).toEqual(auto.nodes.map((x) => [x.x, x.y]));
+    expect(bestLayout(graph, 900, 600, new Map(), ONE).nodes.map((x) => [x.x, x.y])).toEqual(auto.nodes.map((x) => [x.x, x.y]));
   });
 });
 
@@ -185,8 +185,9 @@ describe('layout helpers', () => {
       nodes: ['a', 'b', 'c', 'd'].map((id) => named(id, id)),
       edges: [e('1', 'a', 'b'), e('2', 'b', 'c'), e('3', 'c', 'd'), e('4', 'd', 'a'), e('5', 'a', 'c'), e('6', 'b', 'd')]
     };
+    const endId = (end: unknown): string => (typeof end === 'object' && end !== null ? (end as { id: string }).id : String(end));
     const cross = (l: ReturnType<typeof bestLayout>) =>
-      countCrossings(l.nodes, l.links.map((k) => ({ source: (k.source as any).id ?? k.source, target: (k.target as any).id ?? k.target })));
+      countCrossings(l.nodes, l.links.map((k) => ({ source: endId(k.source), target: endId(k.target) })));
     const crossOf = (l: ReturnType<typeof bestLayout>) => cross(l);
     // 12 nodes, 24 edges: the six starting rotations settle to different crossing counts (12,12,12,11,12,12).
     const busy: Graph = (() => {

@@ -1,4 +1,4 @@
-import { contrastRatio, parseColor, toHex } from '$lib/themes/contrast';
+import { contrastRatio } from '$lib/themes/contrast';
 
 /** The home page view: books as a shelf of spines, or the manage list. */
 export type HomeView = 'shelf' | 'manage';
@@ -35,12 +35,10 @@ export function spineColors(bookId: string): { bg: string; fg: string } {
   // Bright hues (yellow, green) can still be too light for white text: darken until it reads.
   for (;;) {
     const bg = hslToHex(hue, sat, light);
-    const rgb = parseColor(bg);
-    const bgHex = rgb ? toHex(rgb) : bg;
-    const white = contrastRatio('#ffffff', bgHex) ?? 0;
-    const dark = contrastRatio('#111111', bgHex) ?? 0;
+    const white = contrastRatio('#ffffff', bg) ?? 0;
+    const dark = contrastRatio('#111111', bg) ?? 0;
     if (Math.max(white, dark) >= 4.5 || light <= 0.05) {
-      return { bg: bgHex, fg: white >= dark ? '#ffffff' : '#111111' };
+      return { bg, fg: white >= dark ? '#ffffff' : '#111111' };
     }
     light -= 0.02;
   }

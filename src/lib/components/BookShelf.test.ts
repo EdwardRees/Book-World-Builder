@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { BookSummary } from '$lib/types';
 import BookShelf from './BookShelf.svelte';
-import Harness from './BookShelfHarness.test-helper.svelte';
+import Harness from '$lib/testing/BookShelfHarness.svelte';
 
 const mk = (n: number, over: Partial<BookSummary> = {}): BookSummary => ({
   book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8',
