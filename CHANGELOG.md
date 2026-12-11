@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+The launch screen is now a bookshelf: the app opens on Home showing each book of the world standing on a shelf (its
+cover, or a generated one, with chapter and word counts), a "+" book to add another, and the World book at the bottom
+right. Click a book to make it active and start writing. A Shelf / Manage choice at the top switches to the existing
+card manager (reorder, edit, covers, delete) and is remembered. Checked by automated tests only, not yet in a real window.
+
 A new Chapters page lists every chapter of the active book as cards or as a list, with its word count, status, POV
 character and summary. Filter by status and by POV; the filters and the cards/list choice are remembered. Edit status
 and POV in place, and the summary in the cards layout (the list layout shows it read-only): changes are saved as you
