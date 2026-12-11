@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+The Connections graph is tidier and easier to read. Entries are spaced so their names fit, the canvas grows for bigger
+worlds, and the layout is chosen from several starting arrangements to cut line crossings. A "Group by type" checkbox
+(on by default, not remembered) loosely groups characters, places, factions and the other types, and pinned entries
+never move. Focus mode: click an entry, or press Space on it, to focus it. The entry and its direct connections stay
+clear, everything else is dimmed, and relationship names show only for the focused entry's connections (hovering or
+keyboard focus on an entry also shows its names). A focus bar below the graph shows "Focused: Name", "Open entry" and
+"Clear focus" buttons and lists the connections as sentences. Click the background or "Clear focus" to clear. Enter or
+double-click opens the entry, and a plain click no longer does. Checked by automated tests only, not yet in a real window.
+
 The launch screen is now a bookshelf: the app opens on Home showing each book of the world standing on a shelf (its
 cover, or a generated one, with chapter and word counts), a "+" book to add another, and the World book at the bottom
 right. Click a book to make it active and start writing. A Shelf / Manage choice at the top switches to the existing
