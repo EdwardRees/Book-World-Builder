@@ -25,17 +25,38 @@
   let layoutError = $state<string | null>(null);
   let page = $state(0);
   let zoomChoice = $state<string>('fit');
+  let pages = $state(1);
   let areaH = $state(0);
+  let pagesEl: HTMLDivElement | undefined = $state();
+  // Fallback chrome until measured: .pages padding 16, strip gap 8, nav row ~31, viewport border 2, scrollbar 17.
+  let chromeH = $state(74);
 
   const bookId = $derived(manuscript.book?.book_id ?? null);
   const mode = $derived<ReadMode>(parseReadMode(settings.readMode));
   const reference = $derived(mode === 'reference');
   const geometry = $derived(layout ? readerGeometry(layout) : null);
-  // The page-nav row under the strip takes a little height; the rest of the area is for the page.
-  const zoom = $derived(zoomChoice === 'fit' ? (geometry ? fitZoom(areaH - 48, geometry) : 100) : Number(zoomChoice));
+  // Everything in the area that is not the page: fitting only the page keeps the area from scrolling vertically.
+  const zoom = $derived(zoomChoice === 'fit' ? (geometry ? fitZoom(areaH - chromeH, geometry) : 100) : Number(zoomChoice));
+  const onLastPage = $derived(!!geometry && pages > 1 && page >= pages - 1);
+
+  /** Measures the non-page chrome: the area's padding, the strip's gap and nav row, the viewport border and a scrollbar. */
+  function measureChrome() {
+    const ps = pagesEl?.querySelector<HTMLElement>('.ps');
+    const vp = ps?.querySelector<HTMLElement>('[role="region"]');
+    if (!pagesEl || !ps || !vp) return;
+    const cs = getComputedStyle(pagesEl);
+    const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const next = pad + Math.max(0, ps.offsetHeight - vp.offsetHeight) + 2 + 17;
+    if (next !== chromeH) chromeH = next;
+  }
+  $effect(() => {
+    void geometry; void ready; void manuscript.version; void pagesEl;
+    tick().then(measureChrome);
+  });
 
   const worldId = $derived(manuscript.book?.world_id ?? null);
   const index = $derived(manuscript.chapters.findIndex((c) => c.id === manuscript.current?.id));
+  const hasNext = $derived(index >= 0 && index < manuscript.chapters.length - 1);
   const characters = $derived(present.filter((p) => p.type === 'character'));
   const others = $derived(present.filter((p) => p.type !== 'character'));
 
@@ -66,7 +87,7 @@
   });
 
   // A new chapter starts on its first page.
-  $effect.pre(() => { void manuscript.version; page = 0; });
+  $effect.pre(() => { void manuscript.version; page = 0; pages = 1; });
 
   $effect(() => {
     if (!worldId) return;
@@ -90,6 +111,7 @@
     selectedId = id;
     trigger = from;
   }
+  $effect(() => { if (!reference && selectedId) { selectedId = null; trigger = null; } });
   async function closePanel() {
     selectedId = null;
     await tick();
@@ -113,7 +135,10 @@
         {#each manuscript.chapters as c (c.id)}<option value={c.id}>{chapterLabel(c)}</option>{/each}
       </select>
     </label>
-    <button type="button" onclick={() => go(1)} disabled={index < 0 || index >= manuscript.chapters.length - 1}>Next</button>
+    <button type="button" onclick={() => go(1)} disabled={!hasNext}>Next</button>
+    {#if geometry && onLastPage && hasNext}
+      <button type="button" class="next-chapter" onclick={() => go(1)}>Next chapter</button>
+    {/if}
     <span class="sep"></span>
     <div class="modes" role="radiogroup" aria-label="Read as">
       <label><input type="radio" name="read-mode" value="book" checked={!reference} onchange={() => settings.setReadMode('book')} /> Book view</label>
@@ -148,9 +173,9 @@
   {#if error}<p class="err" role="alert">{error}</p>{/if}
   {#if layoutError}<p class="err" role="alert">The book layout could not be loaded, so the chapter is shown as a plain column. {layoutError}</p>{/if}
   {#if manuscript.current && ready && geometry && layout}
-    <div class="pages" bind:clientHeight={areaH}>
+    <div class="pages" bind:clientHeight={areaH} bind:this={pagesEl}>
       {#key manuscript.version}
-        <PageStrip {geometry} {zoom} label="Chapter pages" bind:page>
+        <PageStrip {geometry} {zoom} label="Chapter pages" bind:page bind:pages>
           <ReadView paged bodyStyle={bodyCss(layout)} heading={chapterLabel(manuscript.current)} content={manuscript.current.content} {mentions}
                     onmention={(id, el) => openEntry(id, el)} />
         </PageStrip>

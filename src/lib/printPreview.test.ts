@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
-import { clampZoomIndex, frameHeightPx, mmToPx, mountPrintDocument, previewDocument, previewStyle, sheetBackground, ZOOMS } from './printPreview';
+import { clampZoomIndex, frameHeightPx, mmToPx, mountPrintDocument, previewDocument, previewStyle, sheetBackground, STRIP_PX, ZOOMS } from './printPreview';
 
 const g = { page_w_mm: 127, page_h_mm: 203.2, margin_inner_mm: 20, margin_outer_mm: 12, margin_top_mm: 18, margin_bottom_mm: 18 };
 
@@ -23,6 +23,9 @@ describe('printPreview', () => {
   });
   it('shares the sheet background and lets the paper colour change', () => {
     const w = mmToPx(127), h = mmToPx(203.2);
+    expect(sheetBackground(w, h)).toBe(
+      `background-image: linear-gradient(90deg, #fff calc(100% - 3px), #bdbdbd 0); background-size: ${w}px ${h}px; background-repeat: repeat-x; background-position: 0 ${STRIP_PX}px;`
+    );
     expect(previewStyle(g, 100)).toContain(sheetBackground(w, h));
     const themed = sheetBackground(w, h, 'var(--bg)');
     expect(themed).toContain('var(--bg)');

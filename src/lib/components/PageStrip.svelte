@@ -84,11 +84,14 @@
     // A fixed-size text box does not resize when its content spills into more columns, so watch the content too.
     const mo = typeof MutationObserver === 'function' && flow ? new MutationObserver(() => scheduleMeasure()) : undefined;
     if (flow) mo?.observe(flow, { childList: true, subtree: true, characterData: true });
+    // Images change the flow's height without a DOM mutation; `load` does not bubble, so listen while capturing.
+    const onload = () => scheduleMeasure();
+    flow?.addEventListener('load', onload, true);
     document.fonts?.ready?.then(
       () => { fontsReady = true; scheduleMeasure(); },
       () => { fontsReady = true; scheduleMeasure(); }
     );
-    return () => { destroyed = true; ro?.disconnect(); mo?.disconnect(); };
+    return () => { destroyed = true; ro?.disconnect(); mo?.disconnect(); flow?.removeEventListener('load', onload, true); };
   });
 
   // Recount when the geometry or zoom changes (and once on mount).

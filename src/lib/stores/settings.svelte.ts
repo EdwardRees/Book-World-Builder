@@ -12,7 +12,7 @@ class Settings {
   navCollapsed = $state(false);
   /** The page last visited in each navigation area (area id to page href). */
   lastPages = $state<LastPages>({});
-  /** The Read page layout: paginated 'book' spreads or continuous 'reference' scroll. */
+  /** The Read page layout: both views show the chapter as single pages; 'book' hides the highlights and the details panel, 'reference' shows them. */
   readMode = $state<ReadMode>('book');
   loaded = $state(false);
 

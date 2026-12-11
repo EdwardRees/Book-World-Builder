@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
+import { fitZoom, readerGeometry } from '$lib/readerPages';
 import { defaultLayout } from '$lib/testing/bookLayoutFixture';
 
 const doc = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hello Mara.' }] }] });
@@ -10,7 +11,7 @@ const api = vi.hoisted(() => ({
   chapterCharacters: vi.fn(async () => [{ entry_id: 'e1', name: 'Mara', type: 'character', mention_count: 1 }]),
   getAsset: vi.fn(async () => ({ alt_text: '' }))
 }));
-const store = vi.hoisted(() => ({ manuscript: null as never, settings: null as never }));
+const store = vi.hoisted(() => ({ manuscript: null as never, settings: null as never, c1: null as never }));
 vi.mock('$lib/data', () => ({ data: api }));
 vi.mock('$lib/assets', () => ({ assetUrl: () => '' }));
 vi.mock('$lib/components/CharacterPanel.svelte', async () => ({ default: (await import('$lib/testing/CharacterPanelStub.svelte')).default }));
@@ -23,6 +24,7 @@ vi.mock('$lib/stores/manuscript.svelte', async () => {
     flush: vi.fn(async () => {}), open: vi.fn(async () => {})
   });
   store.manuscript = manuscript as never;
+  store.c1 = c1 as never;
   return { manuscript, chapterLabel: (c: { number_label: string; title: string }) => `Chapter ${c.number_label}: ${c.title}` };
 });
 vi.mock('$lib/stores/settings.svelte', async () => {
@@ -45,6 +47,8 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   api.getBookLayout.mockImplementation(async () => ({ settings: defaultLayout(), saved: false }));
   st().readMode = 'book';
+  ms().current = store.c1;
+  ms().version = 1;
   st().setReadMode.mockClear();
   ms().open.mockClear();
 });
@@ -109,6 +113,61 @@ describe('Read page', () => {
     expect(document.querySelector('[data-testid="page-indicator"]')!.textContent).toMatch(/Page 1 of/);
     expect(document.querySelector('h1.chapter-heading')!.textContent).toBe('Chapter 2: Two');
   });
+  describe('fit zoom and next chapter', () => {
+    const sizes = { pages: 0, ps: 0, vp: 0 };
+    const own = (n: string) => Object.getOwnPropertyDescriptor(HTMLElement.prototype, n);
+    let saved: [string, PropertyDescriptor | undefined][] = [];
+    const cols = { n: 1 };
+    beforeEach(() => {
+      saved = ['offsetHeight', 'clientHeight', 'scrollWidth'].map((n) => [n, own(n)]);
+      cols.n = 1;
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get(this: HTMLElement) { return this.classList.contains('pages') ? sizes.pages : 0; } });
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+        configurable: true,
+        get(this: HTMLElement) { return this.classList.contains('ps') ? sizes.ps : this.getAttribute('role') === 'region' ? sizes.vp : 0; }
+      });
+      Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+        configurable: true,
+        get(this: HTMLElement) { return this.dataset.testid === 'page-text' ? (() => { const g = readerGeometry(defaultLayout()); return cols.n * g.textW + (cols.n - 1) * g.gap; })() : 0; }
+      });
+    });
+    afterEach(() => {
+      for (const [n, d] of saved) { if (d) Object.defineProperty(HTMLElement.prototype, n, d); else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[n]; }
+    });
+    const scaleOf = () => /scale\(([\d.]+)\)/.exec(document.querySelector<HTMLElement>('[data-testid="page-sheets"]')!.getAttribute('style')!)![1];
+
+    it('fits the page into the area minus the measured chrome', async () => {
+      sizes.pages = 1000; sizes.ps = 500; sizes.vp = 460; // nav + gap = 40; + border 2 + scrollbar 17 = 59
+      await show();
+      const g = readerGeometry(defaultLayout());
+      expect(Number(scaleOf())).toBeCloseTo(fitZoom(1000 - 59, g) / 100, 5);
+    });
+    it('offers Next chapter only on the last page when a next chapter exists', async () => {
+      cols.n = 3;
+      await show();
+      const has = () => !![...document.querySelectorAll('button')].find((b) => b.textContent === 'Next chapter');
+      expect(document.querySelector('[data-testid="page-indicator"]')!.textContent).toMatch(/Page 1 of 3/);
+      expect(has()).toBe(false);
+      document.querySelector<HTMLButtonElement>('[aria-label="Next page"]')!.click();
+      await settle();
+      expect(has()).toBe(false);
+      document.querySelector<HTMLButtonElement>('[aria-label="Next page"]')!.click();
+      await settle();
+      expect(has()).toBe(true);
+      [...document.querySelectorAll('button')].find((b) => b.textContent === 'Next chapter')!.click();
+      expect(ms().open).toHaveBeenCalledWith('c2');
+    });
+    it('does not offer Next chapter on the last page of the last chapter', async () => {
+      cols.n = 2;
+      ms().current = { id: 'c2', number_label: '2', title: 'Two', content: doc };
+      ms().version++;
+      await show();
+      document.querySelector<HTMLButtonElement>('[aria-label="Next page"]')!.click();
+      await settle();
+      expect(document.querySelector('[data-testid="page-indicator"]')!.textContent).toMatch(/Page 2 of 2/);
+      expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Next chapter')).toBe(false);
+    });
+  });
   describe('paragraph formatting end to end', () => {
     const fmtDoc = JSON.stringify({
       type: 'doc',
@@ -126,7 +185,7 @@ describe('Read page', () => {
     });
     afterEach(() => { bookStyle.paraDefaults = null; });
 
-    it('keeps the first-line indent and picks up the book default, in both modes, with identical geometry', async () => {
+    it('keeps the first-line indent and picks up the book default, in both modes', async () => {
       await show();
       const snap = () => {
         const [f, p] = paras();

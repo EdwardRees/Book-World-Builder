@@ -38,7 +38,7 @@
 
   /** Paged root style: the body custom properties then the book's paragraph defaults, joined safely. */
   const rootStyle = $derived(
-    [bodyStyle, bookStyle.paraDefaultsCss].map((p) => p.trim().replace(/;+$/, '')).filter(Boolean).join('; ') || undefined
+    [paged ? bodyStyle : '', bookStyle.paraDefaultsCss].map((p) => p.trim().replace(/;+$/, '')).filter(Boolean).join('; ') || undefined
   );
 
   let el: HTMLDivElement;
@@ -95,7 +95,7 @@
 
 <!-- Interaction is delegated to the focusable, role=button mention spans inside. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="reader" class:paged style={paged ? rootStyle : undefined} onclick={click} onkeydown={keydown}>
+<div class="reader" class:paged style={rootStyle} onclick={click} onkeydown={keydown}>
   {#if paged && heading}<h1 class="chapter-heading">{heading}</h1>{/if}
   <div bind:this={el}></div>
 </div>
@@ -111,6 +111,10 @@
   .reader :global(.wf-image img:not([src])) { display: none; }
   .reader :global(.wf-image.broken)::before { content: 'Image unavailable'; display: block; padding: 1rem; border: 1px dashed var(--divider); color: var(--muted); font-size: 0.85rem; }
   .reader :global(.wf-image figcaption) { font-size: 0.85rem; color: var(--muted); margin-top: 0.3em; }
+  .reader:not(.paged) :global(.prose > p) {
+    margin: var(--para-space-before, 0) var(--para-indent-right, 0) var(--para-space-after, 0.9em) var(--para-indent-left, 0);
+    text-indent: var(--para-indent-first, 0); line-height: var(--para-line-height, inherit); text-align: var(--para-align, start);
+  }
   .reader.paged { padding: 0; }
   .reader.paged :global(.prose) { max-width: none; margin: 0; }
   .reader.paged :global(.prose > p) {
