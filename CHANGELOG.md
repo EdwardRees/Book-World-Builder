@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Reset to defaults on the Book style page now puts the page layout back but keeps the book's paragraph formatting (the indents and spacing taken from an import), so new paragraphs still match your document; the confirmation says so. Checked by automated tests only.
+
 The Connections graph is tidier and easier to read. Entries are spaced so their names fit, the canvas grows for bigger
 worlds, and the layout is chosen from a few starting arrangements (fewer for very large graphs, so it still opens quickly) to cut line crossings. A "Group by type" checkbox
 (on by default, not remembered) loosely groups characters, places, factions and the other types, and pinned entries

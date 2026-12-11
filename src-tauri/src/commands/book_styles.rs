@@ -358,11 +358,16 @@ fn save(conn: &Connection, book_id: &str, s: StyleSettings) -> DbResult<StyleSta
     Ok(StyleState { settings: s, saved: true })
 }
 
-/// Removes the book's settings (back to the built-in defaults) and returns them.
+/// Puts the book's page layout back to the built-in defaults and returns it. The book's paragraph default (taken from
+/// an import, or set in the editor) is not page layout and is kept; when there is none the settings row is removed.
 pub fn reset_style_settings(conn: &Connection, book_id: &str) -> DbResult<StyleState> {
     require_book(conn, book_id)?;
+    let keep = get_style_settings(conn, book_id)?.settings.body.para_defaults;
     conn.execute("DELETE FROM book_style_settings WHERE book_id=?1", [book_id])?;
-    get_style_settings(conn, book_id)
+    match keep {
+        Some(pd) => set_para_defaults(conn, book_id, pd),
+        None => get_style_settings(conn, book_id),
+    }
 }
 
 #[cfg(test)]
@@ -471,6 +476,18 @@ mod tests {
         let n: i64 = c.query_row("SELECT count(*) FROM book_style_settings", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
         reset_style_settings(&c, &id).unwrap();
+    }
+
+    #[test]
+    fn reset_keeps_the_paragraph_default() {
+        let (c, id) = fx();
+        update_style_settings(&c, &id, &json!({"scene_break_glyph": "~", "body": {"font_size_pt": 14, "para_defaults": {"indentFirst": 18, "align": "justify"}}})).unwrap();
+        let st = reset_style_settings(&c, &id).unwrap();
+        assert_eq!(st.settings.scene_break_glyph, StyleSettings::default().scene_break_glyph);
+        assert_eq!(st.settings.body.font_size_pt, Body::default().font_size_pt);
+        assert_eq!(st.settings.body.para_defaults, Some(ParaDefaults { indent_first: Some(18.0), align: Some("justify".into()), ..Default::default() }));
+        let again = get_style_settings(&c, &id).unwrap();
+        assert_eq!(again.settings, st.settings, "what reset returned is what is stored");
     }
 
     #[test]
