@@ -95,11 +95,12 @@ describe('bookshelf home', () => {
     expect(m.manuscript.switchBook).toHaveBeenCalledWith('b3');
     expect(goto).toHaveBeenCalledWith('/write');
   });
-  it('the + book switches to Manage and focuses the title field, then creating makes the book active', async () => {
+  it('the + book shows Manage for this visit only (not saved) and focuses the title field; creating makes the book active', async () => {
     await show();
     document.querySelector<HTMLButtonElement>('button.add')!.click();
     await settle();
-    expect(st().setHomeView).toHaveBeenCalledWith('manage');
+    expect(st().setHomeView).not.toHaveBeenCalled();
+    expect(document.querySelector('ul.books')).toBeNull();
     const title = document.querySelector<HTMLInputElement>('#new-book-title')!;
     expect(document.activeElement).toBe(title);
     title.value = 'Fourth';
@@ -109,6 +110,25 @@ describe('bookshelf home', () => {
     await settle();
     expect(m.manuscript.createBook).toHaveBeenCalledWith('Fourth', null, null);
     expect(m.manuscript.switchBook).toHaveBeenCalledWith('b9');
+  });
+  it('after +, picking Shelf returns to the shelf and saves that choice', async () => {
+    await show();
+    document.querySelector<HTMLButtonElement>('button.add')!.click();
+    await settle();
+    radio('Shelf').click();
+    await settle();
+    expect(st().setHomeView).toHaveBeenCalledWith('shelf');
+    expect(document.querySelector('ul.books')).not.toBeNull();
+    expect(document.querySelector('form.create')).toBeNull();
+  });
+  it('shows no shelf (so no +) until the active book is known', async () => {
+    const saved = m.manuscript.book;
+    (m.manuscript as { book: unknown }).book = null;
+    await show();
+    expect(document.querySelector('ul.books')).toBeNull();
+    expect(document.querySelector('button.add')).toBeNull();
+    expect(document.querySelector('h1')!.textContent).toBe('Loading…');
+    (m.manuscript as { book: unknown }).book = saved;
   });
   it('shows a book cover image on the shelf', async () => {
     m.manuscript.books = [mk(1, 'a1'), mk(2)];
@@ -122,21 +142,22 @@ describe('bookshelf home', () => {
 describe('before settings have loaded', () => {
   it('shows neither view nor the toggle, then the saved view with no shelf flash', async () => {
     st().loaded = false;
-    st().homeView = 'manage'; // the saved choice, not yet applied by load() in real life; shelf is the default until then
-    const seen: boolean[] = [];
-    const obs = new MutationObserver(() => seen.push(!!document.querySelector('ul.books')));
+    st().homeView = 'shelf'; // the real default until load() applies the saved choice
+    let shelfSeen = false;
+    const obs = new MutationObserver(() => { if (document.querySelector('ul.books')) shelfSeen = true; });
     obs.observe(document.body, { childList: true, subtree: true });
     await show();
     expect(document.querySelector('ul.books')).toBeNull();
     expect(document.querySelector('form.create')).toBeNull();
     expect(document.querySelector('[role="radiogroup"]')).toBeNull();
     expect(document.querySelector('h1')).not.toBeNull();
+    st().homeView = 'manage';
     st().loaded = true;
     await settle();
     obs.disconnect();
     expect(document.querySelector('form.create')).not.toBeNull();
     expect(document.querySelector('[role="radiogroup"]')).not.toBeNull();
-    expect(seen.some(Boolean)).toBe(false);
+    expect(shelfSeen).toBe(false);
   });
 });
 

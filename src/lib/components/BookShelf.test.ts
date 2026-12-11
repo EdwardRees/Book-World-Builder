@@ -81,6 +81,12 @@ describe('BookShelf', () => {
     expect(document.querySelector('b')).toBeNull();
   });
 
+  it('puts the full title first in the hover text', () => {
+    render([mk(1, { title: 'A Very Long Title', subtitle: 'Sub', author: 'Ann' })]);
+    const t = document.querySelector('li button.book')!.getAttribute('title')!;
+    expect(t.startsWith('A Very Long Title. Sub. by Ann. Last edited')).toBe(true);
+  });
+
   it('retries the cover when its url changes after a load failure', () => {
     const h = mount(Harness, { target: document.body, props: { books: [mk(1)], covers: { b1: { assetId: 'a', url: 'blob:old', alt: 'Old' } } } });
     flushSync();

@@ -32,7 +32,7 @@
   const sorted = $derived([...books].sort((a, b) => a.series_order - b.series_order));
 
   function describe(b: BookSummary): string {
-    return [b.subtitle, b.author ? `by ${b.author}` : null, `Last edited ${formatEdited(b.last_edited)}`].filter(Boolean).join('. ');
+    return [b.title, b.subtitle, b.author ? `by ${b.author}` : null, `Last edited ${formatEdited(b.last_edited)}`].filter(Boolean).join('. ');
   }
 </script>
 
