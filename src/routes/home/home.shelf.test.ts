@@ -39,20 +39,21 @@ vi.mock('$lib/stores/manuscript.svelte', () => m);
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$lib/stores/settings.svelte', async () => {
   const { reactive } = await import('$lib/testing/reactive.svelte');
-  const settings = reactive({ homeView: 'shelf', setHomeView: vi.fn(async (v: string) => { settings.homeView = v; }) });
+  const settings = reactive({ loaded: true, homeView: 'shelf', setHomeView: vi.fn(async (v: string) => { settings.homeView = v; }) });
   store.settings = settings as never;
   return { settings };
 });
 import Page from './+page.svelte';
 import { load } from '../+page';
 
-type S = { homeView: string; setHomeView: ReturnType<typeof vi.fn> };
+type S = { loaded: boolean; homeView: string; setHomeView: ReturnType<typeof vi.fn> };
 const st = () => store.settings as unknown as S;
 let app: ReturnType<typeof mount> | undefined;
 const settle = async () => { for (let i = 0; i < 8; i++) { await tick(); await Promise.resolve(); } flushSync(); };
 async function show() { app = mount(Page, { target: document.body }); await settle(); }
 beforeEach(() => {
   m.manuscript.books = [mk(1), mk(2), mk(3)];
+  st().loaded = true;
   st().homeView = 'shelf';
   st().setHomeView.mockClear();
   goto.mockClear();
@@ -115,6 +116,27 @@ describe('bookshelf home', () => {
     const img = document.querySelector<HTMLImageElement>('ul.books img')!;
     expect(img.getAttribute('src')).toBe('data:image/png;base64,a1');
     expect(img.alt).toBe('A ship');
+  });
+});
+
+describe('before settings have loaded', () => {
+  it('shows neither view nor the toggle, then the saved view with no shelf flash', async () => {
+    st().loaded = false;
+    st().homeView = 'manage'; // the saved choice, not yet applied by load() in real life; shelf is the default until then
+    const seen: boolean[] = [];
+    const obs = new MutationObserver(() => seen.push(!!document.querySelector('ul.books')));
+    obs.observe(document.body, { childList: true, subtree: true });
+    await show();
+    expect(document.querySelector('ul.books')).toBeNull();
+    expect(document.querySelector('form.create')).toBeNull();
+    expect(document.querySelector('[role="radiogroup"]')).toBeNull();
+    expect(document.querySelector('h1')).not.toBeNull();
+    st().loaded = true;
+    await settle();
+    obs.disconnect();
+    expect(document.querySelector('form.create')).not.toBeNull();
+    expect(document.querySelector('[role="radiogroup"]')).not.toBeNull();
+    expect(seen.some(Boolean)).toBe(false);
   });
 });
 
