@@ -25,11 +25,16 @@ class Manuscript {
   #bdTimer: ReturnType<typeof setTimeout> | null = null;
   #bdPending: { id: string; patch: BreakdownUpdate } | null = null;
 
+  /** False until `init()` has settled (loaded the active book, failed, or found none), so screens do not mistake "still loading" for "no book". */
+  ready = $state(false);
+
   async init() {
     try {
       await this.#enter(await data.getBook());
     } catch (e) {
       this.error = String(e);
+    } finally {
+      this.ready = true;
     }
   }
 

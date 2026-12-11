@@ -41,6 +41,13 @@ beforeEach(() => {
 });
 
 describe('manuscript store with several books', () => {
+  it('is not ready before init settles, and is ready after it, also when it fails', async () => {
+    expect(manuscript.ready).toBe(false);
+    api.getBook.mockRejectedValueOnce(new Error('no db'));
+    await manuscript.init();
+    expect(manuscript.error).toContain('no db');
+    expect(manuscript.ready).toBe(true);
+  });
   it('starts in the active book and lists every book', async () => {
     activeId = 'b2';
     await manuscript.init();

@@ -20,6 +20,7 @@ const assets = vi.hoisted(() => ({
 const m = vi.hoisted(() => ({
   manuscript: {
     book: { book_id: 'b1', title: 'Book 1', world_id: 'w' },
+    ready: true,
     books: [] as BookSummary[],
     error: null as string | null,
     flush: vi.fn(async () => {}),

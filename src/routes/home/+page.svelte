@@ -94,7 +94,7 @@
 
 <main>
   <div class="top">
-    <h1>{manuscript.book || settings.loaded ? 'Your world' : 'Loading…'}</h1>
+    <h1>{manuscript.book || (settings.loaded && manuscript.ready) ? 'Your world' : 'Loading…'}</h1>
     {#if settings.loaded}
       <div role="radiogroup" aria-label="View" class="view">
         <label><input type="radio" name="home-view" value="shelf" checked={view === 'shelf'} onchange={() => chooseView('shelf')} /> Shelf</label>
@@ -103,10 +103,10 @@
     {/if}
   </div>
   <p class="lead">The books of this world, in story order. The active book is the one Write, Read, Import, Export and Progress work on; open one to make it active. Use Manage to reorder, edit, add covers or delete.</p>
-  {#if !settings.loaded}
-    <!-- the saved view is not known yet; show neither rather than flash the default -->
+  {#if !settings.loaded || (!manuscript.book && !manuscript.ready)}
+    <!-- the saved view or the active book is not known yet; show neither rather than flash the default -->
   {:else if view === 'manage' || !manuscript.book}
-    <!-- no book yet (the store has no loading flag): Manage can create or open one, so there is no dead end -->
+    <!-- no book yet (init has settled and found none): Manage can create or open one, so there is no dead end -->
     <BookManager
       books={manuscript.books}
       activeId={manuscript.book?.book_id ?? null}

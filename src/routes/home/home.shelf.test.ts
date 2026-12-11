@@ -20,6 +20,7 @@ const assets = vi.hoisted(() => ({
 const m = vi.hoisted(() => ({
   manuscript: {
     book: { book_id: 'b1', title: 'Book 1', world_id: 'w' },
+    ready: true,
     books: [] as BookSummary[],
     error: null as string | null,
     flush: vi.fn(async () => {}),
@@ -138,6 +139,17 @@ describe('bookshelf home', () => {
     radio('Manage').click();
     await settle();
     expect(st().setHomeView).toHaveBeenCalledWith('manage');
+  });
+  it('shows neither Manage nor the shelf while the manuscript is not ready, even with settings loaded', async () => {
+    const saved = m.manuscript.book;
+    (m.manuscript as { book: unknown }).book = null;
+    (m.manuscript as { ready: boolean }).ready = false;
+    await show();
+    expect(document.querySelector('form.create')).toBeNull();
+    expect(document.querySelector('ul.books')).toBeNull();
+    expect(document.querySelector('h1')!.textContent).toBe('Loading…');
+    (m.manuscript as { book: unknown }).book = saved;
+    (m.manuscript as { ready: boolean }).ready = true;
   });
   it('shows Manage, not a dead end, when settings have loaded and no book is active', async () => {
     const saved = m.manuscript.book;
