@@ -184,7 +184,7 @@ describe('graph page: moving nodes', () => {
     expect(e2.classList.contains('hot')).toBe(false);
     expect(e2.classList.contains('dim')).toBe(true);
     expect(edges().every((x) => x.querySelector('title'))).toBe(true);
-    expect(document.querySelectorAll('.elabel')).toHaveLength(2) // hidden by CSS; the <title> carries each edge for assistive tech
+    expect(document.querySelectorAll('.elabel')).toHaveLength(2); // hidden by CSS; the <title> carries each edge for assistive tech
     expect(e1.querySelector('.elabel')!.textContent).toBe('ally');
   });
 
@@ -229,6 +229,7 @@ describe('graph page: moving nodes', () => {
     await settle();
     expect(bar()).toBeNull();
     expect(dimmed()).toHaveLength(0);
+    expect(live()).toBe('Focus cleared');
     places.click(); // shown again: focus must not come back on its own
     await settle();
     expect(bar()).toBeNull();
@@ -249,6 +250,26 @@ describe('graph page: moving nodes', () => {
     pointer(node('a'), 'pointerup', 160, 130);
     expect(bar()).toBeNull();
     expect(goto).not.toHaveBeenCalled();
+  });
+
+  it('Esc on a node while something is focused clears the focus; with no focus it returns to the canvas', async () => {
+    await open();
+    click('a');
+    node('b').focus();
+    key(node('b'), 'Escape');
+    expect(bar()).toBeNull();
+    expect(live()).toBe('Focus cleared');
+    expect(document.activeElement).toBe(node('b'));
+    key(node('b'), 'Escape');
+    expect(document.activeElement).toBe(document.querySelector('[role=application]'));
+  });
+
+  it('names the focused entry as focused for screen readers', async () => {
+    await open();
+    expect(node('a').getAttribute('aria-label')).not.toContain('focused');
+    click('a');
+    expect(node('a').getAttribute('aria-label')).toMatch(/1 connection, focused/);
+    expect(node('b').getAttribute('aria-label')).not.toContain('focused');
   });
 
   it('Esc leaves the node for the canvas', async () => {
@@ -364,6 +385,44 @@ describe('graph page: group by type', () => {
     await vi.advanceTimersByTimeAsync(3000);
     flushSync();
     const drift = others.map(at).map((p, i) => Math.hypot(p[0] - before[i][0], p[1] - before[i][1]));
+    expect(Math.max(...drift)).toBeLessThan(25);
+  });
+
+  it('a fresh layout (toggling the grouping) refits the view to the new extent', async () => {
+    api.getGraph.mockImplementation(async () => structuredClone(mixed));
+    await open();
+    const box0 = document.querySelector<SVGSVGElement>('.viewport svg')!;
+    const fitted = box0.getAttribute('viewBox');
+    document.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click();
+    flushSync();
+    expect(box0.getAttribute('viewBox')).not.toBe(fitted); // zoomed away from the fit
+    box().click();
+    await settle();
+    const after = box0.getAttribute('viewBox');
+    button('Fit to view').click();
+    flushSync();
+    expect(after).toBe(box0.getAttribute('viewBox')); // already fitted: Fit changes nothing
+  });
+
+  it('removing nodes with a filter keeps the centre where it was, so a later nudge moves nothing else', async () => {
+    const types = ['character', 'place', 'item', 'event'] as const;
+    const ids = Array.from({ length: 40 }, (_, i) => `n${i}`);
+    const big: Graph = {
+      nodes: ids.map((id, i) => ({ id, name: `Node ${i}`, type: types[Math.floor(i / 10)], degree: 2 })),
+      edges: ids.map((id, i) => ({ ...graph.edges[0], id: `e${i}`, from: id, to: ids[(i + 1) % ids.length] }))
+    };
+    api.getGraph.mockImplementation(async () => structuredClone(big));
+    await open();
+    const events = [...document.querySelectorAll<HTMLInputElement>('fieldset input')].find((i) => i.parentElement!.textContent!.includes('Events'))!;
+    events.click();
+    await settle();
+    const rest = ids.slice(11, 29); // still shown and not next to the removed ones
+    expect(node(rest[0])).toBeTruthy();
+    const before = rest.map(at);
+    key(node('n0'), 'ArrowRight');
+    await vi.advanceTimersByTimeAsync(3000);
+    flushSync();
+    const drift = rest.map(at).map((p, i) => Math.hypot(p[0] - before[i][0], p[1] - before[i][1]));
     expect(Math.max(...drift)).toBeLessThan(25);
   });
 });

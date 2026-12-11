@@ -1,6 +1,6 @@
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from 'd3-force';
 import type { SimulationLinkDatum, SimulationNodeDatum } from 'd3-force';
-import { chapterRefLabel } from './world';
+import { ENTRY_TYPES, chapterRefLabel } from './world';
 import type { EdgeSource, EntryType, Graph, GraphEdge, GraphNode, WorldChapter } from './types';
 
 /** "servant_of" -> "servant of" */
@@ -115,21 +115,27 @@ export interface LayoutOptions { groupByType?: boolean; types?: Map<string, Entr
 /** Estimated pixel width of a node's name label. */
 export const labelWidth = (name: string) => Math.min(160, name.length * 7);
 
-/** Canvas size: fixed up to 20 nodes, then growing with the square root of the count, capped at 4x. */
+/** The layout's centre never moves, so saved pins keep their place relative to their neighbours whatever the node count. */
+export const CENTER = { x: 450, y: 300 } as const;
+
+/** Spread of the layout: fixed up to 20 nodes, then growing with the square root of the count, capped at 4x. Only the spread scales, never the centre. */
 export function layoutSize(nodeCount: number): { width: number; height: number } {
   const k = Math.min(4, Math.max(1, Math.sqrt(nodeCount / 20)));
   return { width: 900 * k, height: 600 * k };
 }
 
-/** One type sits at the centre; several are spaced evenly on a circle round it, in the order given. */
+/**
+ * One type sits at the centre; several are spaced evenly on a circle round it (radius from `width`/`height`).
+ * They are placed in ENTRY_TYPES order, whatever order `types` comes in, so an anchor does not jump when a filter hides other types.
+ */
 export function typeAnchors(types: EntryType[], width: number, height: number): Map<EntryType, { x: number; y: number }> {
   const out = new Map<EntryType, { x: number; y: number }>();
-  const cx = width / 2, cy = height / 2;
-  if (types.length === 1) return out.set(types[0], { x: cx, y: cy });
+  const ordered = ENTRY_TYPES.map((t) => t.type).filter((t) => types.includes(t));
+  if (ordered.length === 1) return out.set(ordered[0], { x: CENTER.x, y: CENTER.y });
   const rad = 0.3 * Math.min(width, height);
-  types.forEach((t, i) => {
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / types.length;
-    out.set(t, { x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad });
+  ordered.forEach((t, i) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / ordered.length;
+    out.set(t, { x: CENTER.x + Math.cos(a) * rad, y: CENTER.y + Math.sin(a) * rad });
   });
   return out;
 }
@@ -181,16 +187,16 @@ export function makeSimulation(
     .force('link', forceLink<LayoutNode, LayoutLink>(links).id((n) => n.id).distance(110 * scale).strength(0.6))
     .force('charge', forceManyBody().strength(-380 * scale))
     .force('collide', forceCollide<LayoutNode>(opts ? (n) => n.r ?? 34 : 34))
-    .force('center', forceCenter(width / 2, height / 2));
+    .force('center', forceCenter(CENTER.x, CENTER.y));
   if (opts?.groupByType && opts.types) {
     const types = opts.types;
     const order = [...new Set(nodes.map((n) => types.get(n.id)).filter((t): t is EntryType => !!t))];
     const anchors = typeAnchors(order, width, height);
-    const at = (n: LayoutNode) => anchors.get(types.get(n.id)!) ?? { x: width / 2, y: height / 2 };
+    const at = (n: LayoutNode) => anchors.get(types.get(n.id)!) ?? CENTER;
     sim.force('x', forceX<LayoutNode>((n) => at(n).x).strength(0.12))
       .force('y', forceY<LayoutNode>((n) => at(n).y).strength(0.12));
   } else {
-    sim.force('x', forceX(width / 2).strength(0.06)).force('y', forceY(height / 2).strength(0.06));
+    sim.force('x', forceX(CENTER.x).strength(0.06)).force('y', forceY(CENTER.y).strength(0.06));
   }
   return sim.stop();
 }
@@ -209,30 +215,52 @@ export function computeLayout(g: Graph, width = 900, height = 600, pins?: Readon
 }
 
 /**
- * Runs the simulation to rest from several starting arrangements (node order rotated round a circle) and keeps the
- * layout with the fewest edge crossings, then fewest node overlaps, then the earliest attempt. Deterministic.
+ * How many starting arrangements bestLayout tries: a fixed work budget (about 600 nodes plus edges in all), so a big
+ * graph is not made slower to open for a small gain. 1 to 6; small graphs get all six, a graph of 300 nodes and 600 edges gets one.
+ */
+export const attemptBudget = (nodeCount: number, edgeCount: number) =>
+  Math.min(6, Math.max(1, Math.floor(600 / Math.max(1, nodeCount + edgeCount))));
+
+/** One settled layout from starting arrangement `k` of `attempts`: the ring is turned by 2*pi*k/attempts. Deterministic. */
+export function layoutAttempt(
+  g: Graph, width: number, height: number, pins: ReadonlyMap<string, { x: number; y: number }> | undefined,
+  opts: LayoutOptions, k: number, attempts: number
+): Layout {
+  const types = opts.types ?? new Map(g.nodes.map((n) => [n.id, n.type] as const));
+  const n = g.nodes.length;
+  const ring = 0.25 * Math.min(width, height);
+  const { nodes, links } = layoutInput(g, pins);
+  nodes.forEach((node, i) => {
+    if (node.fx != null) return;
+    const a = (2 * Math.PI * i) / n + (2 * Math.PI * k) / attempts;
+    node.x = CENTER.x + Math.cos(a) * ring;
+    node.y = CENTER.y + Math.sin(a) * ring;
+  });
+  const sim = makeSimulation(nodes, links, width, height, { types, groupByType: opts.groupByType });
+  const ticks = Math.ceil(Math.log(sim.alphaMin()) / Math.log(1 - sim.alphaDecay()));
+  for (let i = 0; i < ticks; i++) sim.tick();
+  return { nodes, links };
+}
+
+/**
+ * Runs the simulation to rest from several starting arrangements (the starting ring turned by a different angle each
+ * time) and keeps the layout with the fewest edge crossings, then fewest node overlaps, then the earliest attempt.
+ * The number of attempts is `attemptBudget` unless `opts.attempts` is given (never more than the node count). With one
+ * attempt nothing is scored. Deterministic.
  */
 export function bestLayout(
   g: Graph, width: number, height: number, pins?: ReadonlyMap<string, { x: number; y: number }>, opts: LayoutOptions = {}
 ): Layout {
-  const attempts = g.nodes.length > 300 ? 1 : Math.max(1, opts.attempts ?? 6);
-  const types = opts.types ?? new Map(g.nodes.map((n) => [n.id, n.type] as const));
   const n = g.nodes.length;
-  const ring = 0.25 * Math.min(width, height);
+  const wanted = opts.attempts !== undefined ? Math.max(1, Math.floor(opts.attempts)) : attemptBudget(n, g.edges.length);
+  const attempts = Math.min(wanted, Math.max(1, n));
+  if (attempts === 1) return layoutAttempt(g, width, height, pins, opts, 0, 1);
+  const idOf = (e: LayoutNode | string | number | undefined) => (typeof e === 'object' ? e.id : String(e));
   let best: Layout | null = null;
   let bestScore: [number, number] = [Infinity, Infinity];
   for (let k = 0; k < attempts; k++) {
-    const { nodes, links } = layoutInput(g, pins);
-    nodes.forEach((node, i) => {
-      if (node.fx != null) return;
-      const a = (2 * Math.PI * ((i + k) % n)) / n;
-      node.x = width / 2 + Math.cos(a) * ring;
-      node.y = height / 2 + Math.sin(a) * ring;
-    });
-    const sim = makeSimulation(nodes, links, width, height, { types, groupByType: opts.groupByType });
-    const ticks = Math.ceil(Math.log(sim.alphaMin()) / Math.log(1 - sim.alphaDecay()));
-    for (let i = 0; i < ticks; i++) sim.tick();
-    const idOf = (e: LayoutNode | string | number | undefined) => (typeof e === 'object' ? e.id : String(e));
+    const layout = layoutAttempt(g, width, height, pins, opts, k, attempts);
+    const { nodes, links } = layout;
     const crossings = countCrossings(nodes, links.map((l) => ({ source: idOf(l.source), target: idOf(l.target) })));
     let overlaps = 0;
     if (!best || crossings <= bestScore[0]) {
@@ -241,11 +269,11 @@ export function bestLayout(
       }
     }
     if (!best || crossings < bestScore[0] || (crossings === bestScore[0] && overlaps < bestScore[1])) {
-      best = { nodes, links };
+      best = layout;
       bestScore = [crossings, overlaps];
     }
   }
-  return best ?? { nodes: [], links: [] };
+  return best!;
 }
 
 // ---- Edge geometry ----

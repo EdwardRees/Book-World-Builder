@@ -124,6 +124,19 @@ describe('PanZoomCanvas', () => {
     expect(props.view).toEqual({ zoom: 0.5, cx: 10, cy: 20 });
   });
 
+  it('a cancelled press, or a press with two fingers, does not count as a background click', () => {
+    const bg = vi.fn();
+    const { stage } = open(undefined, bg);
+    pointer(stage, 'pointerdown', 100, 100);
+    pointer(stage, 'pointercancel', 100, 100);
+    expect(bg).not.toHaveBeenCalled();
+    pointer(stage, 'pointerdown', 100, 100, 1);
+    pointer(stage, 'pointerdown', 200, 100, 2);
+    pointer(stage, 'pointerup', 200, 100, 2);
+    pointer(stage, 'pointerup', 100, 100, 1);
+    expect(bg).not.toHaveBeenCalled();
+  });
+
   it('a press and release on the background without moving calls onbackground once; a drag does not', () => {
     const bg = vi.fn();
     const { stage } = open(undefined, bg);

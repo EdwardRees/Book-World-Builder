@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bestLayout, chapterOptionLabel, computeLayout, countCrossings, edgeGeometry, edgeSentence, edgeText, filterGraph, focusSets, kindLabel, NODE_SHAPE,
+  attemptBudget, bestLayout, layoutAttempt, chapterOptionLabel, computeLayout, countCrossings, edgeGeometry, edgeSentence, edgeText, filterGraph, focusSets, kindLabel, NODE_SHAPE,
   labelWidth, layoutInput, layoutSize, parallelIndex, presentTypes, shapePath, sliderAsOf, spanText, typeAnchors
 } from './graph';
 import { ENTRY_TYPES } from './world';
@@ -153,6 +153,19 @@ describe('layout helpers', () => {
     const p = a.get('character')!, q = a.get('place')!;
     expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeCloseTo(2 * 0.3 * 600);
   });
+  it('keeps type anchors in ENTRY_TYPES order and on the fixed centre, whatever order or subset is given', () => {
+    const a = typeAnchors(['place', 'character'], 900, 600), b = typeAnchors(['character', 'place'], 1800, 1200);
+    expect(a.get('character')!.y).toBeLessThan(300); // character first: top of the ring
+    expect(a.get('place')!.y).toBeGreaterThan(300);
+    expect(a.get('character')!.x).toBeCloseTo(450);
+    expect(b.get('place')!.x).toBeCloseTo(450);
+    const all = typeAnchors(ENTRY_TYPES.map((t) => t.type), 900, 600);
+    const sub = typeAnchors(['place', 'other', 'character'], 900, 600);
+    const angle = (p: { x: number; y: number }) => (Math.atan2(p.y - 300, p.x - 450) + Math.PI / 2 + 2 * Math.PI) % (2 * Math.PI);
+    expect(angle(sub.get('character')!)).toBeLessThan(angle(sub.get('place')!));
+    expect(angle(sub.get('place')!)).toBeLessThan(angle(sub.get('other')!));
+    expect(all.size).toBe(9);
+  });
   it('counts crossings', () => {
     const pts = [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 10, y: 10 }, { id: 'c', x: 0, y: 10 }, { id: 'd', x: 10, y: 0 }];
     expect(countCrossings(pts, [{ source: 'a', target: 'b' }, { source: 'c', target: 'd' }])).toBe(1);
@@ -173,12 +186,64 @@ describe('layout helpers', () => {
     };
     const cross = (l: ReturnType<typeof bestLayout>) =>
       countCrossings(l.nodes, l.links.map((k) => ({ source: (k.source as any).id ?? k.source, target: (k.target as any).id ?? k.target })));
-    it('is no worse than a single attempt and is deterministic', () => {
-      const one = bestLayout(sq, 900, 600, undefined, { attempts: 1 });
+    const crossOf = (l: ReturnType<typeof bestLayout>) => cross(l);
+    // 12 nodes, 24 edges: the six starting rotations settle to different crossing counts (12,12,12,11,12,12).
+    const busy: Graph = (() => {
+      const N = 12;
+      const nodes = Array.from({ length: N }, (_, i) => ({ ...named(`n${i}`, `n${i}`), degree: 3 }));
+      const edges = nodes.flatMap((x, i) => [e(`a${i}`, x.id, `n${(i + 1) % N}`), e(`b${i}`, x.id, `n${(i * 3 + 2) % N}`)]);
+      return { nodes, edges };
+    })();
+    const opts = { groupByType: true };
+    it('is deterministic', () => {
       const best = bestLayout(sq, 900, 600);
-      expect(cross(best)).toBeLessThanOrEqual(cross(one));
       const again = bestLayout(sq, 900, 600);
       expect(again.nodes.map((x) => [x.x, x.y])).toEqual(best.nodes.map((x) => [x.x, x.y]));
+    });
+    it('attempts differ, and the chosen layout has the fewest crossings of them (strictly fewer than the first)', () => {
+      const A = attemptBudget(busy.nodes.length, busy.edges.length);
+      expect(A).toBe(6);
+      const each = Array.from({ length: A }, (_, k) => layoutAttempt(busy, 900, 600, undefined, opts, k, A));
+      const counts = each.map(crossOf);
+      expect(new Set(counts).size).toBeGreaterThan(1); // fails if every attempt scores the same
+      expect(new Set(each.map((l) => l.nodes[0].x.toFixed(3) + l.nodes[0].y.toFixed(3))).size).toBeGreaterThan(1);
+      const best = bestLayout(busy, 900, 600, undefined, opts);
+      expect(crossOf(best)).toBe(Math.min(...counts));
+      expect(crossOf(best)).toBeLessThan(counts[0]);
+    });
+    it('an explicit attempt count is honoured but never exceeds the node count', () => {
+      const one = bestLayout(busy, 900, 600, undefined, { ...opts, attempts: 1 });
+      expect(one.nodes.map((x) => [x.x, x.y])).toEqual(layoutAttempt(busy, 900, 600, undefined, opts, 0, 1).nodes.map((x) => [x.x, x.y]));
+      const two: Graph = { nodes: [named('a', 'a'), named('b', 'b')], edges: [e('1', 'a', 'b')] };
+      expect(() => bestLayout(two, 900, 600, undefined, { attempts: 50 })).not.toThrow();
+    });
+    it('has a work budget that shrinks as the graph grows', () => {
+      expect(attemptBudget(10, 10)).toBe(6);
+      expect(attemptBudget(60, 80)).toBe(4);
+      expect(attemptBudget(100, 200)).toBe(2);
+      expect(attemptBudget(300, 600)).toBe(1);
+      expect(attemptBudget(5000, 9000)).toBe(1);
+      expect(attemptBudget(0, 0)).toBe(6);
+    });
+    it('copes with a self-loop and with parallel edges', () => {
+      const loop: Graph = { nodes: sq.nodes, edges: [...sq.edges, e('l', 'a', 'a')] };
+      const par: Graph = { nodes: sq.nodes, edges: [...sq.edges, e('p1', 'a', 'b'), e('p2', 'b', 'a')] };
+      for (const g of [loop, par]) {
+        const l = bestLayout(g, 900, 600);
+        expect(l.nodes).toHaveLength(4);
+        l.nodes.forEach((x) => { expect(Number.isFinite(x.x)).toBe(true); expect(Number.isFinite(x.y)).toBe(true); });
+        expect(crossOf(l)).toBeLessThanOrEqual(crossOf(layoutAttempt(g, 900, 600, undefined, {}, 0, attemptBudget(4, g.edges.length))));
+      }
+    });
+    it('keeps the layout centred on (450, 300) however many nodes there are', () => {
+      const N = 80;
+      const nodes = Array.from({ length: N }, (_, i) => named(`n${i}`, `n${i}`));
+      const edges = nodes.map((x, i) => e(`e${i}`, x.id, nodes[(i + 1) % N].id));
+      const { width, height } = layoutSize(N);
+      const l = bestLayout({ nodes, edges }, width, height);
+      const cx = l.nodes.reduce((t, x) => t + x.x, 0) / N, cy = l.nodes.reduce((t, x) => t + x.y, 0) / N;
+      expect(Math.abs(cx - 450)).toBeLessThan(40);
+      expect(Math.abs(cy - 300)).toBeLessThan(40);
     });
     it('keeps pins exactly', () => {
       const pins = new Map(sq.nodes.map((x, i) => [x.id, { x: 100 + i * 50, y: 80 + i * 20 }]));
@@ -192,6 +257,7 @@ describe('layout helpers', () => {
     it('copes with more than 300 nodes', () => {
       const nodes = Array.from({ length: 301 }, (_, i) => named(`n${i}`, `n${i}`));
       const edges = nodes.slice(1).map((x, i) => e(`e${i}`, nodes[i].id, x.id));
+      expect(attemptBudget(301, 300)).toBe(1); // one attempt: nothing is scored
       expect(bestLayout({ nodes, edges }, 900, 600).nodes).toHaveLength(301);
     });
   });

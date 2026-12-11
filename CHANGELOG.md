@@ -3,7 +3,7 @@
 ## Unreleased
 
 The Connections graph is tidier and easier to read. Entries are spaced so their names fit, the canvas grows for bigger
-worlds, and the layout is chosen from several starting arrangements to cut line crossings. A "Group by type" checkbox
+worlds, and the layout is chosen from a few starting arrangements (fewer for very large graphs, so it still opens quickly) to cut line crossings. A "Group by type" checkbox
 (on by default, not remembered) loosely groups characters, places, factions and the other types, and pinned entries
 never move. Focus mode: click an entry, or press Space on it, to focus it. The entry and its direct connections stay
 clear, everything else is dimmed, and relationship names show only for the focused entry's connections (hovering or

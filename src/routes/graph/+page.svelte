@@ -44,7 +44,7 @@
   const parallel = $derived(parallelIndex(graph.edges));
   const focus = $derived(focusSets(graph, focusId));
   const focusEdges = $derived(focus ? graph.edges.filter((e) => focus.edges.has(e.id)) : []);
-  $effect(() => { if (focusId !== null && !focus) focusId = null; });
+  $effect(() => { if (focusId !== null && !focus) { focusId = null; announce = 'Focus cleared'; } });
 
   // ---- data ----
   $effect(() => {
@@ -96,6 +96,7 @@
   // what depends on it, so edges would not follow a moving node.
   const pos = $derived(new Map(simNodes.map((n) => [n.id, { x: n.x, y: n.y }])));
   const radius = $derived(new Map(graph.nodes.map((n) => [n.id, nodeRadius(n.degree)])));
+  let fitted = false; // false: the next layout is fitted to the view (first show, and every fresh layout)
   let lastKey = '';
   let lastGroup: boolean | null = null;
 
@@ -112,7 +113,8 @@
     const before = fresh ? new Map<string, LayoutNode>() : new Map(simNodes.map((n) => [n.id, n]));
     let input: { nodes: LayoutNode[]; links: LayoutLink[] };
     if (!g.nodes.some((n) => before.has(n.id))) {
-      input = bestLayout(g, width, height, pins, opts); // settled, with the fewest crossings of several tries
+      input = bestLayout(g, width, height, pins, opts); // settled, with the fewest crossings of a few tries
+      fitted = false; // a new arrangement: show all of it
       sim = makeSimulation(input.nodes, input.links, width, height, opts).alpha(0); // already at rest: a later nudge must not reshuffle it
     } else {
       input = layoutInput(g, pins);
@@ -125,7 +127,7 @@
         const ticks = Math.ceil(Math.log(s.alphaMin()) / Math.log(1 - s.alphaDecay()));
         for (let i = 0; i < ticks; i++) s.tick();
       }
-      sim = s;
+      sim = s.alpha(0); // at rest, so a later nudge reheats from 0.2 and does not shift the others
     }
     simNodes = input.nodes;
     simLinks = input.links;
@@ -188,7 +190,11 @@
     if (ev.target !== ev.currentTarget) return;
     if (ev.key === 'Enter') { ev.preventDefault(); void openEntry(id); return; }
     if (ev.key === ' ') { ev.preventDefault(); setFocus(focusId === id ? null : id); return; }
-    if (ev.key === 'Escape') { ev.preventDefault(); canvas?.focusStage(); return; }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      if (focusId !== null) setFocus(null); else canvas?.focusStage();
+      return;
+    }
     const n = nodeAt(id);
     const to = n && keyMove(ev.key, ev.shiftKey, n);
     if (to) {
@@ -222,8 +228,7 @@
   }
 
   // The whole graph on first show, and on the Fit button.
-  let fitted = false;
-  const fitGraph = (size: Size): View =>
+    const fitGraph = (size: Size): View =>
     fitRect(pointsBounds(simNodes.map((n) => ({ x: n.x, y: n.y })), 44), size, 24, 1.5);
   $effect(() => {
     if (canvas && simNodes.length && !fitted) { fitted = true; void tick().then(() => canvas?.fitAll()); }
@@ -295,7 +300,7 @@
       <li><span aria-hidden="true">→</span> one-way &nbsp; <span aria-hidden="true">—</span> mutual &nbsp; dashed = membership &nbsp; dot = pinned in place</li>
     </ul>
     <p class="hint">
-      Tab to an entry; Space or click focuses it and shows its connections; Enter or double-click opens it; the arrow keys move it (Shift for larger steps; Esc leaves the entry).
+      Tab to an entry; Space or click focuses it and shows its connections; Enter or double-click opens it; the arrow keys move it (Shift for larger steps; Esc clears the focus, or leaves the entry when nothing is focused).
       Drag an entry to pin it where you drop it; drag the background to pan; the mouse wheel, pinch, the buttons or + and − zoom.
       The List view shows the same connections as a table.
     </p>
@@ -330,7 +335,7 @@
           {@const r = radius.get(n.id) ?? 12}
           {@const pinned = pins.has(n.id)}
           <g class="node" class:dim={!!focus && !focus.nodes.has(n.id)} data-node={n.id} transform="translate({p.x},{p.y})" tabindex="0" role="link"
-             aria-label="{n.name}, {typeLabel(n.type)}, {n.degree} {n.degree === 1 ? 'connection' : 'connections'}{pinned ? ', pinned in place' : ''}. Press Space to focus its connections, Enter to open the entry, arrow keys to move it"
+             aria-label="{n.name}, {typeLabel(n.type)}, {n.degree} {n.degree === 1 ? 'connection' : 'connections'}{focusId === n.id ? ', focused' : ''}{pinned ? ', pinned in place' : ''}. Press Space to focus its connections, Enter to open the entry, arrow keys to move it"
              onpointerdown={(ev) => drag.down(ev, n.id)} onpointermove={drag.move} onpointerup={drag.up} onpointercancel={drag.cancel}
              ondblclick={() => void openEntry(n.id)}
              onpointerenter={() => (hoverId = n.id)} onpointerleave={() => (hoverId = null)} onblur={() => (hoverId = null)}
@@ -406,6 +411,7 @@
   .node.dim { opacity: 0.15; }
   .node.dim:hover, .node.dim:focus-visible { opacity: 1; }
   .edge.dim { opacity: 0.1; }
+  .edge.dim:hover { opacity: 1; }
   .edge.hot path { stroke-width: 2.6; }
   .elabel { display: none; }
   .showlabel .elabel, .edge:hover .elabel { display: block; }
