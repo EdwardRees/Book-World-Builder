@@ -7,6 +7,8 @@ import type { MentionConfig } from '$lib/editor/extensions/mentions';
 vi.mock('$lib/data', () => ({ data: { getAsset: vi.fn(async () => ({ alt_text: '' })) } }));
 vi.mock('$lib/assets', () => ({ assetUrl: () => '' }));
 import ReadView from './ReadView.svelte';
+import { bookStyle } from '$lib/stores/bookStyle.svelte';
+import src from './ReadView.svelte?raw';
 
 let app: ReturnType<typeof mount> | undefined;
 afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });
@@ -27,6 +29,22 @@ async function render(props: Record<string, unknown>) {
 }
 
 describe('ReadView', () => {
+  it('keeps the first paragraph default variable when bodyStyle has no trailing semicolon', async () => {
+    bookStyle.paraDefaults = { indentFirst: 36 };
+    try {
+      const { root } = await render({ paged: true, bodyStyle: '--book-indent:1.5em' });
+      const st = root.getAttribute('style')!;
+      expect(st).toContain('--book-indent: 1.5em');
+      expect(st).toContain('--para-indent-first: 36pt');
+      expect(root.style.getPropertyValue('--book-indent').trim()).toBe('1.5em');
+      expect(root.style.getPropertyValue('--para-indent-first').trim()).toBe('36pt');
+    } finally { bookStyle.paraDefaults = null; }
+  });
+
+  it('sizes paged images from --page-text-h (source-level check; jsdom cannot compute it)', () => {
+    expect(src).toMatch(/\.reader\.paged[^{]*wf-image img[^{]*\{[^}]*max-height:\s*var\(--page-text-h,\s*70vh\)/);
+  });
+
   it('renders a paragraph own format inline', async () => {
     await render({ content: doc(para('Hi', { indentFirst: 36, spaceAfter: 12 })) });
     const p = document.querySelector('.prose p') as HTMLElement;
