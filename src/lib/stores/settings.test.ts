@@ -10,6 +10,9 @@ beforeEach(() => {
   api.setSetting.mockResolvedValue(undefined);
   settings.lastPages = {};
   settings.readMode = 'book';
+  settings.chaptersLayout = 'cards';
+  settings.chaptersStatus = 'all';
+  settings.chaptersPov = 'all';
   settings.loaded = false;
 });
 
@@ -72,5 +75,34 @@ describe('read mode (settings store)', () => {
     await settings.load();
     expect(settings.readMode).toBe('book');
     expect(settings.loaded).toBe(true);
+  });
+});
+
+describe('chapter dashboard choices (settings store)', () => {
+  it('defaults to cards, all, all', async () => {
+    api.listSettings.mockResolvedValue({ chapters_layout: 'zzz', chapters_status: 'zzz' });
+    await settings.load();
+    expect([settings.chaptersLayout, settings.chaptersStatus, settings.chaptersPov]).toEqual(['cards', 'all', 'all']);
+  });
+  it('loads stored values', async () => {
+    api.listSettings.mockResolvedValue({ chapters_layout: 'list', chapters_status: 'final', chapters_pov: 'e1' });
+    await settings.load();
+    expect([settings.chaptersLayout, settings.chaptersStatus, settings.chaptersPov]).toEqual(['list', 'final', 'e1']);
+  });
+  it('persists each change under its key', async () => {
+    await settings.setChaptersLayout('list');
+    await settings.setChaptersStatus('draft');
+    await settings.setChaptersPov('none');
+    expect(api.setSetting).toHaveBeenCalledWith('chapters_layout', 'list');
+    expect(api.setSetting).toHaveBeenCalledWith('chapters_status', 'draft');
+    expect(api.setSetting).toHaveBeenCalledWith('chapters_pov', 'none');
+  });
+  it('keeps the in-memory values when saving fails', async () => {
+    api.setSetting.mockRejectedValue('nope');
+    expect(settings.chaptersLayout).toBe('cards');
+    await settings.setChaptersLayout('list');
+    await settings.setChaptersStatus('final');
+    await settings.setChaptersPov('e1');
+    expect([settings.chaptersLayout, settings.chaptersStatus, settings.chaptersPov]).toEqual(['list', 'final', 'e1']);
   });
 });

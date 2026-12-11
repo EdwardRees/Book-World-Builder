@@ -1,5 +1,6 @@
 import { data } from '$lib/data';
 import { parseReadMode, type ReadMode } from '$lib/readerPages';
+import { parseLayout, parsePovFilter, parseStatusFilter, type PovFilter, type StatusFilter } from '$lib/chapterDashboard';
 import { LAST_PAGES_SETTING, parseLastPages, withVisit, type LastPages } from '$lib/nav';
 
 /** App settings kept in the `settings` table (IDEA.md section 7). Booleans are stored as 'true' / 'false'. */
@@ -14,6 +15,10 @@ class Settings {
   lastPages = $state<LastPages>({});
   /** The Read page layout: both views show the chapter as single pages; 'book' hides the highlights and the details panel, 'reference' shows them. */
   readMode = $state<ReadMode>('book');
+  /** Chapters dashboard: cards or list layout, and the remembered status / POV filters. */
+  chaptersLayout = $state<'cards' | 'list'>('cards');
+  chaptersStatus = $state<StatusFilter>('all');
+  chaptersPov = $state<PovFilter>('all');
   loaded = $state(false);
 
   async load() {
@@ -24,6 +29,9 @@ class Settings {
       this.spellcheck = all.spellcheck !== 'false';
       this.navCollapsed = all.nav_collapsed === 'true';
       this.readMode = parseReadMode(all.read_mode);
+      this.chaptersLayout = parseLayout(all.chapters_layout);
+      this.chaptersStatus = parseStatusFilter(all.chapters_status);
+      this.chaptersPov = parsePovFilter(all.chapters_pov);
     } catch {
       /* defaults stay */
     }
@@ -43,6 +51,21 @@ class Settings {
   async setReadMode(m: ReadMode) {
     this.readMode = m;
     try { await data.setSetting('read_mode', m); } catch { /* keep the in-memory value */ }
+  }
+
+  async setChaptersLayout(v: 'cards' | 'list') {
+    this.chaptersLayout = v;
+    try { await data.setSetting('chapters_layout', v); } catch { /* keep the in-memory value */ }
+  }
+
+  async setChaptersStatus(v: StatusFilter) {
+    this.chaptersStatus = v;
+    try { await data.setSetting('chapters_status', v); } catch { /* keep the in-memory value */ }
+  }
+
+  async setChaptersPov(v: PovFilter) {
+    this.chaptersPov = v;
+    try { await data.setSetting('chapters_pov', v); } catch { /* keep the in-memory value */ }
   }
 
   /** Remembers `pathname` as the last page of its area (ignored outside the nav, or when unchanged). */

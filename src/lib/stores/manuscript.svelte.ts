@@ -150,6 +150,18 @@ class Manuscript {
     this.#bdTimer = setTimeout(() => void this.flushBreakdown(), delayMs);
   }
 
+  /**
+   * Saves a breakdown change now (for the chapters dashboard, where edits target any chapter).
+   * Flushes whatever is pending first, so a different chapter's queued patch is saved, not replaced.
+   * Like `flushBreakdown` it never throws on a rejected save: it sets `error`, resyncs the
+   * current chapter and bumps `breakdownRejected`.
+   */
+  async commitBreakdown(id: string, patch: BreakdownUpdate) {
+    await this.flushBreakdown();
+    this.queueBreakdown(id, patch);
+    await this.flushBreakdown();
+  }
+
   async flushBreakdown() {
     if (this.#bdTimer) clearTimeout(this.#bdTimer);
     this.#bdTimer = null;
