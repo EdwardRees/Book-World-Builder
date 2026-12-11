@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import PageStrip from './PageStrip.svelte';
+import pageStripSource from './PageStrip.svelte?raw';
 import { reactive } from '$lib/testing/reactive.svelte';
 import { pageStride, scrollForPage, type ReaderGeometry } from '$lib/readerPages';
 
@@ -10,13 +11,22 @@ const S = pageStride(g); // 400
 /** scrollWidth of a text box holding `n` columns. */
 const widthFor = (n: number) => n * g.textW + (n - 1) * g.gap;
 
-let observers: { cb: ResizeObserverCallback; targets: Element[] }[] = [];
+type Entry = { cb: ResizeObserverCallback; targets: Element[]; disconnected: boolean };
+let observers: Entry[] = [];
 class FakeResizeObserver {
-  entry: { cb: ResizeObserverCallback; targets: Element[] };
-  constructor(cb: ResizeObserverCallback) { this.entry = { cb, targets: [] }; observers.push(this.entry); }
+  entry: Entry;
+  constructor(cb: ResizeObserverCallback) { this.entry = { cb, targets: [], disconnected: false }; observers.push(this.entry); }
   observe(el: Element) { this.entry.targets.push(el); }
   unobserve() {}
-  disconnect() { this.entry.targets = []; }
+  disconnect() { this.entry.targets = []; this.entry.disconnected = true; }
+}
+
+// Animation frames run at once unless a test queues them (`syncFrames = false`) and runs them with runFrames().
+let syncFrames = true;
+let frames: FrameRequestCallback[] = [];
+function runFrames() {
+  while (frames.length) frames.shift()!(0);
+  flushSync();
 }
 
 let app: ReturnType<typeof mount> | undefined;
@@ -27,19 +37,24 @@ let state: { page: number; pages: number; zoom: number; geometry: ReaderGeometry
 let columns = 0;
 let scrollPos = 0;
 let scrollWrites: number[] = [];
+let viewportWidth = 0;
 const isText = (el: HTMLElement) => el.dataset.testid === 'page-text';
 const isViewport = (el: HTMLElement) => el.getAttribute('role') === 'region';
 const ownScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
 const ownScrollLeft = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollLeft');
+const ownClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
 
 beforeEach(() => {
   observers = [];
-  columns = 0; scrollPos = 0; scrollWrites = [];
+  columns = 0; scrollPos = 0; scrollWrites = []; viewportWidth = 0; syncFrames = true; frames = [];
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
-  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1; });
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { if (syncFrames) cb(0); else frames.push(cb); return 1; });
   vi.stubGlobal('cancelAnimationFrame', () => {});
   Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
     configurable: true, get(this: HTMLElement) { return isText(this) && columns > 0 ? widthFor(columns) : 0; }
+  });
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+    configurable: true, get(this: HTMLElement) { return isViewport(this) ? viewportWidth : 0; }
   });
   Object.defineProperty(HTMLElement.prototype, 'scrollLeft', {
     configurable: true,
@@ -52,13 +67,17 @@ afterEach(() => {
   app = undefined;
   document.body.innerHTML = '';
   vi.unstubAllGlobals();
-  for (const [name, d] of [['scrollWidth', ownScrollWidth], ['scrollLeft', ownScrollLeft]] as const) {
+  for (const [name, d] of [['scrollWidth', ownScrollWidth], ['scrollLeft', ownScrollLeft], ['clientWidth', ownClientWidth]] as const) {
     if (d) Object.defineProperty(HTMLElement.prototype, name, d);
     else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
   }
 });
 
-const children = createRawSnippet(() => ({ render: () => '<div class="content"><p>Words</p></div>' }));
+const children = createRawSnippet(() => ({
+  render: () =>
+    '<div class="content"><p>Words <span role="button" tabindex="0" class="mention">Ann</span></p>' +
+    '<input aria-label="field"><div contenteditable="true" class="note">x</div></div>'
+}));
 
 function show(props: Partial<{ zoom: number; page: number; label: string }> = {}) {
   state = reactive({ page: props.page ?? 0, pages: 1, zoom: props.zoom ?? 100, geometry: g });
@@ -91,7 +110,7 @@ describe('PageStrip', () => {
     expect(region().getAttribute('aria-label')).toBe('Pages of Chapter 1');
     expect(region().getAttribute('tabindex')).toBe('0');
     expect(indicator().getAttribute('aria-live')).toBe('polite');
-    expect(textBox().querySelector('.content')!.textContent).toBe('Words');
+    expect(textBox().querySelector('p')!.textContent).toBe('Words Ann');
   });
 
   it('counts pages from the text box scrollWidth and reports them', () => {
@@ -173,12 +192,23 @@ describe('PageStrip', () => {
     expect(other.defaultPrevented).toBe(false);
   });
 
-  it('ignores keys typed inside the content (they belong to the editor)', () => {
+  it('turns pages from a focused non-editable element inside, but not from editable ones', () => {
     show();
-    layout(3);
-    key('ArrowRight', textBox().querySelector('p')!);
-    key('End', textBox().querySelector('p')!);
+    layout(4);
+    const mention = textBox().querySelector('.mention')!;
+    key('ArrowRight', mention); expect(state.page).toBe(1);
+    key('End', mention); expect(state.page).toBe(3);
+    const e = new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true });
+    mention.dispatchEvent(e); flushSync();
     expect(state.page).toBe(0);
+    expect(e.defaultPrevented).toBe(true);
+    for (const el of [textBox().querySelector('input')!, textBox().querySelector('.note')!]) {
+      const k = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+      el.dispatchEvent(k); flushSync();
+      expect(state.page).toBe(0);
+      expect(k.defaultPrevented).toBe(false);
+    }
+    key('ArrowRight'); expect(state.page).toBe(1);
   });
 
   it('updates the page from a user scroll without scrolling back', () => {
@@ -244,8 +274,95 @@ describe('PageStrip', () => {
 
   it('works without ResizeObserver or document.fonts', () => {
     vi.stubGlobal('ResizeObserver', undefined);
+    expect('fonts' in document).toBe(false);
     show();
     expect(indicator().textContent!.trim()).toBe('Page 1 of 1');
+    expect(btn('Next page').disabled).toBe(true);
+    unmount(app!); app = undefined; document.body.innerHTML = '';
+    columns = 3;
+    show();
+    expect(indicator().textContent!.trim()).toBe('Page 1 of 3');
+    btn('Next page').click(); flushSync();
+    expect(state.page).toBe(1);
+    expect(scrollPos).toBe(S);
+    btn('Previous page').click(); flushSync();
+    expect(state.page).toBe(0);
+    expect(scrollPos).toBe(0);
+  });
+
+  it('keeps a bound page while the content is not laid out yet', () => {
+    show({ page: 2 });
+    expect(state.page).toBe(2);
+    expect(indicator().textContent!.trim()).toBe('Page 1 of 1');
+    layout(3);
+    expect(state.page).toBe(2);
+    expect(indicator().textContent!.trim()).toBe('Page 3 of 3');
+    expect(scrollPos).toBe(2 * S);
+  });
+
+  it('a scroll event after a programmatic page turn changes nothing', () => {
+    show();
+    layout(3);
+    btn('Next page').click(); flushSync();
+    scrollWrites = [];
+    region().dispatchEvent(new Event('scroll')); flushSync();
+    expect(state.page).toBe(1);
+    expect(scrollWrites).toEqual([]);
+  });
+
+  it('re-applies the scroll position when the page count or viewport width changes', () => {
+    show();
+    layout(3);
+    key('End');
+    scrollPos = 500; // the browser moved it (e.g. clamped while the strip was narrower)
+    layout(4);
+    expect(scrollPos).toBe(2 * S);
+    scrollPos = 300;
+    viewportWidth = 1000; recount();
+    expect(scrollPos).toBe(2 * S);
+    expect(state.page).toBe(2);
+  });
+
+  it('does not let a scroll clamped by a layout change move the page back', () => {
+    show();
+    layout(3);
+    key('End');
+    syncFrames = false;
+    // In one frame: the viewport widens (ResizeObserver) and the browser clamps scrollLeft (scroll event).
+    viewportWidth = 1200;
+    for (const o of observers) o.cb([], o as unknown as ResizeObserver);
+    scrollPos = S;
+    region().dispatchEvent(new Event('scroll'));
+    runFrames();
+    expect(state.page).toBe(2);
+    expect(scrollPos).toBe(2 * S);
+    // later user scrolls still turn pages
+    scrollPos = S;
+    region().dispatchEvent(new Event('scroll'));
+    runFrames();
+    expect(state.page).toBe(1);
+  });
+
+  it('disconnects its observers on unmount', () => {
+    const mos: { disconnected: boolean }[] = [];
+    vi.stubGlobal('MutationObserver', class { e = { disconnected: false }; constructor() { mos.push(this.e); } observe() {} disconnect() { this.e.disconnected = true; } });
+    show();
+    expect(observers.length).toBeGreaterThan(0);
+    expect(mos.length).toBe(1);
+    unmount(app!); app = undefined;
+    expect(observers.every((o) => o.disconnected)).toBe(true);
+    expect(mos[0].disconnected).toBe(true);
+  });
+
+  it('leaves the page boxes free of their own scroll container so the viewport snaps to them', () => {
+    const box = /\.box\s*\{([^}]*)\}/.exec(pageStripSource)?.[1] ?? '';
+    expect(box).not.toMatch(/overflow\s*:\s*(hidden|auto|scroll)/);
+    // trailing room comes from CSS (100% = the viewport width), so it is always in step with the layout
+    expect(box).toMatch(/padding-right:\s*max\(0px,\s*calc\(100% - var\(--page-w\)\)\)/);
+    show({ zoom: 150 });
+    expect(document.querySelector<HTMLElement>('.box')!.style.getPropertyValue('--page-w')).toBe('600px');
+    expect(/\.snap\s*\{[^}]*scroll-snap-align:\s*start/.test(pageStripSource)).toBe(true);
+    expect(/\.viewport\s*\{[^}]*scroll-snap-type:\s*x mandatory/.test(pageStripSource)).toBe(true);
   });
 
   it('draws the sheets in the theme page colour', () => {
