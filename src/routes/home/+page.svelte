@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { data } from '$lib/data';
   import { movedOrder } from '$lib/books';
   import { assetUrl, forgetAsset, pickAndImport } from '$lib/assets';
+  import { settings } from '$lib/stores/settings.svelte';
+  import BookShelf from '$lib/components/BookShelf.svelte';
   import BookManager from '$lib/components/BookManager.svelte';
 
   // Counts change as you write, so reload them whenever this screen opens.
@@ -70,6 +72,12 @@
     const b = await manuscript.createBook(title, subtitle, author);
     if (b) await manuscript.switchBook(b.book_id);
   }
+  /** The shelf's "+" opens the Manage view, where the Add a book form lives, and puts the cursor in its title. */
+  async function startCreate() {
+    await settings.setHomeView('manage');
+    await tick();
+    document.getElementById('new-book-title')?.focus();
+  }
   async function move(bookId: string, dir: -1 | 1) {
     const ids = manuscript.books.map((b) => b.book_id);
     const next = movedOrder(ids, ids.indexOf(bookId), dir);
@@ -78,25 +86,43 @@
 </script>
 
 <main>
-  <h1>{manuscript.book ? 'Your world' : 'Loading…'}</h1>
-  <p class="lead">Every book in this world, in story order. The active book is the one Write, Read, Import, Export and Progress work on; switch it here or from the header.</p>
-  <BookManager
-    books={manuscript.books}
-    activeId={manuscript.book?.book_id ?? null}
-    onopen={open}
-    oncreate={create}
-    onupdate={(id, u) => manuscript.updateAnyBook(id, u)}
-    onmove={move}
-    ondelete={async (id) => void (await manuscript.deleteBook(id))}
-    onimpact={(id) => data.bookDeleteImpact(id)}
-    {covers}
-    onpickcover={pickCover}
-    onsetcover={setCover}
-    onclearcover={clearCover} />
+  <div class="top">
+    <h1>{manuscript.book ? 'Your world' : 'Loading…'}</h1>
+    <div role="radiogroup" aria-label="View" class="view">
+      <label><input type="radio" name="home-view" value="shelf" checked={settings.homeView === 'shelf'} onchange={() => settings.setHomeView('shelf')} /> Shelf</label>
+      <label><input type="radio" name="home-view" value="manage" checked={settings.homeView === 'manage'} onchange={() => settings.setHomeView('manage')} /> Manage</label>
+    </div>
+  </div>
+  <p class="lead">The books of this world, in story order. The active book is the one Write, Read, Import, Export and Progress work on; open one to make it active. Use Manage to reorder, edit, add covers or delete.</p>
+  {#if settings.homeView === 'manage'}
+    <BookManager
+      books={manuscript.books}
+      activeId={manuscript.book?.book_id ?? null}
+      onopen={open}
+      oncreate={create}
+      onupdate={(id, u) => manuscript.updateAnyBook(id, u)}
+      onmove={move}
+      ondelete={async (id) => void (await manuscript.deleteBook(id))}
+      onimpact={(id) => data.bookDeleteImpact(id)}
+      {covers}
+      onpickcover={pickCover}
+      onsetcover={setCover}
+      onclearcover={clearCover} />
+  {:else}
+    <BookShelf
+      books={manuscript.books}
+      activeId={manuscript.book?.book_id ?? null}
+      {covers}
+      onopen={open}
+      oncreate={startCreate}
+      worldHref="/world" />
+  {/if}
 </main>
 
 <style>
   main { flex: 1; overflow: auto; padding: 1.5rem 2rem; max-width: 70rem; }
+  .top { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
   h1 { margin-top: 0; }
+  .view { display: flex; gap: 1rem; }
   .lead { color: var(--muted); max-width: 45rem; }
 </style>
