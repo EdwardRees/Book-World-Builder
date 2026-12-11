@@ -426,3 +426,27 @@ describe('graph page: group by type', () => {
     expect(Math.max(...drift)).toBeLessThan(25);
   });
 });
+
+describe('graph page: hover and keyboard focus are separate', () => {
+  const edges = () => [...document.querySelectorAll('.edge')];
+  const enter = (id: string) => { node(id).dispatchEvent(new Event('pointerenter')); flushSync(); };
+  const leave = (id: string) => { node(id).dispatchEvent(new Event('pointerleave')); flushSync(); };
+  it('hovering and leaving another entry keeps the keyboard-focused entry\'s edge labels', async () => {
+    await open();
+    node('a').focus();
+    flushSync();
+    expect(edges()[0].classList.contains('showlabel')).toBe(true); // a-b
+    enter('c');
+    leave('c');
+    expect(edges()[0].classList.contains('showlabel')).toBe(true);
+  });
+  it('tabbing to an entry keeps a hovered entry\'s labels, and both show', async () => {
+    await open();
+    enter('c'); // edge e2 (b-c)
+    expect(edges()[1].classList.contains('showlabel')).toBe(true);
+    node('a').focus(); // edge e1 (a-b)
+    flushSync();
+    expect(edges()[0].classList.contains('showlabel')).toBe(true);
+    expect(edges()[1].classList.contains('showlabel')).toBe(true);
+  });
+});

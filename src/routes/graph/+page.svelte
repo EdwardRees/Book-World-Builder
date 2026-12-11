@@ -5,7 +5,7 @@
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import PanZoomCanvas from '$lib/components/PanZoomCanvas.svelte';
   import {
-    NODE_COLOR_VAR, NODE_SHAPE, edgeGeometry, edgeSentence, edgeText, filterGraph, layoutInput, makeSimulation, bestLayout, focusSets, layoutSize,
+    NODE_COLOR_VAR, NODE_SHAPE, edgeGeometry, edgeSentence, edgeText, filterGraph, layoutInput, makeSimulation, bestLayout, seedNewNodes, focusSets, layoutSize,
     nodeRadius, parallelIndex, presentTypes, shapePath, sliderAsOf, spanText, isMultiBook
   } from '$lib/graph';
   import { visibleRect } from '$lib/boards';
@@ -31,6 +31,8 @@
   let groupByType = $state(true);
   let focusId = $state<string | null>(null);
   let hoverId = $state<string | null>(null);
+  /** The entry that has keyboard focus. Kept apart from `hoverId` so the pointer leaving one never clears the other. */
+  let kbdId = $state<string | null>(null);
 
   const asOf = $derived(sliderAsOf(chapters, slider));
   const present = $derived(presentTypes(raw, ENTRY_TYPES.map((t) => t.type)));
@@ -122,6 +124,8 @@
         const b = before.get(n.id);
         if (b && !pins.has(n.id)) { n.x = b.x; n.y = b.y; }
       }
+      // New nodes start beside a neighbour that is already on the canvas (or near the centre), not stacked at the corner.
+      seedNewNodes(input.nodes, input.links, new Set(input.nodes.filter((n) => before.has(n.id) || pins.has(n.id)).map((n) => n.id)));
       const s = makeSimulation(input.nodes, input.links, width, height, opts);
       if (input.nodes.some((n) => !before.has(n.id))) {
         const ticks = Math.ceil(Math.log(s.alphaMin()) / Math.log(1 - s.alphaDecay()));
@@ -322,7 +326,7 @@
           {@const geo = edgeGeometry(a, b, radius.get(e.from) ?? 12, radius.get(e.to) ?? 12, p?.index, p?.count)}
           {@const hot = !!focus?.edges.has(e.id)}
           <g class="edge" class:membership={e.source === 'membership'} class:hot class:dim={!!focus && !hot}
-             class:showlabel={hot || (!focus && hoverId !== null && (e.from === hoverId || e.to === hoverId))}>
+             class:showlabel={hot || (!focus && ((hoverId !== null && (e.from === hoverId || e.to === hoverId)) || (kbdId !== null && (e.from === kbdId || e.to === kbdId))))}>
             <title>{edgeSentence(e, nodeById)}</title>
             <path d={geo.path} fill="none" marker-end={e.directional ? 'url(#arrow)' : undefined} />
             <text x={geo.labelX} y={geo.labelY} text-anchor="middle" class="elabel">{edgeText(e)}</text>
@@ -338,8 +342,8 @@
              aria-label="{n.name}, {typeLabel(n.type)}, {n.degree} {n.degree === 1 ? 'connection' : 'connections'}{focusId === n.id ? ', focused' : ''}{pinned ? ', pinned in place' : ''}. Press Space to focus its connections, Enter to open the entry, arrow keys to move it"
              onpointerdown={(ev) => drag.down(ev, n.id)} onpointermove={drag.move} onpointerup={drag.up} onpointercancel={drag.cancel}
              ondblclick={() => void openEntry(n.id)}
-             onpointerenter={() => (hoverId = n.id)} onpointerleave={() => (hoverId = null)} onblur={() => (hoverId = null)}
-             onfocus={() => { hoverId = n.id; focused(n.id); }} onkeydown={(ev) => nodeKey(ev, n.id)}>
+             onpointerenter={() => (hoverId = n.id)} onpointerleave={() => (hoverId = null)} onblur={() => { if (kbdId === n.id) kbdId = null; }}
+             onfocus={() => { kbdId = n.id; focused(n.id); }} onkeydown={(ev) => nodeKey(ev, n.id)}>
             <path d={shapePath(NODE_SHAPE[n.type], r)} class="shape" class:open={NODE_SHAPE[n.type] === 'ring'}
                   style="--c: var({NODE_COLOR_VAR[n.type]})" />
             {#if pinned}<circle class="pin" cx={r * 0.75} cy={-r * 0.75} r="4" aria-hidden="true" />{/if}

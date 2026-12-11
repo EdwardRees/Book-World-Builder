@@ -127,7 +127,25 @@ describe('bookshelf home', () => {
     await show();
     expect(document.querySelector('ul.books')).toBeNull();
     expect(document.querySelector('button.add')).toBeNull();
-    expect(document.querySelector('h1')!.textContent).toBe('Loading…');
+    (m.manuscript as { book: unknown }).book = saved;
+  });
+  it('after +, picking the already-checked Manage saves it as the launch view', async () => {
+    await show();
+    document.querySelector<HTMLButtonElement>('button.add')!.click();
+    await settle();
+    expect(radio('Manage').checked).toBe(true);
+    expect(st().setHomeView).not.toHaveBeenCalled();
+    radio('Manage').click();
+    await settle();
+    expect(st().setHomeView).toHaveBeenCalledWith('manage');
+  });
+  it('shows Manage, not a dead end, when settings have loaded and no book is active', async () => {
+    const saved = m.manuscript.book;
+    (m.manuscript as { book: unknown }).book = null;
+    await show();
+    expect(document.querySelector('form.create')).not.toBeNull();
+    expect(document.querySelector('ul.books')).toBeNull();
+    expect(document.querySelector('h1')!.textContent).not.toBe('Loading…');
     (m.manuscript as { book: unknown }).book = saved;
   });
   it('shows a book cover image on the shelf', async () => {

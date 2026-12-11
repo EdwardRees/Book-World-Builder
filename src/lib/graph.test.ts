@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   attemptBudget, bestLayout, layoutAttempt, chapterOptionLabel, computeLayout, countCrossings, edgeGeometry, edgeSentence, edgeText, filterGraph, focusSets, kindLabel, NODE_SHAPE,
-  labelWidth, layoutInput, layoutSize, parallelIndex, presentTypes, shapePath, sliderAsOf, spanText, typeAnchors
+  labelWidth, layoutInput, seedNewNodes, layoutSize, parallelIndex, presentTypes, shapePath, sliderAsOf, spanText, typeAnchors
 } from './graph';
 import { ENTRY_TYPES } from './world';
+import { CENTER } from './graph';
 import type { EntryType, Graph, GraphEdge, GraphNode, WorldChapter } from './types';
 
 const n = (id: string, type: EntryType = 'character'): GraphNode => ({ id, name: id.toUpperCase(), type, degree: 0 });
@@ -278,5 +279,38 @@ describe('focusSets', () => {
     const f = focusSets({ nodes: g.nodes, edges: [...g.edges, e('bb', 'b', 'b')] }, 'b')!;
     expect([...f.nodes].sort()).toEqual(['a', 'b', 'c']);
     expect(f.edges.has('bb')).toBe(true);
+  });
+});
+
+describe('seedNewNodes', () => {
+  const lay = (ids: string[], edges: GraphEdge[], placedPos: Record<string, [number, number]>) => {
+    const g: Graph = { nodes: ids.map((i) => n(i)), edges };
+    const { nodes, links } = layoutInput(g);
+    for (const nd of nodes) if (placedPos[nd.id]) [nd.x, nd.y] = placedPos[nd.id];
+    return { nodes, links, placed: new Set(Object.keys(placedPos)) };
+  };
+  const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
+  const distinct = (ns: { x: number; y: number }[]) => new Set(ns.map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)}`)).size === ns.length;
+
+  it('starts new nodes distinct and near a placed neighbour, or near the centre when they have none', () => {
+    const { nodes, links, placed } = lay(['p', 'q', 'n1', 'n2', 'n3', 'f1', 'f2', 'f3'],
+      [e('e1', 'p', 'n1'), e('e2', 'n2', 'p'), e('e3', 'p', 'n3')], { p: [200, 100], q: [700, 500] });
+    seedNewNodes(nodes, links, placed);
+    const by = (id: string) => nodes.find((x) => x.id === id)!;
+    const linked = ['n1', 'n2', 'n3'].map(by);
+    expect(distinct(linked)).toBe(true);
+    for (const nd of linked) expect(dist(nd, by('p'))).toBeLessThanOrEqual(120);
+    const loose = ['f1', 'f2', 'f3'].map(by);
+    expect(distinct(loose)).toBe(true);
+    for (const nd of loose) expect(dist(nd, CENTER)).toBeLessThanOrEqual(120);
+    expect(distinct(nodes)).toBe(true);
+    expect(by('p')).toMatchObject({ x: 200, y: 100 }); // placed nodes do not move
+  });
+  it('is deterministic', () => {
+    const a = lay(['p', 'n1', 'n2'], [e('e1', 'p', 'n1')], { p: [10, 20] });
+    const b = lay(['p', 'n1', 'n2'], [e('e1', 'p', 'n1')], { p: [10, 20] });
+    seedNewNodes(a.nodes, a.links, a.placed);
+    seedNewNodes(b.nodes, b.links, b.placed);
+    expect(a.nodes.map((x) => [x.x, x.y])).toEqual(b.nodes.map((x) => [x.x, x.y]));
   });
 });

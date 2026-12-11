@@ -178,6 +178,33 @@ export function layoutInput(g: Graph, pins?: ReadonlyMap<string, { x: number; y:
   };
 }
 
+/**
+ * Gives each node that is not in `placed` a starting position, so new nodes do not all begin stacked at the origin:
+ * next to its first already-placed neighbour, or near the layout centre when it has none. Each new node steps along
+ * a golden-angle spiral by its index among the new nodes (radius 30 growing 12 a step, capped at 100), so starts are
+ * distinct and within 120 of the anchor. Deterministic; placed nodes are not touched.
+ */
+export function seedNewNodes(nodes: LayoutNode[], links: LayoutLink[], placed: ReadonlySet<string>): void {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const idOf = (e: LayoutNode | string | number | undefined) => (typeof e === 'object' ? e.id : String(e));
+  const neighbour = new Map<string, string>();
+  for (const l of links) {
+    const a = idOf(l.source), b = idOf(l.target);
+    if (placed.has(a) && !placed.has(b) && !neighbour.has(b)) neighbour.set(b, a);
+    if (placed.has(b) && !placed.has(a) && !neighbour.has(a)) neighbour.set(a, b);
+  }
+  let k = 0;
+  for (const n of nodes) {
+    if (placed.has(n.id)) continue;
+    const anchor = byId.get(neighbour.get(n.id) ?? '') ?? CENTER;
+    const angle = k * 2.399963229728653; // the golden angle
+    const radius = Math.min(100, 30 + 12 * k);
+    n.x = anchor.x + Math.cos(angle) * radius;
+    n.y = anchor.y + Math.sin(angle) * radius;
+    k++;
+  }
+}
+
 export function makeSimulation(
   nodes: LayoutNode[], links: LayoutLink[], width: number, height: number,
   opts?: { types?: Map<string, EntryType>; groupByType?: boolean }

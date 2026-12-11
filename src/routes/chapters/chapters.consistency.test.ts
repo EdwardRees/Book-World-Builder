@@ -17,6 +17,7 @@ vi.mock('$lib/stores/settings.svelte', () => ({
 }));
 import Page from './+page.svelte';
 import { manuscript } from '$lib/stores/manuscript.svelte';
+import { clearLeftBehind } from '$lib/chapterLeftovers';
 
 const full = (id: string, n: number) => ({
   id, book_id: 'b1', position: n, kind: 'chapter', number_label: String(n), title: `T${n}`, word_count: 10, status: 'draft',
@@ -26,6 +27,7 @@ const settle = async () => { for (let i = 0; i < 12; i++) { await tick(); await 
 let app: ReturnType<typeof mount> | undefined;
 
 beforeEach(() => {
+  clearLeftBehind();
   db.chapters = [full('c1', 1), full('c2', 2)];
   const row = (c: Record<string, unknown>) => ({ id: c.id, position: c.position, kind: c.kind, number_label: c.number_label, title: c.title, word_count: c.word_count, status: c.status, summary_text: c.summary_text, pov_entry_id: c.pov_entry_id });
   const sum = (c: Record<string, unknown>) => ({ id: c.id, position: c.position, kind: c.kind, number_label: c.number_label, title: c.title, word_count: c.word_count, status: c.status });
@@ -79,5 +81,34 @@ describe('Chapters page and the real manuscript store', () => {
     await settle();
     expect(manuscript.current?.id).toBe('c1');
     expect(manuscript.current?.summary_text).toBe('Mara finds the letter.');
+  });
+  it('a rejected save belongs to its own card: another chapter\'s failed flush does not alert this one, and a later save clears it', async () => {
+    app = mount(Page, { target: document.body });
+    await settle();
+    const cardAt = (i: number) => document.querySelectorAll<HTMLElement>('[data-testid="chapter-card"]')[i];
+    const typeAndBlur = (i: number, v: string) => {
+      const ta = cardAt(i).querySelector<HTMLTextAreaElement>('textarea')!;
+      ta.value = v;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.dispatchEvent(new Event('blur'));
+    };
+    // 1. A queued patch for B (from the Write page) is rejected when A's save flushes it first; A itself saves fine.
+    const ok = api.updateChapterBreakdown.getMockImplementation()!;
+    api.updateChapterBreakdown.mockImplementation(async (id: string, p: { summary?: string }) => { if (id === 'c2') throw new Error('B failed'); return ok(id, p); });
+    manuscript.queueBreakdown('c2', { notes: '{"a":1}' });
+    typeAndBlur(0, 'A saved');
+    await settle();
+    expect(cardAt(0).querySelector('[role="alert"]')).toBeNull();
+    // 2. A's own save is rejected: only A's card alerts.
+    api.updateChapterBreakdown.mockImplementation(async (id: string) => { if (id === 'c1') throw new Error('A failed'); });
+    typeAndBlur(0, 'A rejected');
+    await settle();
+    expect(cardAt(0).querySelector('[role="alert"]')).toBeTruthy();
+    expect(cardAt(1).querySelector('[role="alert"]')).toBeNull();
+    // 3. A saves successfully on a retry (blur, no new typing): its alert clears.
+    api.updateChapterBreakdown.mockImplementation(ok);
+    cardAt(0).querySelector('textarea')!.dispatchEvent(new Event('blur'));
+    await settle();
+    expect(cardAt(0).querySelector('[role="alert"]')).toBeNull();
   });
 });

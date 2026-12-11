@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { data } from '$lib/data';
   import { manuscript, chapterLabel } from '$lib/stores/manuscript.svelte';
   import { settings } from '$lib/stores/settings.svelte';
   import { barPercent, filterChapters, parsePovFilter, parseStatusFilter } from '$lib/chapterDashboard';
+  import { keepLeftBehind, takeLeftBehind } from '$lib/chapterLeftovers';
   import { statusCounts, totalWords } from '$lib/progress';
   import type { ChapterOverview, ChapterStatus, EntrySummary } from '$lib/types';
 
@@ -21,6 +22,9 @@
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   let queue: Promise<unknown> = Promise.resolve();
   let loadSeq = 0;
+  let leavingBook: string | null = null;
+  /** Labels of the chapters shown, so a failed save can still name its chapter after the rows are gone. */
+  let labels: Record<string, string> = {};
 
   const bookId = $derived(manuscript.book?.book_id ?? null);
   const worldId = $derived(manuscript.book?.world_id ?? null);
@@ -29,7 +33,14 @@
     const b = bookId;
     const w = worldId;
     untrack(() => {
-      void commitAll();
+      // The old book's rows go at once (and its unsaved edits are saved or kept), not after the flush and reload.
+      const leaving = leavingBook;
+      leavingBook = b;
+      rows = [];
+      characters = [];
+      loading = true;
+      loadError = null;
+      void flushLeaving(leaving);
       void load(b, w);
     });
   });
@@ -49,6 +60,11 @@
       if (seq !== loadSeq) return;
       rows = r;
       characters = c;
+      labels = Object.fromEntries(r.map((x) => [x.id, label(x)]));
+      for (const [id, item] of takeLeftBehind(b, r.map((x) => x.id))) {
+        drafts[id] = item.text;
+        cardErrors[id] = `Your last edit to ${item.label} could not be saved${item.reason ? `: ${item.reason}` : ''}. Your text is kept here; try again.`;
+      }
     } catch (e) {
       if (seq !== loadSeq) return;
       loadError = String(e);
@@ -92,9 +108,7 @@
   /** Saves a patch for one chapter; true when it was accepted. */
   function save(id: string, patch: { summary?: string; pov_entry_id?: string | null }): Promise<boolean> {
     return enqueue(async () => {
-      const before = manuscript.breakdownRejected;
-      await manuscript.commitBreakdown(id, patch);
-      if (manuscript.breakdownRejected !== before) {
+      if (!(await manuscript.commitBreakdown(id, patch))) {
         setError(id, 'Could not save this change. Your text is kept here; try again.');
         return false;
       }
@@ -131,9 +145,11 @@
 
   async function setStatus(id: string, status: ChapterStatus, el: HTMLSelectElement) {
     setError(id, null);
+    const before = shown.map((r) => r.id);
     try {
       await manuscript.updateMeta(id, { status });
       patchRow(id, { status });
+      void keepFocus(id, before);
     } catch (e) {
       setError(id, `Could not change the status: ${String(e)}`);
       el.value = rows.find((r) => r.id === id)?.status ?? el.value;
@@ -141,8 +157,10 @@
   }
 
   async function setPov(id: string, el: HTMLSelectElement) {
+    const before = shown.map((r) => r.id);
     const ok = await save(id, { pov_entry_id: el.value === '' ? null : el.value });
-    if (!ok) {
+    if (ok) void keepFocus(id, before);
+    else {
       const cur = rows.find((r) => r.id === id)?.pov_entry_id;
       el.value = cur && knownIds.has(cur) ? cur : '';
     }
@@ -159,7 +177,36 @@
     void settings.setChaptersPov('all');
   }
 
-  onDestroy(() => { void commitAll(); });
+  /** Saves unsaved summaries on leaving a book or the page; any that fail are kept for the next time Chapters shows that book. */
+  async function flushLeaving(bookOf: string | null) {
+    const ids = Object.keys(drafts);
+    const names = { ...labels };
+    await commitAll();
+    for (const id of ids) {
+      const text = drafts[id];
+      if (text === undefined) continue;
+      if (bookOf) keepLeftBehind(id, { bookId: bookOf, label: names[id] ?? 'this chapter', text, reason: manuscript.error ?? '' });
+      delete drafts[id];
+      delete cardErrors[id];
+    }
+  }
+
+  /** After an edit may have removed a card from the filtered view, keeps keyboard focus: next card, else previous, else the filter bar. */
+  async function keepFocus(id: string, before: string[]) {
+    await tick();
+    if (shown.some((r) => r.id === id)) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && document.body.contains(active)) return;
+    const i = before.indexOf(id);
+    const after = new Set(shown.map((r) => r.id));
+    const target = before.slice(i + 1).find((x) => after.has(x)) ?? before.slice(0, i).reverse().find((x) => after.has(x));
+    const el = target
+      ? document.querySelector<HTMLElement>(`[data-chapter-id="${target}"] button.title`)
+      : document.querySelector<HTMLElement>('select[aria-label="Filter by status"]');
+    el?.focus();
+  }
+
+  onDestroy(() => { void flushLeaving(leavingBook); });
 </script>
 
 {#snippet povSelect(r: ChapterOverview)}
@@ -217,7 +264,7 @@
     {:else if settings.chaptersLayout === 'list'}
       <ul class="list">
         {#each shown as r (r.id)}
-          <li data-testid="chapter-row">
+          <li data-testid="chapter-row" data-chapter-id={r.id}>
             <button type="button" class="link title" onclick={() => openChapter(r.id)}>{label(r)}</button>
             <span class="words">{n(r.word_count)} words</span>
             {@render statusSelect(r)}
@@ -230,7 +277,7 @@
     {:else}
       <ul class="cards">
         {#each shown as r (r.id)}
-          <li class="card" data-testid="chapter-card">
+          <li class="card" data-testid="chapter-card" data-chapter-id={r.id}>
             <button type="button" class="link title" onclick={() => openChapter(r.id)}>{label(r)}</button>
             <div class="wordrow">
               <div class="bar" aria-hidden="true"><div class="fill" style:width="{barPercent(r.word_count, maxWords)}%"></div></div>

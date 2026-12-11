@@ -30,8 +30,8 @@ vi.mock('$lib/stores/manuscript.svelte', async () => {
       await Promise.resolve(); await Promise.resolve();
       const p = pending.slot;
       pending.slot = null;
-      if (!p) return;
-      try { await api.updateChapterBreakdown(p.id, p.patch); } catch (e) { manuscript.error = String(e); manuscript.breakdownRejected++; }
+      if (!p) return true;
+      try { await api.updateChapterBreakdown(p.id, p.patch); return true; } catch (e) { manuscript.error = String(e); manuscript.breakdownRejected++; return false; }
     }),
     updateMeta: vi.fn(async (id: string, meta: { status: string }) => {
       const s = await api.updateChapterMeta(id, meta);
@@ -53,6 +53,7 @@ vi.mock('$lib/stores/settings.svelte', async () => {
   return { settings };
 });
 import Page from './+page.svelte';
+import { clearLeftBehind } from '$lib/chapterLeftovers';
 
 type M = { flush: ReturnType<typeof vi.fn>; book: { book_id: string; world_id: string }; chapters: Record<string, unknown>[]; error: string | null; breakdownRejected: number; open: ReturnType<typeof vi.fn>; commitBreakdown: ReturnType<typeof vi.fn> };
 const ms = () => store.manuscript as unknown as M;
@@ -76,6 +77,7 @@ beforeEach(() => {
   api.updateChapterBreakdown.mockReset().mockResolvedValue(undefined);
   api.updateChapterMeta.mockReset().mockImplementation(async (id: string, m: { status: string }) => ({ id, ...m }));
   nav.goto.mockClear();
+  clearLeftBehind();
   ms().book = { book_id: 'b1', world_id: 'w' };
   ms().error = null;
   ms().breakdownRejected = 0;
@@ -299,5 +301,72 @@ describe('Chapters page', () => {
   it('labels each summary with its chapter', async () => {
     await show();
     expect(summaryOf(0).getAttribute('aria-label')).toBe('Summary of Chapter 1. One');
+  });
+  it('a save that fails while leaving is kept and shown the next time Chapters opens', async () => {
+    await show();
+    type(summaryOf(0), 'unsaved');
+    api.updateChapterBreakdown.mockRejectedValue(new Error('disk full'));
+    unmount(app!);
+    app = undefined;
+    await settle();
+    api.updateChapterBreakdown.mockResolvedValue(undefined);
+    await show();
+    expect(summaryOf(0).value).toBe('unsaved');
+    const alert = cards()[0].querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain('Your last edit to Chapter 1. One could not be saved');
+    expect(alert.textContent).toContain('disk full');
+    expect(cards()[1].querySelector('[role="alert"]')).toBeNull();
+  });
+  it('a save that fails on a book switch is shown when that book comes back', async () => {
+    await show();
+    type(summaryOf(0), 'unsaved');
+    api.updateChapterBreakdown.mockRejectedValue(new Error('disk full'));
+    api.listChapterOverview.mockImplementation(async () => [row('x1', 1, 5)]);
+    ms().book = { book_id: 'b2', world_id: 'w' };
+    await settle();
+    expect(document.body.textContent).not.toContain('could not be saved');
+    api.listChapterOverview.mockImplementation(async () => [row('c1', 1, 100), row('c2', 2, 50)]);
+    ms().book = { book_id: 'b1', world_id: 'w' };
+    await settle();
+    expect(summaryOf(0).value).toBe('unsaved');
+    expect(cards()[0].querySelector('[role="alert"]')!.textContent).toContain('could not be saved');
+  });
+  it('when a filter removes the edited card, focus moves to the next card, else the previous, else the filter bar', async () => {
+    api.listChapterOverview.mockImplementation(async () => [row('c1', 1, 1), row('c2', 2, 2), row('c3', 3, 3)]);
+    st().chaptersStatus = 'draft';
+    await show();
+    const finalise = async (i: number) => {
+      const s = cards()[i].querySelector<HTMLSelectElement>('select[aria-label^="Status"]')!;
+      s.focus();
+      s.value = 'final';
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+      await settle();
+    };
+    const firstControl = (i: number) => cards()[i].querySelector<HTMLElement>('button.title')!;
+    expect(cards()).toHaveLength(3);
+    await finalise(0); // c1 gone: next is c2
+    expect(cards()).toHaveLength(2);
+    expect(document.activeElement).toBe(firstControl(0));
+    expect(cards()[0].textContent).toContain('Chapter 2');
+    await finalise(1); // c3 gone (last): previous is c2
+    expect(cards()).toHaveLength(1);
+    expect(document.activeElement).toBe(firstControl(0));
+    await finalise(0); // nothing left: the filter bar
+    expect(cards()).toHaveLength(0);
+    expect(document.activeElement).toBe(document.querySelector('select[aria-label="Filter by status"]'));
+  });
+  it('clears the previous book\'s rows as soon as the book changes, while saving and reloading', async () => {
+    await show();
+    expect(cards()).toHaveLength(2);
+    let release!: () => void;
+    ms().flush.mockImplementationOnce(() => new Promise<void>((r) => { release = r; }));
+    ms().book = { book_id: 'b2', world_id: 'w' };
+    await settle();
+    expect(cards()).toHaveLength(0);
+    expect(document.body.textContent).not.toContain('Chapter 1. One');
+    api.listChapterOverview.mockImplementation(async () => [row('x1', 7, 5)]);
+    release();
+    await settle();
+    expect(cards()).toHaveLength(1);
   });
 });
