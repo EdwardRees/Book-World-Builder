@@ -9,6 +9,8 @@ beforeEach(() => {
   api.setSetting.mockReset();
   api.setSetting.mockResolvedValue(undefined);
   settings.lastPages = {};
+  settings.readMode = 'book';
+  settings.loaded = false;
 });
 
 describe('last page per area (settings store)', () => {
@@ -61,7 +63,14 @@ describe('read mode (settings store)', () => {
   });
   it('keeps the in-memory value when saving fails', async () => {
     api.setSetting.mockRejectedValue('nope');
+    expect(settings.readMode).toBe('book');
     await settings.setReadMode('reference');
     expect(settings.readMode).toBe('reference');
+  });
+  it('keeps book and still finishes loading when the settings cannot be read', async () => {
+    api.listSettings.mockRejectedValue(new Error('down'));
+    await settings.load();
+    expect(settings.readMode).toBe('book');
+    expect(settings.loaded).toBe(true);
   });
 });
