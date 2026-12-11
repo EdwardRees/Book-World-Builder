@@ -15,6 +15,14 @@ export type Geometry = Pick<PrintDocument, 'page_w_mm' | 'page_h_mm' | 'margin_i
 /** Strip gap above and below the pages, in CSS pixels (before zoom). */
 export const STRIP_PX = 12;
 
+/** The tiled sheet declarations (one sheet per `pageW` with a thin edge line), `paper` being the sheet colour. */
+export function sheetBackground(pageW: number, pageH: number, paper = '#fff'): string {
+  return (
+    `background-image: linear-gradient(90deg, ${paper} calc(100% - 3px), #bdbdbd 0); ` +
+    `background-size: ${pageW}px ${pageH}px; background-repeat: repeat-x; background-position: 0 ${STRIP_PX}px;`
+  );
+}
+
 /**
  * Screen-only style appended to the print document. Pages are columns: one column is the text area, the gap is both
  * side margins (inner and outer are averaged, so mirroring is not shown), and a tiled background draws the sheets.
@@ -31,8 +39,7 @@ export function previewStyle(g: Geometry, zoomPercent: number): string {
   const z = Math.max(25, Math.min(300, Math.round(zoomPercent))) / 100;
   return (
     `@media screen {` +
-    `html { zoom: ${z}; background-color: #6b6b6b; background-image: linear-gradient(90deg, #fff calc(100% - 3px), #bdbdbd 0); ` +
-    `background-size: ${w}px ${h}px; background-repeat: repeat-x; background-position: 0 ${STRIP_PX}px; min-height: ${h + 2 * STRIP_PX}px; } ` +
+    `html { zoom: ${z}; background-color: #6b6b6b; ${sheetBackground(w, h)} min-height: ${h + 2 * STRIP_PX}px; } ` +
     `body { box-sizing: content-box; margin: ${STRIP_PX + top}px 0 ${STRIP_PX}px ${side}px; width: ${textW}px; height: ${textH}px; ` +
     `column-width: ${textW}px; column-gap: ${2 * side}px; column-fill: auto; overflow: visible; } ` +
     `div.pb-title, div.pb-toc, div.pb-copyright, div.pb-dedication, div.pb-epigraph, div.pb-chapter, div.pb-back { break-before: column; } ` +

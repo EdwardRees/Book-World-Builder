@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
-import { clampZoomIndex, frameHeightPx, mmToPx, mountPrintDocument, previewDocument, previewStyle, ZOOMS } from './printPreview';
+import { clampZoomIndex, frameHeightPx, mmToPx, mountPrintDocument, previewDocument, previewStyle, sheetBackground, ZOOMS } from './printPreview';
 
 const g = { page_w_mm: 127, page_h_mm: 203.2, margin_inner_mm: 20, margin_outer_mm: 12, margin_top_mm: 18, margin_bottom_mm: 18 };
 
@@ -20,6 +20,13 @@ describe('printPreview', () => {
     expect(css).toContain(`column-width: ${(mmToPx(127) - 2 * mmToPx(16)).toFixed(2).replace(/\.?0+$/, '')}px`);
     expect(css).toContain('break-before: column');
     expect(css).toContain('zoom: 1;');
+  });
+  it('shares the sheet background and lets the paper colour change', () => {
+    const w = mmToPx(127), h = mmToPx(203.2);
+    expect(previewStyle(g, 100)).toContain(sheetBackground(w, h));
+    const themed = sheetBackground(w, h, 'var(--bg)');
+    expect(themed).toContain('var(--bg)');
+    expect(themed).not.toContain('#fff');
   });
   it('survives zero, negative and non-finite geometry', () => {
     const css = previewStyle({ ...g, page_w_mm: NaN, margin_inner_mm: -5 }, 9999);
