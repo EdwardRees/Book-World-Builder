@@ -11,19 +11,29 @@
   import { assetUrl } from '$lib/assets';
   import { data } from '$lib/data';
   import { bookStyle } from '$lib/stores/bookStyle.svelte';
+  import { ParagraphFormat } from '$lib/editor/extensions/paragraphFormat';
   import { Mentions, setMentionConfig, type MentionConfig } from '$lib/editor/extensions/mentions';
 
   let {
     content,
     mentions,
     onmention,
-    label = 'Chapter text (read only)'
+    label = 'Chapter text (read only)',
+    paged = false,
+    bodyStyle = '',
+    heading = null
   }: {
     content: string;
     mentions: MentionConfig;
     /** Called with the entry id when a highlighted mention is clicked or activated by keyboard. */
     onmention: (entryId: string, trigger: HTMLElement) => void;
     label?: string;
+    /** Lay out for the page strip: no padding, width or height of its own; content flows into columns. */
+    paged?: boolean;
+    /** `bodyCss(layout)`; applied as the root style when paged. */
+    bodyStyle?: string;
+    /** Chapter title shown above the text when paged. */
+    heading?: string | null;
   } = $props();
 
   let el: HTMLDivElement;
@@ -46,7 +56,7 @@
       extensions: [StarterKit.configure({ heading: { levels: [1, 2, 3] } }), Typography, SmallCaps,
         SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl }),
         Image.configure({ resolveSrc: assetUrl, resolveAlt: async (id) => (await data.getAsset(id)).alt_text }),
-        Letter, ...TextThreadBlock,
+        Letter, ...TextThreadBlock, ParagraphFormat,
         Mentions],
       editorProps: { attributes: { class: 'prose', 'aria-label': label, 'aria-readonly': 'true' } }
     });
@@ -80,7 +90,10 @@
 
 <!-- Interaction is delegated to the focusable, role=button mention spans inside. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="reader" bind:this={el} onclick={click} onkeydown={keydown}></div>
+<div class="reader" class:paged style={paged ? `${bodyStyle}${bookStyle.paraDefaultsCss}` || undefined : undefined} onclick={click} onkeydown={keydown}>
+  {#if paged && heading}<h1 class="chapter-heading">{heading}</h1>{/if}
+  <div bind:this={el}></div>
+</div>
 
 <style>
   .reader { padding: 2rem 1rem; }
@@ -93,6 +106,16 @@
   .reader :global(.wf-image img:not([src])) { display: none; }
   .reader :global(.wf-image.broken)::before { content: 'Image unavailable'; display: block; padding: 1rem; border: 1px dashed var(--divider); color: var(--muted); font-size: 0.85rem; }
   .reader :global(.wf-image figcaption) { font-size: 0.85rem; color: var(--muted); margin-top: 0.3em; }
+  .reader.paged { padding: 0; }
+  .reader.paged :global(.prose) { max-width: none; margin: 0; }
+  .reader.paged :global(.prose > p) {
+    margin: var(--para-space-before, 0) var(--para-indent-right, 0) var(--para-space-after, var(--book-gap, 0)) var(--para-indent-left, 0);
+    text-indent: var(--para-indent-first, var(--book-indent, 0)); line-height: var(--para-line-height, inherit); text-align: var(--para-align, start);
+  }
+  .reader.paged :global(.prose) { font-family: inherit; font-size: inherit; line-height: inherit; }
+  .chapter-heading { text-align: center; font-size: 1.8em; margin: 1em 0 1em; break-after: avoid; }
+  .reader.paged :global(.wf-image img) { max-height: var(--page-text-h, 70vh); width: auto; object-fit: contain; }
+  .reader.paged :global(.wf-image), .reader.paged :global(.letter), .reader.paged :global(.text-thread), .reader.paged :global(.scene-break) { break-inside: avoid; }
   .reader :global(.prose blockquote) { border-left: 3px solid var(--divider); margin-left: 0; padding-left: 1rem; color: var(--muted); }
 
   /* Custom blocks (letters, text threads); colours come from the theme variables. */
