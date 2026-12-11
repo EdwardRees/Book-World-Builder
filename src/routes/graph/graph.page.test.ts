@@ -231,4 +231,23 @@ describe('graph page: group by type', () => {
     expect(at('a')).toEqual([123, 234]);
     expect(at('b')).not.toEqual(b0);
   });
+
+  it('moving one node leaves the rest of a fresh layout nearly where it was', async () => {
+    const types = ['character', 'place', 'item'] as const;
+    const ids = 'abcdefghij'.split('');
+    const ring: Graph = {
+      nodes: ids.map((id, i) => ({ id, name: `Node ${id}`, type: types[i % 3], degree: 2 })),
+      edges: ids.map((id, i) => ({ ...graph.edges[0], id: `e${i}`, from: id, to: ids[(i + 1) % ids.length] }))
+        .concat([{ ...graph.edges[0], id: 'x1', from: 'a', to: 'f' }, { ...graph.edges[0], id: 'x2', from: 'c', to: 'h' }])
+    };
+    api.getGraph.mockImplementation(async () => structuredClone(ring));
+    await open();
+    const others = ids.filter((id) => id !== 'a');
+    const before = others.map(at);
+    key(node('a'), 'ArrowRight');
+    await vi.advanceTimersByTimeAsync(3000);
+    flushSync();
+    const drift = others.map(at).map((p, i) => Math.hypot(p[0] - before[i][0], p[1] - before[i][1]));
+    expect(Math.max(...drift)).toBeLessThan(25);
+  });
 });
