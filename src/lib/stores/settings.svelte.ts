@@ -1,4 +1,5 @@
 import { data } from '$lib/data';
+import { parseReadMode, type ReadMode } from '$lib/readerPages';
 import { LAST_PAGES_SETTING, parseLastPages, withVisit, type LastPages } from '$lib/nav';
 
 /** App settings kept in the `settings` table (IDEA.md section 7). Booleans are stored as 'true' / 'false'. */
@@ -11,6 +12,8 @@ class Settings {
   navCollapsed = $state(false);
   /** The page last visited in each navigation area (area id to page href). */
   lastPages = $state<LastPages>({});
+  /** The Read page layout: paginated 'book' spreads or continuous 'reference' scroll. */
+  readMode = $state<ReadMode>('book');
   loaded = $state(false);
 
   async load() {
@@ -20,6 +23,7 @@ class Settings {
       this.tabIndent = all.tab_indent !== 'false';
       this.spellcheck = all.spellcheck !== 'false';
       this.navCollapsed = all.nav_collapsed === 'true';
+      this.readMode = parseReadMode(all.read_mode);
     } catch {
       /* defaults stay */
     }
@@ -34,6 +38,11 @@ class Settings {
   async setNavCollapsed(v: boolean) {
     this.navCollapsed = v;
     try { await data.setSetting('nav_collapsed', String(v)); } catch { /* keep the in-memory value */ }
+  }
+
+  async setReadMode(m: ReadMode) {
+    this.readMode = m;
+    try { await data.setSetting('read_mode', m); } catch { /* keep the in-memory value */ }
   }
 
   /** Remembers `pathname` as the last page of its area (ignored outside the nav, or when unchanged). */
