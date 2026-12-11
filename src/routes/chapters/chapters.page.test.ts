@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
   updateChapterBreakdown: vi.fn(),
   updateChapterMeta: vi.fn()
 }));
+const pending = vi.hoisted(() => ({ slot: null as { id: string; patch: unknown } | null }));
 const nav = vi.hoisted(() => ({ goto: vi.fn(async () => {}) }));
 const store = vi.hoisted(() => ({ manuscript: null as never, settings: null as never }));
 vi.mock('$lib/data', () => ({ data: api }));
@@ -22,8 +23,14 @@ vi.mock('$lib/stores/manuscript.svelte', async () => {
     breakdownRejected: 0,
     flushBreakdown: vi.fn(async () => {}),
     open: vi.fn(async () => {}),
+    // Models the store's single pending slot: a call made while another is in flight overwrites it.
     commitBreakdown: vi.fn(async (id: string, patch: unknown) => {
-      try { await api.updateChapterBreakdown(id, patch); } catch (e) { manuscript.error = String(e); manuscript.breakdownRejected++; }
+      pending.slot = { id, patch };
+      await Promise.resolve(); await Promise.resolve();
+      const p = pending.slot;
+      pending.slot = null;
+      if (!p) return;
+      try { await api.updateChapterBreakdown(p.id, p.patch); } catch (e) { manuscript.error = String(e); manuscript.breakdownRejected++; }
     }),
     updateMeta: vi.fn(async (id: string, meta: { status: string }) => {
       const s = await api.updateChapterMeta(id, meta);
@@ -76,7 +83,7 @@ beforeEach(() => {
   Object.assign(st(), { chaptersLayout: 'cards', chaptersStatus: 'all', chaptersPov: 'all' });
   st().setChaptersLayout.mockClear();
 });
-afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; vi.useRealTimers(); });
+afterEach(() => { pending.slot = null; if (app) unmount(app); app = undefined; document.body.innerHTML = ''; vi.useRealTimers(); });
 
 describe('Chapters page', () => {
   it('renders a card per chapter with title, words and a literal summary', async () => {
@@ -189,5 +196,73 @@ describe('Chapters page', () => {
     api.listChapterOverview.mockImplementation(async () => []);
     await show();
     expect(document.body.textContent).toContain('No chapters yet');
+  });
+  it('exposes the cards as a list', async () => {
+    await show();
+    const ul = document.querySelector('ul.cards')!;
+    expect(ul.querySelectorAll(':scope > li')).toHaveLength(2);
+    expect(cards().every((c) => c.tagName === 'LI')).toBe(true);
+  });
+  it('a failed status change restores the select and alerts on the card', async () => {
+    api.updateChapterMeta.mockRejectedValue(new Error('no'));
+    await show();
+    const s = cards()[0].querySelector<HTMLSelectElement>('select[aria-label^="Status"]')!;
+    s.value = 'final';
+    s.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    expect(s.value).toBe('draft');
+    expect(cards()[0].querySelector('[role="alert"]')).toBeTruthy();
+  });
+  it('a POV change saves the id, or null for No POV', async () => {
+    await show();
+    const p = cards()[0].querySelector<HTMLSelectElement>('select[aria-label^="POV"]')!;
+    p.value = 'e2';
+    p.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    expect(api.updateChapterBreakdown).toHaveBeenCalledWith('c1', { pov_entry_id: 'e2' });
+    p.value = '';
+    p.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    expect(api.updateChapterBreakdown).toHaveBeenLastCalledWith('c1', { pov_entry_id: null });
+  });
+  it('a failed POV change restores the select and alerts on the card', async () => {
+    api.updateChapterBreakdown.mockRejectedValue(new Error('no'));
+    await show();
+    const p = cards()[0].querySelector<HTMLSelectElement>('select[aria-label^="POV"]')!;
+    p.value = 'e2';
+    p.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    expect(p.value).toBe('e1');
+    expect(cards()[0].querySelector('[role="alert"]')).toBeTruthy();
+  });
+  it('a POV save does not clobber a failed summary draft', async () => {
+    api.updateChapterBreakdown.mockImplementation(async (_id: string, patch: Record<string, unknown>) => { if ('summary' in patch) throw new Error('no'); });
+    await show();
+    type(summaryOf(0), 'kept');
+    summaryOf(0).dispatchEvent(new Event('blur'));
+    await settle();
+    const p = cards()[0].querySelector<HTMLSelectElement>('select[aria-label^="POV"]')!;
+    p.value = 'e2';
+    p.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    expect(summaryOf(0).value).toBe('kept');
+  });
+  it('opening aborts when the pending save fails', async () => {
+    api.updateChapterBreakdown.mockRejectedValue(new Error('no'));
+    await show();
+    type(summaryOf(1), 'pending');
+    [...cards()[1].querySelectorAll('button')].find((b) => b.textContent!.includes('Chapter 2'))!.click();
+    await settle();
+    expect(ms().open).not.toHaveBeenCalled();
+    expect(nav.goto).not.toHaveBeenCalled();
+    expect(cards()[1].querySelector('[role="alert"]')).toBeTruthy();
+  });
+  it('leaving the page saves a dirty draft', async () => {
+    await show();
+    type(summaryOf(0), 'unsaved');
+    unmount(app!);
+    app = undefined;
+    await settle();
+    expect(api.updateChapterBreakdown).toHaveBeenCalledWith('c1', { summary: 'unsaved' });
   });
 });
