@@ -26,7 +26,7 @@
     worldHref: string;
   } = $props();
 
-  // Books whose cover image failed to load fall back to the generated cover.
+  // Cover urls that failed to load fall back to the generated cover; keyed by url so a new cover is tried afresh.
   let failed = $state<Record<string, boolean>>({});
 
   const sorted = $derived([...books].sort((a, b) => a.series_order - b.series_order));
@@ -51,8 +51,8 @@
           title={describe(b)}
           onclick={() => onopen(b.book_id)}
         >
-          {#if cover?.url && !failed[b.book_id]}
-            <img class="face" src={cover.url} alt={cover.alt} onerror={() => (failed[b.book_id] = true)} />
+          {#if cover?.url && !failed[cover.url]}
+            <img class="face" src={cover.url} alt={cover.alt} onerror={() => (failed[cover.url!] = true)} />
           {:else}
             <span class="face generated" style:background={colors.bg} style:color={colors.fg} aria-hidden="true">
               <span class="gen-title">{b.title}</span>
