@@ -296,3 +296,16 @@ export function edgeSentence(e: GraphEdge, nodes: Map<string, GraphNode>): strin
   const from = nodes.get(e.from)?.name ?? '?', to = nodes.get(e.to)?.name ?? '?';
   return `${from} ${e.directional ? '→' : '—'} ${to}: ${edgeText(e)}${e.source === 'membership' ? ' (membership)' : ''}`;
 }
+
+/** The entry, its direct neighbours, and the edges touching it; null when there is nothing to focus. */
+export function focusSets(g: Graph, id: string | null): { nodes: Set<string>; edges: Set<string> } | null {
+  if (id === null || !g.nodes.some((n) => n.id === id)) return null;
+  const nodes = new Set([id]), edges = new Set<string>();
+  for (const e of g.edges) {
+    if (e.from !== id && e.to !== id) continue;
+    edges.add(e.id);
+    nodes.add(e.from);
+    nodes.add(e.to);
+  }
+  return { nodes, edges };
+}

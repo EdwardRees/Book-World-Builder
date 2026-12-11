@@ -21,9 +21,13 @@ import Page from './+page.svelte';
 const graph: Graph = {
   nodes: [
     { id: 'a', name: 'Mira', type: 'character', degree: 1 },
-    { id: 'b', name: 'Tobias', type: 'character', degree: 1 }
+    { id: 'b', name: 'Tobias', type: 'character', degree: 2 },
+    { id: 'c', name: 'Harbor', type: 'place', degree: 1 }
   ],
-  edges: [{ id: 'e1', source: 'relationship', from: 'a', to: 'b', kind: 'ally', label: null, directional: false, start_chapter_id: null, end_chapter_id: null }]
+  edges: [
+    { id: 'e1', source: 'relationship', from: 'a', to: 'b', kind: 'ally', label: null, directional: false, start_chapter_id: null, end_chapter_id: null },
+    { id: 'e2', source: 'relationship', from: 'b', to: 'c', kind: 'visits', label: null, directional: true, start_chapter_id: null, end_chapter_id: null }
+  ]
 };
 
 let app: ReturnType<typeof mount> | undefined;
@@ -125,14 +129,115 @@ describe('graph page: moving nodes', () => {
     expect(live()).toContain('Mira moved to');
   });
 
-  it('a click without movement opens the entry, and so does Enter', async () => {
+  const click = (id: string) => { pointer(node(id), 'pointerdown', 10, 10); pointer(node(id), 'pointerup', 10, 10); };
+  const bar = () => document.querySelector('.focusbar');
+  const dimmed = () => [...document.querySelectorAll('.dim')];
+
+  it('a click without movement focuses the entry; Enter, double-click and Open entry open it', async () => {
     await open();
-    pointer(node('a'), 'pointerdown', 10, 10);
-    pointer(node('a'), 'pointerup', 10, 10);
-    expect(goto).toHaveBeenCalledWith('/world?entry=a');
+    click('a');
+    expect(goto).not.toHaveBeenCalled();
+    expect(bar()).not.toBeNull();
     key(node('b'), 'Enter');
     expect(goto).toHaveBeenCalledWith('/world?entry=b');
+    goto.mockClear();
+    node('a').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    expect(goto).toHaveBeenCalledWith('/world?entry=a');
+    goto.mockClear();
+    button('Open entry').click();
+    expect(goto).toHaveBeenCalledWith('/world?entry=a');
     expect(api.saveViewLayout).not.toHaveBeenCalled();
+  });
+
+  it('focus shows the connections in a bar and dims what is not adjacent', async () => {
+    await open();
+    expect(bar()).toBeNull();
+    expect(dimmed()).toHaveLength(0);
+    click('a');
+    expect(bar()!.getAttribute('role')).toBe('region');
+    expect(bar()!.getAttribute('aria-label')).toBe('Focused entry');
+    expect(bar()!.textContent).toContain('Focused: Mira');
+    expect(bar()!.querySelector('li')!.textContent).toBe('Mira — Tobias: ally');
+    expect(bar()!.querySelectorAll('li')).toHaveLength(1);
+    expect(node('a').classList.contains('dim')).toBe(false);
+    expect(node('b').classList.contains('dim')).toBe(false);
+    expect(node('c').classList.contains('dim')).toBe(true);
+    expect(live()).toBe('Focused on Mira; 1 connections shown');
+  });
+
+  it('dimmed nodes stay tabbable', async () => {
+    await open();
+    click('a');
+    expect(node('c').getAttribute('tabindex')).toBe('0');
+  });
+
+  it('edge labels show only for the focused entry, and every edge keeps its title', async () => {
+    await open();
+    const edges = () => [...document.querySelectorAll('.edge')];
+    expect(edges().some((x) => x.classList.contains('hot') || x.classList.contains('showlabel'))).toBe(false); // labels hidden
+    click('a');
+    const [e1, e2] = edges();
+    expect(e1.classList.contains('hot')).toBe(true);
+    expect(e1.classList.contains('showlabel')).toBe(true);
+    expect(e2.classList.contains('showlabel')).toBe(false);
+    expect(e1.classList.contains('dim')).toBe(false);
+    expect(e2.classList.contains('hot')).toBe(false);
+    expect(e2.classList.contains('dim')).toBe(true);
+    expect(edges().every((x) => x.querySelector('title'))).toBe(true);
+    expect(document.querySelectorAll('.elabel')).toHaveLength(2); // present in the page for assistive tech
+    expect(e1.querySelector('.elabel')!.textContent).toBe('ally');
+  });
+
+  it('clicking the focused entry again, or Clear focus, clears it', async () => {
+    await open();
+    click('a');
+    click('a');
+    expect(bar()).toBeNull();
+    expect(live()).toBe('Focus cleared');
+    click('a');
+    button('Clear focus').click();
+    flushSync();
+    expect(bar()).toBeNull();
+    expect(dimmed()).toHaveLength(0);
+  });
+
+  it('clicking the background clears focus', async () => {
+    await open();
+    click('a');
+    const vp = document.querySelector('.viewport')!;
+    pointer(vp, 'pointerdown', 300, 300);
+    pointer(vp, 'pointerup', 300, 300);
+    expect(bar()).toBeNull();
+    expect(dimmed()).toHaveLength(0);
+  });
+
+  it('Space focuses and does not open; Enter opens', async () => {
+    await open();
+    key(node('a'), ' ');
+    expect(bar()).not.toBeNull();
+    expect(goto).not.toHaveBeenCalled();
+    key(node('a'), 'Enter');
+    expect(goto).toHaveBeenCalledWith('/world?entry=a');
+  });
+
+  it('hiding the focused entry\'s type clears focus', async () => {
+    await open();
+    click('c');
+    expect(bar()).not.toBeNull();
+    const places = [...document.querySelectorAll<HTMLInputElement>('fieldset input')].find((i) => i.parentElement!.textContent!.includes('Places'))!;
+    places.click();
+    await settle();
+    expect(bar()).toBeNull();
+    expect(dimmed()).toHaveLength(0);
+  });
+
+  it('a drag neither focuses nor opens', async () => {
+    await open();
+    pointer(node('a'), 'pointerdown', 100, 100);
+    pointer(node('a'), 'pointermove', 160, 130);
+    pointer(node('a'), 'pointerup', 160, 130);
+    expect(bar()).toBeNull();
+    expect(goto).not.toHaveBeenCalled();
   });
 
   it('Esc leaves the node for the canvas', async () => {

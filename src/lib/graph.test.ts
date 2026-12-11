@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bestLayout, chapterOptionLabel, computeLayout, countCrossings, edgeGeometry, edgeSentence, edgeText, filterGraph, kindLabel, NODE_SHAPE,
+  bestLayout, chapterOptionLabel, computeLayout, countCrossings, edgeGeometry, edgeSentence, edgeText, filterGraph, focusSets, kindLabel, NODE_SHAPE,
   labelWidth, layoutInput, layoutSize, parallelIndex, presentTypes, shapePath, sliderAsOf, spanText, typeAnchors
 } from './graph';
 import { ENTRY_TYPES } from './world';
@@ -194,5 +194,23 @@ describe('layout helpers', () => {
       const edges = nodes.slice(1).map((x, i) => e(`e${i}`, nodes[i].id, x.id));
       expect(bestLayout({ nodes, edges }, 900, 600).nodes).toHaveLength(301);
     });
+  });
+});
+
+describe('focusSets', () => {
+  const g: Graph = { nodes: ['a', 'b', 'c', 'd'].map((id) => n(id)), edges: [e('ab', 'a', 'b'), e('bc', 'b', 'c'), e('cd', 'c', 'd')] };
+  it('is null without a usable id', () => {
+    expect(focusSets(g, null)).toBeNull();
+    expect(focusSets(g, 'zzz')).toBeNull();
+  });
+  it('holds the entry, its neighbours, and the edges touching it', () => {
+    const f = focusSets(g, 'b')!;
+    expect([...f.nodes].sort()).toEqual(['a', 'b', 'c']);
+    expect([...f.edges].sort()).toEqual(['ab', 'bc']);
+  });
+  it('counts a self-loop without adding a node', () => {
+    const f = focusSets({ nodes: g.nodes, edges: [...g.edges, e('bb', 'b', 'b')] }, 'b')!;
+    expect([...f.nodes].sort()).toEqual(['a', 'b', 'c']);
+    expect(f.edges.has('bb')).toBe(true);
   });
 });
