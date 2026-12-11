@@ -122,18 +122,23 @@
     timers.set(id, setTimeout(() => void commitSummary(id), IDLE_MS));
   }
 
-  async function setStatus(id: string, status: ChapterStatus) {
+  async function setStatus(id: string, status: ChapterStatus, el: HTMLSelectElement) {
     setError(id, null);
     try {
       await manuscript.updateMeta(id, { status });
       patchRow(id, { status });
     } catch (e) {
       setError(id, `Could not change the status: ${String(e)}`);
+      el.value = rows.find((r) => r.id === id)?.status ?? el.value;
     }
   }
 
-  async function setPov(id: string, v: string) {
-    await save(id, { pov_entry_id: v === '' ? null : v });
+  async function setPov(id: string, el: HTMLSelectElement) {
+    const ok = await save(id, { pov_entry_id: el.value === '' ? null : el.value });
+    if (!ok) {
+      const cur = rows.find((r) => r.id === id)?.pov_entry_id;
+      el.value = cur && knownIds.has(cur) ? cur : '';
+    }
   }
 
   async function openChapter(id: string) {
@@ -153,7 +158,7 @@
 {#snippet povSelect(r: ChapterOverview)}
   <label class="field">POV
     <select aria-label={`POV of ${label(r)}`} value={r.pov_entry_id && knownIds.has(r.pov_entry_id) ? r.pov_entry_id : ''}
-            onchange={(e) => setPov(r.id, e.currentTarget.value)}>
+            onchange={(e) => setPov(r.id, e.currentTarget)}>
       <option value="">No POV</option>
       {#each characters as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
     </select>
@@ -162,7 +167,7 @@
 
 {#snippet statusSelect(r: ChapterOverview)}
   <label class="field">Status
-    <select aria-label={`Status of ${label(r)}`} value={r.status} onchange={(e) => setStatus(r.id, e.currentTarget.value as ChapterStatus)}>
+    <select aria-label={`Status of ${label(r)}`} value={r.status} onchange={(e) => setStatus(r.id, e.currentTarget.value as ChapterStatus, e.currentTarget)}>
       {#each STATUSES as s}<option value={s}>{s}</option>{/each}
     </select>
   </label>
@@ -216,9 +221,9 @@
         {/each}
       </ul>
     {:else}
-      <div class="cards">
+      <ul class="cards">
         {#each shown as r (r.id)}
-          <section class="card" data-testid="chapter-card">
+          <li class="card" data-testid="chapter-card">
             <button type="button" class="link title" onclick={() => openChapter(r.id)}>{label(r)}</button>
             <div class="wordrow">
               <div class="bar" aria-hidden="true"><div class="fill" style:width="{barPercent(r.word_count, maxWords)}%"></div></div>
@@ -234,9 +239,9 @@
                         onblur={() => commitSummary(r.id)}></textarea>
             </label>
             {#if cardErrors[r.id]}<div class="err" role="alert">{cardErrors[r.id]}</div>{/if}
-          </section>
+          </li>
         {/each}
-      </div>
+      </ul>
     {/if}
   {/if}
 </main>
@@ -250,7 +255,7 @@
   .controls { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end; margin: 0.5rem 0; }
   .layout { display: flex; gap: 0.8rem; font-size: 0.9rem; }
   .layout label { flex-direction: row; align-items: center; color: var(--fg); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 1rem; }
+  .cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 1rem; }
   .card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 0.8rem; display: flex; flex-direction: column; gap: 0.6rem; }
   .fields { display: flex; gap: 0.8rem; flex-wrap: wrap; }
   .wordrow { display: flex; align-items: center; gap: 0.6rem; }
