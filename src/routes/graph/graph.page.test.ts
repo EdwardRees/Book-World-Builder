@@ -162,7 +162,7 @@ describe('graph page: moving nodes', () => {
     expect(node('a').classList.contains('dim')).toBe(false);
     expect(node('b').classList.contains('dim')).toBe(false);
     expect(node('c').classList.contains('dim')).toBe(true);
-    expect(live()).toBe('Focused on Mira; 1 connections shown');
+    expect(live()).toBe('Focused on Mira; 1 connection shown');
   });
 
   it('dimmed nodes stay tabbable', async () => {
@@ -184,7 +184,7 @@ describe('graph page: moving nodes', () => {
     expect(e2.classList.contains('hot')).toBe(false);
     expect(e2.classList.contains('dim')).toBe(true);
     expect(edges().every((x) => x.querySelector('title'))).toBe(true);
-    expect(document.querySelectorAll('.elabel')).toHaveLength(2); // present in the page for assistive tech
+    expect(document.querySelectorAll('.elabel')).toHaveLength(2) // hidden by CSS; the <title> carries each edge for assistive tech
     expect(e1.querySelector('.elabel')!.textContent).toBe('ally');
   });
 
@@ -229,6 +229,17 @@ describe('graph page: moving nodes', () => {
     await settle();
     expect(bar()).toBeNull();
     expect(dimmed()).toHaveLength(0);
+    places.click(); // shown again: focus must not come back on its own
+    await settle();
+    expect(bar()).toBeNull();
+    expect(dimmed()).toHaveLength(0);
+  });
+
+  it('the focus bar sits after the canvas, so focusing never shifts it', async () => {
+    await open();
+    click('a');
+    const canvas = document.querySelector('[role=application]')!;
+    expect(canvas.compareDocumentPosition(bar()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('a drag neither focuses nor opens', async () => {
