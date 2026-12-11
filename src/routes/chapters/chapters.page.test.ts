@@ -22,6 +22,7 @@ vi.mock('$lib/stores/manuscript.svelte', async () => {
     error: null as string | null,
     breakdownRejected: 0,
     flushBreakdown: vi.fn(async () => {}),
+    flush: vi.fn(async () => {}),
     open: vi.fn(async () => {}),
     // Models the store's single pending slot: a call made while another is in flight overwrites it.
     commitBreakdown: vi.fn(async (id: string, patch: unknown) => {
@@ -53,7 +54,7 @@ vi.mock('$lib/stores/settings.svelte', async () => {
 });
 import Page from './+page.svelte';
 
-type M = { book: { book_id: string; world_id: string }; chapters: Record<string, unknown>[]; error: string | null; breakdownRejected: number; open: ReturnType<typeof vi.fn>; commitBreakdown: ReturnType<typeof vi.fn> };
+type M = { flush: ReturnType<typeof vi.fn>; book: { book_id: string; world_id: string }; chapters: Record<string, unknown>[]; error: string | null; breakdownRejected: number; open: ReturnType<typeof vi.fn>; commitBreakdown: ReturnType<typeof vi.fn> };
 const ms = () => store.manuscript as unknown as M;
 const st = () => store.settings as unknown as { chaptersLayout: string; chaptersStatus: string; chaptersPov: string; setChaptersLayout: ReturnType<typeof vi.fn> };
 let app: ReturnType<typeof mount> | undefined;
@@ -79,6 +80,7 @@ beforeEach(() => {
   ms().error = null;
   ms().breakdownRejected = 0;
   ms().open.mockClear();
+  ms().flush.mockClear();
   ms().commitBreakdown.mockClear();
   Object.assign(st(), { chaptersLayout: 'cards', chaptersStatus: 'all', chaptersPov: 'all' });
   st().setChaptersLayout.mockClear();
@@ -264,5 +266,38 @@ describe('Chapters page', () => {
     app = undefined;
     await settle();
     expect(api.updateChapterBreakdown).toHaveBeenCalledWith('c1', { summary: 'unsaved' });
+  });
+  it('a remembered POV filter that is not available falls back to All', async () => {
+    st().chaptersPov = 'e2';
+    await show();
+    const f = document.querySelector<HTMLSelectElement>('select[aria-label="Filter by POV"]')!;
+    expect(f.selectedOptions[0].textContent).toBe('All POVs');
+    expect(cards()).toHaveLength(2);
+    expect(countText()).toContain('2 of 2');
+  });
+  it('restores the remembered POV filter once its id is available again', async () => {
+    st().chaptersPov = 'e1';
+    api.listChapterOverview.mockImplementation(async () => [row('c1', 1, 100), row('c2', 2, 50)]);
+    await show();
+    expect(cards()).toHaveLength(2);
+    api.listChapterOverview.mockImplementation(async () => [row('d1', 1, 5, { pov_entry_id: 'e1' }), row('d2', 2, 5)]);
+    ms().book = { book_id: 'b2', world_id: 'w' };
+    await settle();
+    expect(cards()).toHaveLength(1);
+    expect(document.querySelector<HTMLSelectElement>('select[aria-label="Filter by POV"]')!.value).toBe('e1');
+  });
+  it('an id filter does not match a chapter whose POV is not a known character', async () => {
+    st().chaptersPov = 'e1';
+    await show();
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0].textContent).toContain('Chapter 1');
+  });
+  it('saves pending Write-page edits before reading the overview', async () => {
+    await show();
+    expect(ms().flush.mock.invocationCallOrder[0]).toBeLessThan(api.listChapterOverview.mock.invocationCallOrder[0]);
+  });
+  it('labels each summary with its chapter', async () => {
+    await show();
+    expect(summaryOf(0).getAttribute('aria-label')).toBe('Summary of Chapter 1. One');
   });
 });

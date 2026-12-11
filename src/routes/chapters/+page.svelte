@@ -37,6 +37,8 @@
   async function load(b: string | null, w: string | null) {
     const seq = ++loadSeq;
     loadError = null;
+    try { await manuscript.flush(); } catch { /* a failed save shows through the store's own error */ }
+    if (seq !== loadSeq) return;
     if (!b) { rows = []; loading = false; return; }
     loading = true;
     try {
@@ -60,7 +62,12 @@
   const povOptions = $derived(
     characters.filter((c) => rows.some((r) => r.pov_entry_id === c.id))
   );
-  const shown = $derived(filterChapters(rows, settings.chaptersStatus, settings.chaptersPov, knownIds));
+  /** The remembered POV filter, or 'all' when it names someone not among the current options. */
+  const effectivePov = $derived(
+    settings.chaptersPov === 'all' || settings.chaptersPov === 'none' || povOptions.some((c) => c.id === settings.chaptersPov)
+      ? settings.chaptersPov : 'all'
+  );
+  const shown = $derived(filterChapters(rows, settings.chaptersStatus, effectivePov, knownIds));
   const counts = $derived(statusCounts(rows));
   const total = $derived(totalWords(rows));
   const maxWords = $derived(Math.max(0, ...rows.map((r) => r.word_count)));
@@ -189,7 +196,7 @@
           </select>
         </label>
         <label class="field">POV
-          <select aria-label="Filter by POV" value={settings.chaptersPov} onchange={(e) => settings.setChaptersPov(parsePovFilter(e.currentTarget.value))}>
+          <select aria-label="Filter by POV" value={effectivePov} onchange={(e) => settings.setChaptersPov(parsePovFilter(e.currentTarget.value))}>
             <option value="all">All POVs</option>
             {#each povOptions as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
             <option value="none">No POV</option>
@@ -234,7 +241,7 @@
               {@render povSelect(r)}
             </div>
             <label class="field">Summary
-              <textarea rows="4" value={drafts[r.id] ?? r.summary_text ?? ''}
+              <textarea rows="4" aria-label={`Summary of ${label(r)}`} value={drafts[r.id] ?? r.summary_text ?? ''}
                         oninput={(e) => onInput(r.id, e.currentTarget.value)}
                         onblur={() => commitSummary(r.id)}></textarea>
             </label>
