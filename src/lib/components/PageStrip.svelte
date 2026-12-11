@@ -31,7 +31,7 @@
       sheetBackground(geometry.pageW, geometry.pageH, 'var(--bg)')
   );
   const textStyle = $derived(
-    `left: ${geometry.side}px; top: ${STRIP_PX + geometry.top}px; width: ${geometry.textW}px; height: ${geometry.textH}px; ` +
+    `left: ${geometry.side}px; top: ${STRIP_PX + geometry.top}px; width: ${geometry.textW}px; height: ${geometry.textH}px; --page-text-h: ${geometry.textH}px; ` +
       `column-width: ${geometry.textW}px; column-gap: ${geometry.gap}px;`
   );
 

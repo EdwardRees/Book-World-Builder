@@ -36,6 +36,11 @@
     heading?: string | null;
   } = $props();
 
+  /** Paged root style: the body custom properties then the book's paragraph defaults, joined safely. */
+  const rootStyle = $derived(
+    [bodyStyle, bookStyle.paraDefaultsCss].map((p) => p.trim().replace(/;+$/, '')).filter(Boolean).join('; ') || undefined
+  );
+
   let el: HTMLDivElement;
   let editor = $state.raw<Editor>();
 
@@ -90,7 +95,7 @@
 
 <!-- Interaction is delegated to the focusable, role=button mention spans inside. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="reader" class:paged style={paged ? `${bodyStyle}${bookStyle.paraDefaultsCss}` || undefined : undefined} onclick={click} onkeydown={keydown}>
+<div class="reader" class:paged style={paged ? rootStyle : undefined} onclick={click} onkeydown={keydown}>
   {#if paged && heading}<h1 class="chapter-heading">{heading}</h1>{/if}
   <div bind:this={el}></div>
 </div>

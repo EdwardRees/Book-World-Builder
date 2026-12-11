@@ -186,6 +186,14 @@ describe('PageStrip', () => {
     expect(state.pages).toBe(6);
   });
 
+  it('exposes the text box height as --page-text-h and follows geometry changes', () => {
+    show();
+    const box = () => document.querySelector('[data-testid="page-text"]') as HTMLElement;
+    expect(box().getAttribute('style')).toContain('--page-text-h: 480px');
+    state.geometry = { ...g, textH: 300 }; flushSync();
+    expect(box().getAttribute('style')).toContain('--page-text-h: 300px');
+  });
+
   it('turns pages with the keyboard on the region', () => {
     show();
     layout(4);
