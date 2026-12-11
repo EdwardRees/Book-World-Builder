@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FONTS } from './bookLayout';
 import { mmToPx, STRIP_PX } from './printPreview';
-import { bodyCss, clampPage, fitZoom, pageCountFor, pageFromScroll, pageStride, parseReadMode, readerGeometry, READ_ZOOMS, scrollForPage } from './readerPages';
+import { bodyCss, clampPage, fitZoom, pageCountFor, pageFromScroll, pageStride, parseReadMode, readerGeometry, READ_ZOOMS, scrollForPage, viewportScrollForPage, pageFromViewportScroll } from './readerPages';
 import type { BookLayoutSettings } from './types';
 
 const settings = (over: Partial<BookLayoutSettings['body']> = {}): BookLayoutSettings =>
@@ -75,5 +75,18 @@ describe('readerPages', () => {
     expect(parseReadMode('x')).toBe('book');
     expect(parseReadMode(undefined)).toBe('book');
     expect(parseReadMode(null)).toBe('book');
+  });
+  it('converts pages to and from the scaled viewport scroll position', () => {
+    const s = pageStride(g);
+    expect(viewportScrollForPage(2, g, 100)).toBe(2 * s);
+    expect(viewportScrollForPage(2, g, 150)).toBeCloseTo(3 * s);
+    expect(viewportScrollForPage(1, g, 50)).toBeCloseTo(s / 2);
+    expect(pageFromViewportScroll(3 * s, g, 150)).toBe(2);
+    expect(pageFromViewportScroll(s / 2, g, 50)).toBe(1);
+    expect(pageFromViewportScroll(1.4 * s, g, 100)).toBe(1);
+    for (const bad of [0, -10, NaN, Infinity]) {
+      expect(viewportScrollForPage(1, g, bad)).toBe(s);
+      expect(pageFromViewportScroll(s, g, bad)).toBe(1);
+    }
   });
 });

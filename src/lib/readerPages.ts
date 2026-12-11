@@ -45,6 +45,16 @@ export function pageFromScroll(scrollLeft: number, g: ReaderGeometry): number {
 
 export const scrollForPage = (page: number, g: ReaderGeometry): number => n(page) * pageStride(g);
 
+/** Zoom percent as a scale factor; anything unusable counts as 100%. */
+export const zoomScale = (zoom: number): number => (Number.isFinite(zoom) && zoom > 0 ? zoom / 100 : 1);
+
+/** The viewport's scrollLeft for a page when the strip is drawn scaled by `zoom` percent (transform, not CSS zoom). */
+export const viewportScrollForPage = (page: number, g: ReaderGeometry, zoom: number): number => scrollForPage(page, g) * zoomScale(zoom);
+
+/** The nearest page for a viewport scrollLeft in scaled pixels. */
+export const pageFromViewportScroll = (scrollLeft: number, g: ReaderGeometry, zoom: number): number =>
+  pageFromScroll(n(scrollLeft) / zoomScale(zoom), g);
+
 export function clampPage(page: number, pages: number): number {
   return Math.max(0, Math.min(Math.max(1, Math.trunc(n(pages))) - 1, Math.trunc(Number.isFinite(page) ? page : 0)));
 }
