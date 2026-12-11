@@ -32,6 +32,7 @@ vi.mock('$lib/stores/settings.svelte', async () => {
   return { settings };
 });
 import Page from './+page.svelte';
+import { bookStyle } from '$lib/stores/bookStyle.svelte';
 
 type M = { current: unknown; version: number; open: ReturnType<typeof vi.fn> };
 const ms = () => store.manuscript as unknown as M;
@@ -107,5 +108,40 @@ describe('Read page', () => {
     await settle();
     expect(document.querySelector('[data-testid="page-indicator"]')!.textContent).toMatch(/Page 1 of/);
     expect(document.querySelector('h1.chapter-heading')!.textContent).toBe('Chapter 2: Two');
+  });
+  describe('paragraph formatting end to end', () => {
+    const fmtDoc = JSON.stringify({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', attrs: { indentFirst: 36 }, content: [{ type: 'text', text: 'Formatted para.' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Plain para.' }] }
+      ]
+    });
+    const paras = () => [...document.querySelectorAll<HTMLElement>('p')].filter((p) => /para\./.test(p.textContent ?? ''));
+    const root = () => document.querySelector<HTMLElement>('.reader')!;
+    beforeEach(() => {
+      bookStyle.paraDefaults = { indentFirst: 18 };
+      ms().current = { id: 'c1', number_label: '1', title: 'One', content: fmtDoc };
+      ms().version++;
+    });
+    afterEach(() => { bookStyle.paraDefaults = null; });
+
+    it('keeps the first-line indent and picks up the book default, in both modes, with identical geometry', async () => {
+      await show();
+      const snap = () => {
+        const [f, p] = paras();
+        return { f: f.getAttribute('style'), p: p.getAttribute('style'), root: root().getAttribute('style') };
+      };
+      const book = snap();
+      expect(book.f).toContain('text-indent: 36pt');
+      expect(book.root).toContain('--para-indent-first: 18pt');
+      expect(book.p ?? '').not.toContain('text-indent');
+      radio('Reference view').click();
+      await settle();
+      const ref = snap();
+      expect(ref.f).toContain('text-indent: 36pt');
+      expect(ref.root).toContain('--para-indent-first: 18pt');
+      expect(ref).toEqual(book);
+    });
   });
 });

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+The Read page now shows the chapter as pages at the book's trim size, with a page strip, Fit and zoom controls and
+left/right arrow keys to turn pages. Two modes: Book view (just the pages) and Reference view (name highlights, legend and
+character panel); switching keeps your page. Paragraphs keep their first-line indent, left/right indent, spacing, line
+height and alignment, and a book's default applies to paragraphs with no formatting of their own. Page breaks are
+approximate: the print engine decides the real ones when you export or print.
+
 Imports from DOCX and ODT now keep each paragraph's first-line indent, left/right indent, spacing before and after,
 line height and alignment, and the most common values become the default of a book with no chapters yet. An import
 into a book that already has chapters keeps that book's default and stores each imported paragraph's layout against
