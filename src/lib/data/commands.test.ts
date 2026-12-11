@@ -40,6 +40,9 @@ describe('Tauri command registration', () => {
   it('includes the theme editor commands', () => {
     for (const n of ['save_theme_cmd', 'delete_theme_cmd', 'import_theme_json_cmd', 'import_theme_file_cmd', 'get_theme_json_cmd', 'export_theme_file_cmd']) expect(registered.has(n)).toBe(true);
   });
+  it('includes the chapter overview command', () => {
+    expect(registered.has('list_chapter_overview_cmd')).toBe(true);
+  });
   it('includes the timeline commands', () => {
     for (const n of ['list_calendars_cmd', 'list_timeline_cmd', 'set_life_dates_cmd', 'entry_age_cmd']) expect(registered.has(n)).toBe(true);
   });

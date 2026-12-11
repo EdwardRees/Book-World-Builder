@@ -52,6 +52,7 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     updateBookLayout: (bookId, patch) => invoke('update_book_layout_cmd', { bookId, patch }),
     resetBookLayout: (bookId) => invoke('reset_book_layout_cmd', { bookId }),
     listChapters: (bookId) => invoke('list_chapters_cmd', { bookId }),
+    listChapterOverview: (bookId) => invoke('list_chapter_overview_cmd', { bookId }),
     getChapter: (id) => invoke('get_chapter_cmd', { id }),
     createChapter: ({ bookId, kind, numberLabel = null, title, afterId = null }) =>
       invoke('create_chapter_cmd', { bookId, kind, numberLabel, title, afterId }),

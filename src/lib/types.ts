@@ -36,6 +36,11 @@ export interface ChapterSummary {
   status: ChapterStatus;
 }
 
+export interface ChapterOverview extends ChapterSummary {
+  summary_text: string | null;
+  pov_entry_id: string | null;
+}
+
 export interface Chapter extends ChapterSummary {
   /** The book this chapter belongs to. */
   book_id: string;

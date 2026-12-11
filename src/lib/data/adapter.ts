@@ -17,7 +17,7 @@ import type {
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
   AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
-  Asset, AssetUsage, ThemeList, UserTheme, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, LegacyFound, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterSummary, ImportChapterInput, ImportPreview, ParaFormat, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, UserTheme, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, LegacyFound, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterOverview, ChapterSummary, ImportChapterInput, ImportPreview, ParaFormat, Revision, SaveResult
 } from '$lib/types';
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -55,6 +55,7 @@ export interface DataAdapter {
   /** Removes the saved settings; returns the built-in defaults. */
   resetBookLayout(bookId: string): Promise<BookLayoutState>;
   listChapters(bookId: string): Promise<ChapterSummary[]>;
+  listChapterOverview(bookId: string): Promise<ChapterOverview[]>;
   getChapter(id: string): Promise<Chapter>;
   createChapter(args: {
     bookId: string; kind: ChapterKind; numberLabel?: string | null; title: string; afterId?: string | null;
