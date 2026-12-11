@@ -72,9 +72,16 @@
     const b = await manuscript.createBook(title, subtitle, author);
     if (b) await manuscript.switchBook(b.book_id);
   }
+  // The shelf's "+" shows Manage for this visit only; it does not change the remembered launch view.
+  let forceManage = $state(false);
+  const view = $derived(forceManage ? 'manage' : settings.homeView);
+  function chooseView(v: 'shelf' | 'manage') {
+    forceManage = false;
+    return settings.setHomeView(v);
+  }
   /** The shelf's "+" opens the Manage view, where the Add a book form lives, and puts the cursor in its title. */
   async function startCreate() {
-    await settings.setHomeView('manage');
+    forceManage = true;
     await tick();
     document.getElementById('new-book-title')?.focus();
   }
@@ -90,15 +97,15 @@
     <h1>{manuscript.book ? 'Your world' : 'Loading…'}</h1>
     {#if settings.loaded}
       <div role="radiogroup" aria-label="View" class="view">
-        <label><input type="radio" name="home-view" value="shelf" checked={settings.homeView === 'shelf'} onchange={() => settings.setHomeView('shelf')} /> Shelf</label>
-        <label><input type="radio" name="home-view" value="manage" checked={settings.homeView === 'manage'} onchange={() => settings.setHomeView('manage')} /> Manage</label>
+        <label><input type="radio" name="home-view" value="shelf" checked={view === 'shelf'} onchange={() => chooseView('shelf')} /> Shelf</label>
+        <label><input type="radio" name="home-view" value="manage" checked={view === 'manage'} onchange={() => chooseView('manage')} /> Manage</label>
       </div>
     {/if}
   </div>
   <p class="lead">The books of this world, in story order. The active book is the one Write, Read, Import, Export and Progress work on; open one to make it active. Use Manage to reorder, edit, add covers or delete.</p>
   {#if !settings.loaded}
     <!-- the saved view is not known yet; show neither rather than flash the default -->
-  {:else if settings.homeView === 'manage'}
+  {:else if view === 'manage'}
     <BookManager
       books={manuscript.books}
       activeId={manuscript.book?.book_id ?? null}
@@ -112,7 +119,7 @@
       onpickcover={pickCover}
       onsetcover={setCover}
       onclearcover={clearCover} />
-  {:else}
+  {:else if manuscript.book}
     <BookShelf
       books={manuscript.books}
       activeId={manuscript.book?.book_id ?? null}
