@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { BookSummary } from '$lib/types';
 import BookShelf from './BookShelf.svelte';
+import Harness from './BookShelfHarness.test-helper.svelte';
 
 const mk = (n: number, over: Partial<BookSummary> = {}): BookSummary => ({
   book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8',
@@ -78,5 +79,21 @@ describe('BookShelf', () => {
     expect(document.body.textContent).toContain('A'.repeat(300));
     expect(document.body.textContent).toContain('<b>x</b>');
     expect(document.querySelector('b')).toBeNull();
+  });
+
+  it('retries the cover when its url changes after a load failure', () => {
+    const h = mount(Harness, { target: document.body, props: { books: [mk(1)], covers: { b1: { assetId: 'a', url: 'blob:old', alt: 'Old' } } } });
+    flushSync();
+    document.querySelector('img')!.dispatchEvent(new Event('error'));
+    flushSync();
+    expect(document.querySelector('img')).toBeNull();
+    h.setCovers({ b1: { assetId: 'b', url: 'blob:new', alt: 'New' } });
+    flushSync();
+    const img = document.querySelector<HTMLImageElement>('img')!;
+    expect(img.alt).toBe('New');
+    img.dispatchEvent(new Event('error'));
+    flushSync();
+    expect(document.querySelector('img')).toBeNull();
+    unmount(h);
   });
 });
