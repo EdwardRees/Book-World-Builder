@@ -208,3 +208,27 @@ describe('graph page: zoom and the list alternative', () => {
     expect(goto).toHaveBeenCalledWith('/world?entry=a');
   });
 });
+
+describe('graph page: group by type', () => {
+  const mixed: Graph = {
+    nodes: [
+      { id: 'a', name: 'Mira', type: 'character', degree: 1 },
+      { id: 'b', name: 'Harbor', type: 'place', degree: 1 }
+    ],
+    edges: graph.edges
+  };
+  const box = () => [...document.querySelectorAll('fieldset')].find((f) => f.querySelector('legend')?.textContent === 'Layout')!.querySelector('input')!;
+
+  it('is on by default; unticking re-lays out but keeps a pinned node where it was', async () => {
+    api.getGraph.mockImplementation(async () => structuredClone(mixed));
+    saved = [{ node_key: 'a', x: 123, y: 234 }];
+    await open();
+    expect(box().checked).toBe(true);
+    const b0 = at('b');
+    box().click();
+    await settle();
+    expect(box().checked).toBe(false);
+    expect(at('a')).toEqual([123, 234]);
+    expect(at('b')).not.toEqual(b0);
+  });
+});

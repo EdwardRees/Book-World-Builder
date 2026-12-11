@@ -10,7 +10,7 @@ vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect()
 let app: ReturnType<typeof mount> | undefined;
 afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });
 
-function open(start: View = { zoom: 1, cx: 0, cy: 0 }) {
+function open(start: View = { zoom: 1, cx: 0, cy: 0 }, onbackground?: () => void) {
   const props = reactive({ view: start });
   const fit = vi.fn(() => ({ zoom: 0.5, cx: 10, cy: 20 }));
   app = mount(PanZoomCanvas, {
@@ -19,6 +19,7 @@ function open(start: View = { zoom: 1, cx: 0, cy: 0 }) {
       get view() { return props.view; },
       set view(v: View) { props.view = v; },
       label: 'Test canvas',
+      onbackground,
       fit,
       actions: createRawSnippet(() => ({ render: () => '<button type="button">Extra</button>' })),
       children: createRawSnippet(() => ({ render: () => '<circle r="5" />' }))
@@ -121,5 +122,17 @@ describe('PanZoomCanvas', () => {
     flushSync();
     expect(fit).toHaveBeenCalledWith({ width: 800, height: 520 });
     expect(props.view).toEqual({ zoom: 0.5, cx: 10, cy: 20 });
+  });
+
+  it('a press and release on the background without moving calls onbackground once; a drag does not', () => {
+    const bg = vi.fn();
+    const { stage } = open(undefined, bg);
+    pointer(stage, 'pointerdown', 100, 100);
+    pointer(stage, 'pointerup', 101, 100);
+    expect(bg).toHaveBeenCalledTimes(1);
+    pointer(stage, 'pointerdown', 100, 100);
+    pointer(stage, 'pointermove', 160, 130);
+    pointer(stage, 'pointerup', 160, 130);
+    expect(bg).toHaveBeenCalledTimes(1);
   });
 });
