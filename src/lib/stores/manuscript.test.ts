@@ -155,3 +155,25 @@ describe('manuscript store with several books', () => {
     expect(manuscript.current?.id).toBe('d1');
   });
 });
+
+describe('commitBreakdown', () => {
+  it('flushes another chapter\'s pending patch first, then saves the new one', async () => {
+    await manuscript.init();
+    api.updateChapterBreakdown.mockResolvedValue(undefined);
+    manuscript.queueBreakdown('c2', { notes: '{"a":1}' });
+    await manuscript.commitBreakdown('c1', { summary: 'x' });
+    expect(api.updateChapterBreakdown.mock.calls).toEqual([['c2', { notes: '{"a":1}' }], ['c1', { summary: 'x' }]]);
+    expect(manuscript.current?.id).toBe('c1');
+    expect(manuscript.current?.summary_text).toBe('x');
+  });
+  it('does not throw when the save is rejected; it records the error and resyncs', async () => {
+    await manuscript.init();
+    api.updateChapterBreakdown.mockRejectedValue('nope');
+    const before = manuscript.breakdownRejected;
+    await manuscript.commitBreakdown('c1', { summary: 'x' });
+    expect(manuscript.error).toBe('nope');
+    expect(manuscript.breakdownRejected).toBe(before + 1);
+    expect(manuscript.current?.summary_text).toBeNull();
+  });
+});
+
