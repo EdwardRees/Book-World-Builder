@@ -105,34 +105,94 @@ export const nodeRadius = (degree: number) => 12 + Math.min(10, Math.sqrt(degree
 
 // ---- Layout ----
 
-export interface LayoutNode extends SimulationNodeDatum { id: string; x: number; y: number }
+export interface LayoutNode extends SimulationNodeDatum { id: string; x: number; y: number; r?: number }
 export interface LayoutLink extends SimulationLinkDatum<LayoutNode> { id: string }
 
 export interface Layout { nodes: LayoutNode[]; links: LayoutLink[] }
 
+export interface LayoutOptions { groupByType?: boolean; types?: Map<string, EntryType>; attempts?: number }
+
+/** Estimated pixel width of a node's name label. */
+export const labelWidth = (name: string) => Math.min(160, name.length * 7);
+
+/** Canvas size: fixed up to 20 nodes, then growing with the square root of the count, capped at 4x. */
+export function layoutSize(nodeCount: number): { width: number; height: number } {
+  const k = Math.min(4, Math.max(1, Math.sqrt(nodeCount / 20)));
+  return { width: 900 * k, height: 600 * k };
+}
+
+/** One type sits at the centre; several are spaced evenly on a circle round it, in the order given. */
+export function typeAnchors(types: EntryType[], width: number, height: number): Map<EntryType, { x: number; y: number }> {
+  const out = new Map<EntryType, { x: number; y: number }>();
+  const cx = width / 2, cy = height / 2;
+  if (types.length === 1) return out.set(types[0], { x: cx, y: cy });
+  const rad = 0.3 * Math.min(width, height);
+  types.forEach((t, i) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / types.length;
+    out.set(t, { x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad });
+  });
+  return out;
+}
+
+/** Number of pairs of straight edges that properly cross. Edges sharing an endpoint and self-loops never count. */
+export function countCrossings(
+  nodes: { id: string; x: number; y: number }[], links: { source: string; target: string }[]
+): number {
+  const pos = new Map(nodes.map((n) => [n.id, n]));
+  const segs = links
+    .filter((l) => l.source !== l.target && pos.has(l.source) && pos.has(l.target))
+    .map((l) => ({ s: l.source, t: l.target, a: pos.get(l.source)!, b: pos.get(l.target)! }));
+  const orient = (p: { x: number; y: number }, q: { x: number; y: number }, r: { x: number; y: number }) =>
+    Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+  let count = 0;
+  for (let i = 0; i < segs.length; i++) {
+    for (let j = i + 1; j < segs.length; j++) {
+      const u = segs[i], v = segs[j];
+      if (u.s === v.s || u.s === v.t || u.t === v.s || u.t === v.t) continue;
+      const d1 = orient(u.a, u.b, v.a), d2 = orient(u.a, u.b, v.b), d3 = orient(v.a, v.b, u.a), d4 = orient(v.a, v.b, u.b);
+      if (d1 * d2 < 0 && d3 * d4 < 0) count++;
+    }
+  }
+  return count;
+}
+
 /**
  * Builds force-layout input from graph data. Node order follows the input, so results are reproducible. A pinned
  * node starts at its saved position with `fx`/`fy` set, so the simulation never moves it (d3's own way to pin).
+ * Each node gets a collision radius `r` that leaves room for part of its label (names sit below the node).
  */
 export function layoutInput(g: Graph, pins?: ReadonlyMap<string, { x: number; y: number }>): { nodes: LayoutNode[]; links: LayoutLink[] } {
   return {
     nodes: g.nodes.map((n) => {
       const p = pins?.get(n.id);
-      return p ? { id: n.id, x: p.x, y: p.y, fx: p.x, fy: p.y } : { id: n.id, x: 0, y: 0 };
+      const r = nodeRadius(n.degree) + (Math.min(labelWidth(n.name), 160) / 2) * 0.6 + 6;
+      return p ? { id: n.id, x: p.x, y: p.y, fx: p.x, fy: p.y, r } : { id: n.id, x: 0, y: 0, r };
     }),
     links: g.edges.map((e) => ({ id: e.id, source: e.from, target: e.to }))
   };
 }
 
-export function makeSimulation(nodes: LayoutNode[], links: LayoutLink[], width: number, height: number) {
-  return forceSimulation<LayoutNode>(nodes)
-    .force('link', forceLink<LayoutNode, LayoutLink>(links).id((n) => n.id).distance(110).strength(0.6))
-    .force('charge', forceManyBody().strength(-380))
-    .force('collide', forceCollide(34))
-    .force('center', forceCenter(width / 2, height / 2))
-    .force('x', forceX(width / 2).strength(0.06))
-    .force('y', forceY(height / 2).strength(0.06))
-    .stop();
+export function makeSimulation(
+  nodes: LayoutNode[], links: LayoutLink[], width: number, height: number,
+  opts?: { types?: Map<string, EntryType>; groupByType?: boolean }
+) {
+  const scale = opts ? Math.max(1, Math.sqrt(nodes.length / 20)) : 1;
+  const sim = forceSimulation<LayoutNode>(nodes)
+    .force('link', forceLink<LayoutNode, LayoutLink>(links).id((n) => n.id).distance(110 * scale).strength(0.6))
+    .force('charge', forceManyBody().strength(-380 * scale))
+    .force('collide', forceCollide<LayoutNode>(opts ? (n) => n.r ?? 34 : 34))
+    .force('center', forceCenter(width / 2, height / 2));
+  if (opts?.groupByType && opts.types) {
+    const types = opts.types;
+    const order = [...new Set(nodes.map((n) => types.get(n.id)).filter((t): t is EntryType => !!t))];
+    const anchors = typeAnchors(order, width, height);
+    const at = (n: LayoutNode) => anchors.get(types.get(n.id)!) ?? { x: width / 2, y: height / 2 };
+    sim.force('x', forceX<LayoutNode>((n) => at(n).x).strength(0.12))
+      .force('y', forceY<LayoutNode>((n) => at(n).y).strength(0.12));
+  } else {
+    sim.force('x', forceX(width / 2).strength(0.06)).force('y', forceY(height / 2).strength(0.06));
+  }
+  return sim.stop();
 }
 
 /**
@@ -146,6 +206,46 @@ export function computeLayout(g: Graph, width = 900, height = 600, pins?: Readon
   const ticks = Math.ceil(Math.log(sim.alphaMin()) / Math.log(1 - sim.alphaDecay()));
   for (let i = 0; i < ticks; i++) sim.tick();
   return { nodes, links };
+}
+
+/**
+ * Runs the simulation to rest from several starting arrangements (node order rotated round a circle) and keeps the
+ * layout with the fewest edge crossings, then fewest node overlaps, then the earliest attempt. Deterministic.
+ */
+export function bestLayout(
+  g: Graph, width: number, height: number, pins?: ReadonlyMap<string, { x: number; y: number }>, opts: LayoutOptions = {}
+): Layout {
+  const attempts = g.nodes.length > 300 ? 1 : Math.max(1, opts.attempts ?? 6);
+  const types = opts.types ?? new Map(g.nodes.map((n) => [n.id, n.type] as const));
+  const n = g.nodes.length;
+  const ring = 0.25 * Math.min(width, height);
+  let best: Layout | null = null;
+  let bestScore: [number, number] = [Infinity, Infinity];
+  for (let k = 0; k < attempts; k++) {
+    const { nodes, links } = layoutInput(g, pins);
+    nodes.forEach((node, i) => {
+      if (node.fx != null) return;
+      const a = (2 * Math.PI * ((i + k) % n)) / n;
+      node.x = width / 2 + Math.cos(a) * ring;
+      node.y = height / 2 + Math.sin(a) * ring;
+    });
+    const sim = makeSimulation(nodes, links, width, height, { types, groupByType: opts.groupByType });
+    const ticks = Math.ceil(Math.log(sim.alphaMin()) / Math.log(1 - sim.alphaDecay()));
+    for (let i = 0; i < ticks; i++) sim.tick();
+    const idOf = (e: LayoutNode | string | number | undefined) => (typeof e === 'object' ? e.id : String(e));
+    const crossings = countCrossings(nodes, links.map((l) => ({ source: idOf(l.source), target: idOf(l.target) })));
+    let overlaps = 0;
+    if (!best || crossings <= bestScore[0]) {
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        if (Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y) < (nodes[i].r ?? 0) + (nodes[j].r ?? 0)) overlaps++;
+      }
+    }
+    if (!best || crossings < bestScore[0] || (crossings === bestScore[0] && overlaps < bestScore[1])) {
+      best = { nodes, links };
+      bestScore = [crossings, overlaps];
+    }
+  }
+  return best ?? { nodes: [], links: [] };
 }
 
 // ---- Edge geometry ----

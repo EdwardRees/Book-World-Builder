@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  chapterOptionLabel, computeLayout, edgeGeometry, edgeSentence, edgeText, filterGraph, kindLabel, NODE_SHAPE,
-  parallelIndex, presentTypes, shapePath, sliderAsOf, spanText
+  bestLayout, chapterOptionLabel, computeLayout, countCrossings, edgeGeometry, edgeSentence, edgeText, filterGraph, kindLabel, NODE_SHAPE,
+  labelWidth, layoutInput, layoutSize, parallelIndex, presentTypes, shapePath, sliderAsOf, spanText, typeAnchors
 } from './graph';
 import { ENTRY_TYPES } from './world';
 import type { EntryType, Graph, GraphEdge, GraphNode, WorldChapter } from './types';
@@ -132,5 +132,67 @@ describe('edge geometry', () => {
     const g0 = edgeGeometry({ x: 0, y: 0 }, { x: 100, y: 0 }, 10, 10, 0, 2);
     const g1 = edgeGeometry({ x: 0, y: 0 }, { x: 100, y: 0 }, 10, 10, 1, 2);
     expect(g0.labelY).not.toBe(g1.labelY);
+  });
+});
+
+describe('layout helpers', () => {
+  const named = (id: string, name: string): GraphNode => ({ id, name, type: 'character', degree: 1 });
+  it('estimates label width', () => {
+    expect(labelWidth('')).toBe(0);
+    expect(labelWidth('Mira')).toBe(28);
+    expect(labelWidth('x'.repeat(100))).toBe(160);
+  });
+  it('sizes the canvas by node count', () => {
+    expect(layoutSize(5)).toEqual({ width: 900, height: 600 });
+    expect(layoutSize(80).width).toBe(1800);
+    expect(layoutSize(100000).width).toBe(3600);
+  });
+  it('places type anchors', () => {
+    expect(typeAnchors(['character'], 900, 600).get('character')).toEqual({ x: 450, y: 300 });
+    const a = typeAnchors(['character', 'place'], 900, 600);
+    const p = a.get('character')!, q = a.get('place')!;
+    expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeCloseTo(2 * 0.3 * 600);
+  });
+  it('counts crossings', () => {
+    const pts = [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 10, y: 10 }, { id: 'c', x: 0, y: 10 }, { id: 'd', x: 10, y: 0 }];
+    expect(countCrossings(pts, [{ source: 'a', target: 'b' }, { source: 'c', target: 'd' }])).toBe(1);
+    expect(countCrossings(pts, [{ source: 'a', target: 'b' }, { source: 'a', target: 'd' }])).toBe(0);
+    expect(countCrossings(pts, [{ source: 'a', target: 'a' }, { source: 'c', target: 'd' }])).toBe(0);
+    expect(countCrossings(pts, [])).toBe(0);
+  });
+  it('gives longer names a larger collision radius, capped', () => {
+    const g: Graph = { nodes: [named('a', 'Al'), named('b', 'Alexandria of the Long Name'), named('c', 'x'.repeat(100)), named('d', 'y'.repeat(200))], edges: [] };
+    const r = layoutInput(g).nodes.map((x) => x.r!);
+    expect(r[1]).toBeGreaterThan(r[0]);
+    expect(r[2]).toBe(r[3]);
+  });
+  describe('bestLayout', () => {
+    const sq: Graph = {
+      nodes: ['a', 'b', 'c', 'd'].map((id) => named(id, id)),
+      edges: [e('1', 'a', 'b'), e('2', 'b', 'c'), e('3', 'c', 'd'), e('4', 'd', 'a'), e('5', 'a', 'c'), e('6', 'b', 'd')]
+    };
+    const cross = (l: ReturnType<typeof bestLayout>) =>
+      countCrossings(l.nodes, l.links.map((k) => ({ source: (k.source as any).id ?? k.source, target: (k.target as any).id ?? k.target })));
+    it('is no worse than a single attempt and is deterministic', () => {
+      const one = bestLayout(sq, 900, 600, undefined, { attempts: 1 });
+      const best = bestLayout(sq, 900, 600);
+      expect(cross(best)).toBeLessThanOrEqual(cross(one));
+      const again = bestLayout(sq, 900, 600);
+      expect(again.nodes.map((x) => [x.x, x.y])).toEqual(best.nodes.map((x) => [x.x, x.y]));
+    });
+    it('keeps pins exactly', () => {
+      const pins = new Map(sq.nodes.map((x, i) => [x.id, { x: 100 + i * 50, y: 80 + i * 20 }]));
+      const l = bestLayout(sq, 900, 600, pins);
+      l.nodes.forEach((x) => expect(pins.get(x.id)).toEqual({ x: x.x, y: x.y }));
+    });
+    it('handles empty and single-node graphs', () => {
+      expect(bestLayout({ nodes: [], edges: [] }, 900, 600).nodes).toEqual([]);
+      expect(() => bestLayout({ nodes: [named('a', 'a')], edges: [] }, 900, 600)).not.toThrow();
+    });
+    it('copes with more than 300 nodes', () => {
+      const nodes = Array.from({ length: 301 }, (_, i) => named(`n${i}`, `n${i}`));
+      const edges = nodes.slice(1).map((x, i) => e(`e${i}`, nodes[i].id, x.id));
+      expect(bestLayout({ nodes, edges }, 900, 600).nodes).toHaveLength(301);
+    });
   });
 });
