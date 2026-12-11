@@ -13,6 +13,7 @@ beforeEach(() => {
   settings.chaptersLayout = 'cards';
   settings.chaptersStatus = 'all';
   settings.chaptersPov = 'all';
+  settings.homeView = 'shelf';
   settings.loaded = false;
 });
 
@@ -104,5 +105,33 @@ describe('chapter dashboard choices (settings store)', () => {
     await settings.setChaptersStatus('final');
     await settings.setChaptersPov('e1');
     expect([settings.chaptersLayout, settings.chaptersStatus, settings.chaptersPov]).toEqual(['list', 'final', 'e1']);
+  });
+});
+
+describe('home view (settings store)', () => {
+  it('defaults to shelf', async () => {
+    api.listSettings.mockResolvedValue({});
+    await settings.load();
+    expect(settings.homeView).toBe('shelf');
+  });
+  it('loads manage from the stored value', async () => {
+    api.listSettings.mockResolvedValue({ home_view: 'manage' });
+    await settings.load();
+    expect(settings.homeView).toBe('manage');
+  });
+  it('treats garbage as shelf', async () => {
+    api.listSettings.mockResolvedValue({ home_view: 'zzz' });
+    await settings.load();
+    expect(settings.homeView).toBe('shelf');
+  });
+  it('persists the change', async () => {
+    await settings.setHomeView('manage');
+    expect(api.setSetting).toHaveBeenCalledWith('home_view', 'manage');
+  });
+  it('keeps the in-memory value when saving fails', async () => {
+    api.setSetting.mockRejectedValue('nope');
+    expect(settings.homeView).toBe('shelf');
+    await settings.setHomeView('manage');
+    expect(settings.homeView).toBe('manage');
   });
 });

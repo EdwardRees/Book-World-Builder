@@ -1,6 +1,7 @@
 import { data } from '$lib/data';
 import { parseReadMode, type ReadMode } from '$lib/readerPages';
 import { parseLayout, parsePovFilter, parseStatusFilter, type PovFilter, type StatusFilter } from '$lib/chapterDashboard';
+import { parseHomeView, type HomeView } from '$lib/bookshelf';
 import { LAST_PAGES_SETTING, parseLastPages, withVisit, type LastPages } from '$lib/nav';
 
 /** App settings kept in the `settings` table (IDEA.md section 7). Booleans are stored as 'true' / 'false'. */
@@ -19,6 +20,8 @@ class Settings {
   chaptersLayout = $state<'cards' | 'list'>('cards');
   chaptersStatus = $state<StatusFilter>('all');
   chaptersPov = $state<PovFilter>('all');
+  /** Home page: the bookshelf or the manage list. */
+  homeView = $state<HomeView>('shelf');
   loaded = $state(false);
 
   async load() {
@@ -32,6 +35,7 @@ class Settings {
       this.chaptersLayout = parseLayout(all.chapters_layout);
       this.chaptersStatus = parseStatusFilter(all.chapters_status);
       this.chaptersPov = parsePovFilter(all.chapters_pov);
+      this.homeView = parseHomeView(all.home_view);
     } catch {
       /* defaults stay */
     }
@@ -51,6 +55,11 @@ class Settings {
   async setReadMode(m: ReadMode) {
     this.readMode = m;
     try { await data.setSetting('read_mode', m); } catch { /* keep the in-memory value */ }
+  }
+
+  async setHomeView(v: HomeView) {
+    this.homeView = v;
+    try { await data.setSetting('home_view', v); } catch { /* keep the in-memory value */ }
   }
 
   async setChaptersLayout(v: 'cards' | 'list') {
