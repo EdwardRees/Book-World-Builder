@@ -39,3 +39,29 @@ describe('last page per area (settings store)', () => {
     expect(settings.lastPages).toEqual({ world: '/atlas' });
   });
 });
+
+describe('read mode (settings store)', () => {
+  it('loads a stored reference mode', async () => {
+    api.listSettings.mockResolvedValue({ read_mode: 'reference' });
+    await settings.load();
+    expect(settings.readMode).toBe('reference');
+  });
+  it('defaults to book when missing or junk', async () => {
+    api.listSettings.mockResolvedValue({});
+    await settings.load();
+    expect(settings.readMode).toBe('book');
+    api.listSettings.mockResolvedValue({ read_mode: 'zzz' });
+    await settings.load();
+    expect(settings.readMode).toBe('book');
+  });
+  it('persists a change under read_mode', async () => {
+    await settings.setReadMode('reference');
+    expect(settings.readMode).toBe('reference');
+    expect(api.setSetting).toHaveBeenCalledWith('read_mode', 'reference');
+  });
+  it('keeps the in-memory value when saving fails', async () => {
+    api.setSetting.mockRejectedValue('nope');
+    await settings.setReadMode('reference');
+    expect(settings.readMode).toBe('reference');
+  });
+});
