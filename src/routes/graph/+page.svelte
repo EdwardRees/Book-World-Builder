@@ -179,7 +179,7 @@
     const n = id === null ? null : nodeById.get(id);
     if (n) {
       const count = graph.edges.filter((e) => e.from === id || e.to === id).length;
-      announce = `Focused on ${n.name}; ${count} connections shown`;
+      announce = `Focused on ${n.name}; ${count} ${count === 1 ? 'connection' : 'connections'} shown`;
     } else announce = 'Focus cleared';
   }
 
@@ -299,16 +299,6 @@
       Drag an entry to pin it where you drop it; drag the background to pan; the mouse wheel, pinch, the buttons or + and − zoom.
       The List view shows the same connections as a table.
     </p>
-    {#if focus && focusId}
-      <div class="focusbar" role="region" aria-label="Focused entry">
-        <span>Focused: <strong>{nodeById.get(focusId)?.name}</strong></span>
-        <button type="button" onclick={() => void openEntry(focusId!)}>Open entry</button>
-        <button type="button" onclick={() => setFocus(null)}>Clear focus</button>
-        <ul>
-          {#each focusEdges as e (e.id)}<li>{edgeSentence(e, nodeById)}</li>{/each}
-        </ul>
-      </div>
-    {/if}
     <PanZoomCanvas bind:this={canvas} bind:view={stage} fit={fitGraph} onbackground={() => { if (focusId !== null) setFocus(null); }}
                    label="Connection graph. Tab moves between entries; arrow keys move the focused entry, Shift for larger steps; Space or click focuses an entry and shows its connections; Enter or double-click opens it. With the canvas focused, arrow keys pan and plus, minus and 0 zoom. The List view has the same information as a table.">
       {#snippet actions()}
@@ -353,6 +343,16 @@
         {/if}
       {/each}
     </PanZoomCanvas>
+    {#if focus && focusId}
+      <div class="focusbar" role="region" aria-label="Focused entry">
+        <span>Focused: <strong>{nodeById.get(focusId)?.name}</strong></span>
+        <button type="button" onclick={() => void openEntry(focusId!)}>Open entry</button>
+        <button type="button" onclick={() => setFocus(null)}>Clear focus</button>
+        <ul>
+          {#each focusEdges as e (e.id)}<li>{edgeSentence(e, nodeById)}</li>{/each}
+        </ul>
+      </div>
+    {/if}
   {:else}
     <table>
       <caption class="sr">Connections {asOf.label.toLowerCase()}</caption>
@@ -404,12 +404,13 @@
   .edge.membership path { stroke-dasharray: 6 4; }
   .node, .edge { transition: opacity 0.15s; }
   .node.dim { opacity: 0.15; }
+  .node.dim:hover, .node.dim:focus-visible { opacity: 1; }
   .edge.dim { opacity: 0.1; }
   .edge.hot path { stroke-width: 2.6; }
   .elabel { display: none; }
   .showlabel .elabel, .edge:hover .elabel { display: block; }
   .focusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; padding: 0.4rem 0.75rem; margin: 0.5rem 0; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: var(--radius); font-size: 0.9rem; }
-  .focusbar ul { flex-basis: 100%; margin: 0; padding-left: 1.2rem; }
+  .focusbar ul { flex-basis: 100%; margin: 0; padding-left: 1.2rem; max-height: 10rem; overflow: auto; }
   .elabel { fill: var(--muted); font-size: 11px; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
   .arrowhead { fill: var(--muted); }
   table { border-collapse: collapse; width: 100%; margin-top: 0.5rem; }
