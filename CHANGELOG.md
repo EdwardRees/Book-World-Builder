@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+A new Chapters page lists every chapter of the active book as cards or as a list, with its word count, status, POV
+character and summary. Filter by status and by POV; the filters and the cards/list choice are remembered. Edit the
+summary, status and POV in place: changes are saved as you go, and the Write page shows the same values without a
+reload. Click a chapter's title to open it in the editor. Checked by automated tests only, not yet in a real window.
+
 The Read page now shows the chapter as pages at the book's trim size, with a page strip, Fit and zoom controls and
 left/right arrow keys to turn pages. Two modes: Book view (just the pages) and Reference view (name highlights, legend and
 character panel); switching keeps your page. Paragraphs keep their first-line indent, left/right indent, spacing, line
