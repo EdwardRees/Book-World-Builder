@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Several small fixes. On the Chapters page a failed save now shows its alert only on the card that failed, and a later successful save clears it; leaving the page with an edit that could not be saved says so, and keyboard focus stays sensibly placed after filtering removes a card. On Home, a book that never loads now leaves you the Manage view instead of a dead end, and the shelf's "+" opens Manage with the cursor in the title field. In the Connections graph, entries added by the slider or filters appear near their neighbours rather than stacked in the corner, and an entry with keyboard focus keeps its labels while the mouse hovers another. Checked by automated tests only.
+
 Reset to defaults on the Book style page now puts the page layout back but keeps the book's paragraph formatting (the indents and spacing taken from an import), so new paragraphs still match your document; the confirmation says so. Checked by automated tests only.
 
 The Connections graph is tidier and easier to read. Entries are spaced so their names fit, the canvas grows for bigger
