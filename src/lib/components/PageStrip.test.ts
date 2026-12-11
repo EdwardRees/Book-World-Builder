@@ -51,7 +51,10 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { if (syncFrames) cb(0); else frames.push(cb); return 1; });
   vi.stubGlobal('cancelAnimationFrame', () => {});
   Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
-    configurable: true, get(this: HTMLElement) { return isText(this) && columns > 0 ? widthFor(columns) : 0; }
+    configurable: true, get(this: HTMLElement) {
+      // Like a browser: a rendered text box is never narrower than its own width, even when empty.
+      return isText(this) ? Math.max(g.textW, columns > 0 ? widthFor(columns) : 0) : 0;
+    }
   });
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
     configurable: true, get(this: HTMLElement) { return isViewport(this) ? viewportWidth : 0; }
@@ -71,6 +74,7 @@ afterEach(() => {
     if (d) Object.defineProperty(HTMLElement.prototype, name, d);
     else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
   }
+  delete (document as unknown as { fonts?: unknown }).fonts;
 });
 
 const children = createRawSnippet(() => ({
@@ -79,17 +83,32 @@ const children = createRawSnippet(() => ({
     '<input aria-label="field"><div contenteditable="true" class="note">x</div></div>'
 }));
 
-function show(props: Partial<{ zoom: number; page: number; label: string }> = {}) {
+function show(props: Partial<{ zoom: number; page: number; label: string; empty: boolean }> = {}) {
   state = reactive({ page: props.page ?? 0, pages: 1, zoom: props.zoom ?? 100, geometry: g });
   app = mount(PageStrip, {
     target: document.body,
     props: {
-      get geometry() { return state.geometry; }, get zoom() { return state.zoom; }, label: props.label ?? 'Chapter pages', children,
+      get geometry() { return state.geometry; }, get zoom() { return state.zoom; }, label: props.label ?? 'Chapter pages', children: props.empty ? undefined : children,
       get page() { return state.page; }, set page(v: number) { state.page = v; },
       get pages() { return state.pages; }, set pages(v: number) { state.pages = v; }
     }
   });
   flushSync();
+}
+
+/** Installs a document.fonts whose `ready` resolves when the returned function is called. */
+function pendingFonts(): () => Promise<void> {
+  let done!: () => void;
+  const ready = new Promise<void>((r) => { done = r; });
+  Object.defineProperty(document, 'fonts', { configurable: true, value: { ready } });
+  return async () => { done(); await ready; await Promise.resolve(); flushSync(); };
+}
+/** Puts content into the (empty) flow, as an editor mounting into it later would, and lays out `n` columns. */
+function addContent(n: number) {
+  const p = document.createElement('p');
+  p.textContent = 'Late words';
+  document.querySelector('.flow')!.append(p);
+  layout(n);
 }
 
 const region = () => document.querySelector<HTMLElement>('[role="region"]')!;
@@ -243,18 +262,11 @@ describe('PageStrip', () => {
   });
 
   it('recounts when fonts finish loading', async () => {
-    let done!: () => void;
-    const ready = new Promise<void>((r) => { done = r; });
-    Object.defineProperty(document, 'fonts', { configurable: true, value: { ready } });
-    try {
-      show();
-      columns = 5;
-      done();
-      await ready; await Promise.resolve(); flushSync();
-      expect(indicator().textContent!.trim()).toBe('Page 1 of 5');
-    } finally {
-      delete (document as unknown as { fonts?: unknown }).fonts;
-    }
+    const fontsLoaded = pendingFonts();
+    show();
+    columns = 5;
+    await fontsLoaded();
+    expect(indicator().textContent!.trim()).toBe('Page 1 of 5');
   });
 
   it('starts on a bound page and scrolls to it', () => {
@@ -290,14 +302,64 @@ describe('PageStrip', () => {
     expect(scrollPos).toBe(0);
   });
 
-  it('keeps a bound page while the content is not laid out yet', () => {
-    show({ page: 2 });
+  it('keeps a bound page while the flow is empty, then shows it once content and fonts are ready', async () => {
+    const fontsLoaded = pendingFonts();
+    show({ page: 2, empty: true });
+    recount();
     expect(state.page).toBe(2);
     expect(indicator().textContent!.trim()).toBe('Page 1 of 1');
-    layout(3);
+    addContent(3);
+    await fontsLoaded();
     expect(state.page).toBe(2);
     expect(indicator().textContent!.trim()).toBe('Page 3 of 3');
     expect(scrollPos).toBe(2 * S);
+  });
+
+  it('keeps a bound page while the flow is empty without a fonts API', () => {
+    show({ page: 2, empty: true });
+    recount();
+    expect(state.page).toBe(2);
+    expect(indicator().textContent!.trim()).toBe('Page 1 of 1');
+    addContent(3);
+    expect(state.page).toBe(2);
+    expect(scrollPos).toBe(2 * S);
+  });
+
+  it('settles at once with content and no fonts API: a page beyond the end is written back', () => {
+    columns = 2;
+    show({ page: 5 });
+    expect(state.page).toBe(1);
+  });
+
+  it('does not write back while fonts are loading, even if the count is smaller for now', async () => {
+    const fontsLoaded = pendingFonts();
+    columns = 1;
+    show({ page: 2 });
+    recount();
+    expect(state.page).toBe(2);
+    expect(indicator().textContent!.trim()).toBe('Page 1 of 1');
+    columns = 3;
+    await fontsLoaded();
+    expect(state.page).toBe(2);
+    expect(indicator().textContent!.trim()).toBe('Page 3 of 3');
+    // settled now: a real shrink clamps and writes back
+    layout(1);
+    expect(state.page).toBe(0);
+  });
+
+  it('leaves Enter and Space on a focused button inside to the button', () => {
+    show();
+    layout(3);
+    const mention = textBox().querySelector('.mention')!;
+    for (const k of ['Enter', ' ']) {
+      const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+      mention.dispatchEvent(e); flushSync();
+      expect(e.defaultPrevented).toBe(false);
+    }
+    const pd = new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true, cancelable: true });
+    mention.dispatchEvent(pd); flushSync();
+    expect(pd.defaultPrevented).toBe(true);
+    expect(state.page).toBe(1);
   });
 
   it('a scroll event after a programmatic page turn changes nothing', () => {
@@ -356,7 +418,7 @@ describe('PageStrip', () => {
 
   it('leaves the page boxes free of their own scroll container so the viewport snaps to them', () => {
     const box = /\.box\s*\{([^}]*)\}/.exec(pageStripSource)?.[1] ?? '';
-    expect(box).not.toMatch(/overflow\s*:\s*(hidden|auto|scroll)/);
+    expect(box).not.toMatch(/overflow(-[xy])?\s*:\s*(hidden|auto|scroll)/);
     // trailing room comes from CSS (100% = the viewport width), so it is always in step with the layout
     expect(box).toMatch(/padding-right:\s*max\(0px,\s*calc\(100% - var\(--page-w\)\)\)/);
     show({ zoom: 150 });

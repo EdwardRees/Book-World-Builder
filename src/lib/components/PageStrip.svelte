@@ -14,7 +14,7 @@
     page = $bindable(0),
     pages = $bindable(1),
     children
-  }: { geometry: ReaderGeometry; zoom: number; label: string; page?: number; pages?: number; children: Snippet } = $props();
+  }: { geometry: ReaderGeometry; zoom: number; label: string; page?: number; pages?: number; children?: Snippet } = $props();
 
   let viewport: HTMLDivElement | undefined = $state();
   let textBox: HTMLDivElement | undefined = $state();
@@ -39,8 +39,16 @@
   // caused by the browser clamping or re-snapping, not by the user, so they must not move the page.
   let layoutChanged = false;
 
+  // Until the strip is settled (content in the flow and web fonts loaded) the count may still grow, so only the shown
+  // page is clamped and the bound `page` (perhaps a restored one) is left alone.
+  let fontsReady = typeof document === 'undefined' || !document.fonts?.ready;
+  let settled = false;
+  const hasContent = (el: HTMLElement) =>
+    [...el.childNodes].some((n) => n.nodeType === Node.ELEMENT_NODE || (n.nodeType === Node.TEXT_NODE && !!n.textContent?.trim()));
+
   function measure() {
     if (!textBox) return;
+    if (!settled && fontsReady && flow && hasContent(flow)) settled = true;
     const width = textBox.scrollWidth;
     const n = pageCountFor(width, geometry);
     const vw = viewport?.clientWidth ?? 0;
@@ -50,8 +58,7 @@
     }
     if (n !== pages) pages = n;
     viewportWidth = vw;
-    // Until there is laid-out content, only the shown page is clamped, so a restored page survives loading.
-    if (width > 0) {
+    if (settled) {
       const p = clampPage(page, n);
       if (p !== page) page = p;
     }
@@ -77,7 +84,10 @@
     // A fixed-size text box does not resize when its content spills into more columns, so watch the content too.
     const mo = typeof MutationObserver === 'function' && flow ? new MutationObserver(() => scheduleMeasure()) : undefined;
     if (flow) mo?.observe(flow, { childList: true, subtree: true, characterData: true });
-    document.fonts?.ready?.then(() => scheduleMeasure(), () => {});
+    document.fonts?.ready?.then(
+      () => { fontsReady = true; scheduleMeasure(); },
+      () => { fontsReady = true; scheduleMeasure(); }
+    );
     return () => { destroyed = true; ro?.disconnect(); mo?.disconnect(); };
   });
 
@@ -143,7 +153,7 @@
       {/each}
       <div class="sheets" data-testid="page-sheets" style={sheetStyle}>
         <div class="text" data-testid="page-text" style={textStyle} bind:this={textBox}>
-          <div class="flow" bind:this={flow}>{@render children()}</div>
+          <div class="flow" bind:this={flow}>{@render children?.()}</div>
         </div>
       </div>
     </div>
