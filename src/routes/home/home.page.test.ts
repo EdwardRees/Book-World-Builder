@@ -36,7 +36,7 @@ vi.mock('$lib/data', () => ({ data: api }));
 vi.mock('$lib/assets', () => assets);
 vi.mock('$lib/stores/manuscript.svelte', () => m);
 vi.mock('$app/navigation', () => ({ goto }));
-vi.mock('$lib/stores/settings.svelte', () => ({ settings: { homeView: 'manage', setHomeView: vi.fn(async () => {}) } }));
+vi.mock('$lib/stores/settings.svelte', () => ({ settings: { loaded: true, homeView: 'manage', setHomeView: vi.fn(async () => {}) } }));
 import Page from './+page.svelte';
 
 let app: ReturnType<typeof mount> | undefined;

@@ -88,13 +88,17 @@
 <main>
   <div class="top">
     <h1>{manuscript.book ? 'Your world' : 'Loading…'}</h1>
-    <div role="radiogroup" aria-label="View" class="view">
-      <label><input type="radio" name="home-view" value="shelf" checked={settings.homeView === 'shelf'} onchange={() => settings.setHomeView('shelf')} /> Shelf</label>
-      <label><input type="radio" name="home-view" value="manage" checked={settings.homeView === 'manage'} onchange={() => settings.setHomeView('manage')} /> Manage</label>
-    </div>
+    {#if settings.loaded}
+      <div role="radiogroup" aria-label="View" class="view">
+        <label><input type="radio" name="home-view" value="shelf" checked={settings.homeView === 'shelf'} onchange={() => settings.setHomeView('shelf')} /> Shelf</label>
+        <label><input type="radio" name="home-view" value="manage" checked={settings.homeView === 'manage'} onchange={() => settings.setHomeView('manage')} /> Manage</label>
+      </div>
+    {/if}
   </div>
   <p class="lead">The books of this world, in story order. The active book is the one Write, Read, Import, Export and Progress work on; open one to make it active. Use Manage to reorder, edit, add covers or delete.</p>
-  {#if settings.homeView === 'manage'}
+  {#if !settings.loaded}
+    <!-- the saved view is not known yet; show neither rather than flash the default -->
+  {:else if settings.homeView === 'manage'}
     <BookManager
       books={manuscript.books}
       activeId={manuscript.book?.book_id ?? null}
