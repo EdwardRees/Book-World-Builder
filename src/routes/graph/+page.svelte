@@ -5,7 +5,7 @@
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import PanZoomCanvas from '$lib/components/PanZoomCanvas.svelte';
   import {
-    NODE_COLOR_VAR, NODE_SHAPE, edgeGeometry, edgeSentence, edgeText, filterGraph, layoutInput, makeSimulation,
+    NODE_COLOR_VAR, NODE_SHAPE, edgeGeometry, edgeSentence, edgeText, filterGraph, layoutInput, makeSimulation, bestLayout, layoutSize,
     nodeRadius, parallelIndex, presentTypes, shapePath, sliderAsOf, spanText, isMultiBook
   } from '$lib/graph';
   import { visibleRect } from '$lib/boards';
@@ -17,7 +17,6 @@
   import type { LayoutLink, LayoutNode } from '$lib/graph';
   import type { EdgeSource, EntryType, Graph, WorldChapter } from '$lib/types';
 
-  const W = 900, H = 600;
   const worldId = $derived(manuscript.book?.world_id ?? null);
 
   let chapters = $state<WorldChapter[]>([]);
@@ -29,6 +28,7 @@
   let hiddenTypes = $state<EntryType[]>([]);
   let sources = $state<EdgeSource[]>(['relationship', 'membership']);
   let announce = $state('');
+  let groupByType = $state(true);
 
   const asOf = $derived(sliderAsOf(chapters, slider));
   const present = $derived(presentTypes(raw, ENTRY_TYPES.map((t) => t.type)));
@@ -92,6 +92,7 @@
   const pos = $derived(new Map(simNodes.map((n) => [n.id, { x: n.x, y: n.y }])));
   const radius = $derived(new Map(graph.nodes.map((n) => [n.id, nodeRadius(n.degree)])));
   let lastKey = '';
+  let lastGroup: boolean | null = null;
 
   function stopSim() { sim?.stop(); sim = null; }
   onDestroy(() => { stopSim(); void flushSave(); });
@@ -99,31 +100,42 @@
   /** Builds the simulation for `g`. `fresh` ignores where nodes are now (used to restore the automatic layout). */
   function buildLayout(g: Graph, fresh: boolean) {
     stopSim();
-    const input = layoutInput(g, pins);
+    const { width, height } = layoutSize(g.nodes.length);
+    const types = new Map(g.nodes.map((n) => [n.id, n.type] as const));
+    const opts = { types, groupByType };
     // Start from previous positions so a slider move doesn't reshuffle the picture.
     const before = fresh ? new Map<string, LayoutNode>() : new Map(simNodes.map((n) => [n.id, n]));
-    for (const n of input.nodes) {
-      const b = before.get(n.id);
-      if (b && !pins.has(n.id)) { n.x = b.x; n.y = b.y; }
-    }
-    const s = makeSimulation(input.nodes, input.links, W, H);
-    if (input.nodes.some((n) => !before.has(n.id))) {
-      const ticks = Math.ceil(Math.log(s.alphaMin()) / Math.log(1 - s.alphaDecay()));
-      for (let i = 0; i < ticks; i++) s.tick();
+    let input: { nodes: LayoutNode[]; links: LayoutLink[] };
+    if (!g.nodes.some((n) => before.has(n.id))) {
+      input = bestLayout(g, width, height, pins, opts); // settled, with the fewest crossings of several tries
+      sim = makeSimulation(input.nodes, input.links, width, height, opts);
+    } else {
+      input = layoutInput(g, pins);
+      for (const n of input.nodes) {
+        const b = before.get(n.id);
+        if (b && !pins.has(n.id)) { n.x = b.x; n.y = b.y; }
+      }
+      const s = makeSimulation(input.nodes, input.links, width, height, opts);
+      if (input.nodes.some((n) => !before.has(n.id))) {
+        const ticks = Math.ceil(Math.log(s.alphaMin()) / Math.log(1 - s.alphaDecay()));
+        for (let i = 0; i < ticks; i++) s.tick();
+      }
+      sim = s;
     }
     simNodes = input.nodes;
     simLinks = input.links;
-    sim = s;
   }
 
   $effect(() => {
-    // Re-layout only when the set of nodes/edges changes (not on unrelated state), and once positions are known.
-    const g = graph;
+    // Re-layout only when the set of nodes/edges (or the grouping) changes, and once positions are known.
+    const g = graph, grouped = groupByType;
     if (!pinsLoaded) return;
-    const key = g.nodes.map((n) => n.id).join(',') + '|' + g.edges.map((e) => e.id).join(',');
+    const key = g.nodes.map((n) => n.id).join(',') + '|' + g.edges.map((e) => e.id).join(',') + '|' + grouped;
     if (key === lastKey) return;
+    const regroup = lastGroup !== null && lastGroup !== grouped;
     lastKey = key;
-    untrack(() => buildLayout(g, false));
+    lastGroup = grouped;
+    untrack(() => buildLayout(g, regroup));
   });
 
   /** A short, self-stopping wake-up so neighbours make room; d3's timer ends when alpha decays. */
@@ -134,7 +146,7 @@
 
   // ---- moving: pointer drag and arrow keys end in the same place ----
   let canvas: ReturnType<typeof PanZoomCanvas> | undefined = $state();
-  let stage = $state<View>({ zoom: 1, cx: W / 2, cy: H / 2 });
+  let stage = $state<View>({ zoom: 1, cx: layoutSize(0).width / 2, cy: layoutSize(0).height / 2 });
   const nodeAt = (id: string) => simNodes.find((n) => n.id === id);
 
   function pinNode(id: string, x: number, y: number) {
@@ -232,6 +244,11 @@
              onchange={() => (sources = toggle(sources, 'relationship'))} /> Relationships</label>
       <label class="chk"><input type="checkbox" checked={sources.includes('membership')}
              onchange={() => (sources = toggle(sources, 'membership'))} /> Memberships</label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Layout</legend>
+      <label class="chk"><input type="checkbox" bind:checked={groupByType} /> Group by type</label>
     </fieldset>
 
     <div class="tabs" role="group" aria-label="View">
