@@ -108,7 +108,7 @@
     let input: { nodes: LayoutNode[]; links: LayoutLink[] };
     if (!g.nodes.some((n) => before.has(n.id))) {
       input = bestLayout(g, width, height, pins, opts); // settled, with the fewest crossings of several tries
-      sim = makeSimulation(input.nodes, input.links, width, height, opts);
+      sim = makeSimulation(input.nodes, input.links, width, height, opts).alpha(0); // already at rest: a later nudge must not reshuffle it
     } else {
       input = layoutInput(g, pins);
       for (const n of input.nodes) {
@@ -146,7 +146,7 @@
 
   // ---- moving: pointer drag and arrow keys end in the same place ----
   let canvas: ReturnType<typeof PanZoomCanvas> | undefined = $state();
-  let stage = $state<View>({ zoom: 1, cx: layoutSize(0).width / 2, cy: layoutSize(0).height / 2 });
+  let stage = $state<View>({ zoom: 1, cx: 450, cy: 300 });
   const nodeAt = (id: string) => simNodes.find((n) => n.id === id);
 
   function pinNode(id: string, x: number, y: number) {
