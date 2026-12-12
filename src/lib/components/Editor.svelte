@@ -90,7 +90,7 @@
         ParagraphFormat,
         // always in the schema (a body must never lose its links when loaded); the `[[` behaviour needs `wikiLinks`
         WikiLink.configure({ enabled: () => !!wikiLinks, getTargets: () => wikiLinks?.targets() ?? [], onSuggest: (ui) => (suggest = ui), listId }),
-        SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl, announce: (n) => { announcement = `Ornament size ${n} percent of text width`; } }),
+        SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl, announce: (n) => { announcement = ''; setTimeout(() => { announcement = `Ornament size ${n} percent of text width`; }, 50); } }),
         Image.configure({ resolveSrc: assetUrl, resolveAlt: assetAlt }),
         Letter,
         ...TextThreadBlock,

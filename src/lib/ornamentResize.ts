@@ -13,7 +13,10 @@ export interface OrnamentDragHost {
   set: (size: number, commit: boolean) => void;
 }
 
-/** Drag the ornament's handle sideways to resize it: dx / text width, as percentage points. */
+/**
+ * Drag the ornament's right-edge handle sideways to resize it. The ornament is centred, so it grows by dx on each side:
+ * the size changes by 2 * dx / text width, in percentage points, and the handle follows the pointer.
+ */
 export function createOrnamentDrag(host: OrnamentDragHost) {
   let g: { pointer: number; sx: number; start: number; moved: boolean; last: number } | null = null;
   return {
@@ -30,7 +33,7 @@ export function createOrnamentDrag(host: OrnamentDragHost) {
       if (!g.moved && Math.abs(dx) < THRESHOLD) return;
       g.moved = true;
       const w = host.textWidth();
-      g.last = w > 0 ? clamp(g.start + (dx / w) * 100) : g.start;
+      g.last = w > 0 ? clamp(g.start + ((2 * dx) / w) * 100) : g.start;
       host.set(g.last, false);
     },
     up(ev: PointerEvent) {

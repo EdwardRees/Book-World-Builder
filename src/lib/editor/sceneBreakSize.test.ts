@@ -158,4 +158,81 @@ describe('ornament drag handle', () => {
     expect(size(editor)).toBe(40);
     expect(said).toEqual([40]);
   });
+
+  // Layout the node view measures: a 600px column with the picture 23% wide.
+  function measure(ed: Editor) {
+    const dom = ed.view.dom.querySelector('.scene-break') as HTMLElement;
+    Object.defineProperty(dom, 'clientWidth', { value: 600, configurable: true });
+    Object.defineProperty(img(ed)!, 'offsetWidth', { value: 138, configurable: true });
+    return dom;
+  }
+  const ptr = (type: string, x: number) => Object.assign(new MouseEvent(type, { clientX: x, button: 0, bubbles: true, cancelable: true }), { pointerId: 1 });
+  const dispatchedDocChanges = (ed: Editor) => { const c = { n: 0 }; ed.on('transaction', ({ transaction }) => { if (transaction.docChanged) c.n++; }); return c; };
+
+  it('cancelling (Esc) or dragging back to the start of an unset size writes nothing', async () => {
+    const ed = make(brk({}), () => ({ ...IMG, size: null }));
+    await flush();
+    select(ed);
+    const dom = measure(ed);
+    handle(ed)!.dispatchEvent(ptr('pointerdown', 0)); // start measured as 23
+    handle(ed)!.dispatchEvent(ptr('pointermove', 60));
+    expect(img(ed)!.style.width).toBe('43%');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const c = dispatchedDocChanges(ed);
+    handle(ed)!.dispatchEvent(ptr('pointerup', 60));
+    expect(c.n).toBe(0);
+    expect(size(ed)).toBeNull();
+    expect(img(ed)!.classList.contains('sized')).toBe(false);
+    expect(img(ed)!.getAttribute('style')).toBeNull();
+    // drag out and back to exactly the start
+    handle(ed)!.dispatchEvent(ptr('pointerdown', 0));
+    handle(ed)!.dispatchEvent(ptr('pointermove', 60));
+    handle(ed)!.dispatchEvent(ptr('pointermove', 0));
+    handle(ed)!.dispatchEvent(ptr('pointermove', 1));
+    handle(ed)!.dispatchEvent(ptr('pointermove', 0));
+    handle(ed)!.dispatchEvent(ptr('pointerup', 0));
+    expect(c.n).toBe(0);
+    expect(size(ed)).toBeNull();
+    expect(dom).toBeTruthy();
+  });
+  it('a real drag commits one transaction', async () => {
+    const ed = make(brk({ size: 40 }));
+    await flush();
+    select(ed);
+    measure(ed);
+    const c = dispatchedDocChanges(ed);
+    handle(ed)!.dispatchEvent(ptr('pointerdown', 0));
+    handle(ed)!.dispatchEvent(ptr('pointermove', 30));
+    handle(ed)!.dispatchEvent(ptr('pointermove', 60));
+    expect(c.n).toBe(0);
+    handle(ed)!.dispatchEvent(ptr('pointerup', 60));
+    expect(c.n).toBe(1);
+    expect(size(ed)).toBe(60);
+  });
+  it('stopEvent keeps editor keys (undo, delete, Esc) for ProseMirror but takes the handle keys and pointers', async () => {
+    const ed = make(brk({ size: 40 }));
+    await flush();
+    select(ed);
+    const spec = (ed.view as unknown as { docView: { children: Array<{ spec: { stopEvent: (e: Event) => boolean } }> } }).docView.children[0].spec;
+    const k = (type: string, init: KeyboardEventInit) => { const e = new KeyboardEvent(type, { bubbles: true, ...init }); handle(ed)!.dispatchEvent(e); return e; };
+    const stop = (e: Event) => spec.stopEvent(e);
+    expect(stop(k('keydown', { key: 'ArrowRight' }))).toBe(true);
+    expect(stop(k('keydown', { key: 'z', ctrlKey: true }))).toBe(false);
+    expect(stop(k('keydown', { key: 'z', metaKey: true }))).toBe(false);
+    expect(stop(k('keydown', { key: 'Escape' }))).toBe(false);
+    const pd = ptr('pointerdown', 0);
+    handle(ed)!.dispatchEvent(pd);
+    expect(stop(pd)).toBe(true);
+    // last: it really deletes the selected break, proving the key reaches ProseMirror
+    expect(stop(k('keydown', { key: 'Backspace' }))).toBe(false);
+  });
+  it('re-measures the standard size when the picture loads', async () => {
+    const ed = make(brk({}), () => ({ ...IMG, size: null }));
+    await flush();
+    select(ed);
+    expect(handle(ed)!.hasAttribute('aria-valuenow')).toBe(false);
+    measure(ed);
+    img(ed)!.dispatchEvent(new Event('load'));
+    expect(handle(ed)!.getAttribute('aria-valuenow')).toBe('23');
+  });
 });

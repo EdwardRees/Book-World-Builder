@@ -10,14 +10,14 @@ function setup(start = 50, textWidth = 600) {
 }
 
 describe('createOrnamentDrag', () => {
-  it('+60px over 600px raises the size by 10 points, live then one commit', () => {
+  it('+60px over 600px raises the size by 20 points (handle tracks the pointer), live then one commit', () => {
     const { calls, drag, ev, captured } = setup();
     drag.down(ev(100));
     expect(captured()).toBe(true);
     drag.move(ev(160));
-    expect(calls).toEqual([[60, false]]);
+    expect(calls).toEqual([[70, false]]);
     drag.up(ev(160));
-    expect(calls).toEqual([[60, false], [60, true]]);
+    expect(calls).toEqual([[70, false], [70, true]]);
   });
   it('clamps at 10 and 100', () => {
     const a = setup(95);
@@ -41,6 +41,20 @@ describe('createOrnamentDrag', () => {
     const b = setup();
     b.drag.down(b.ev(0)); b.drag.move(b.ev(1)); b.drag.cancel();
     expect(b.calls).toEqual([]);
+  });
+  it('a zero or NaN text width keeps the start size, never NaN', () => {
+    for (const w of [0, NaN]) {
+      const { calls, drag, ev } = setup(50, w);
+      drag.down(ev(0)); drag.move(ev(60)); drag.up(ev(60));
+      expect(calls).toEqual([[50, false], [50, true]]);
+    }
+  });
+  it('ignores a second pointer', () => {
+    const { calls, drag, ev } = setup();
+    drag.down(ev(0)); drag.move(ev(60, { pointerId: 2 })); drag.up(ev(60, { pointerId: 2 }));
+    expect(calls).toEqual([]);
+    drag.down(ev(0, { pointerId: 3 })); // already dragging
+    drag.cancel();
   });
   it('ignores other pointers and non-primary buttons', () => {
     const { calls, drag, ev } = setup();

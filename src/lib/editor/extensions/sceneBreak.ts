@@ -143,26 +143,41 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
         syncHandle(n);
       };
       /** One transaction: one undo step. */
+      let dead = false;
       const commit = (n: number) => {
         const pos = getPos();
-        if (typeof pos !== 'number') return;
+        if (dead || typeof pos !== 'number') return;
         if (cleanSize(current.attrs.size) !== n) {
           editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, size: n }));
-        } else render(); // a drag that ended where it began: drop the preview
+        } else render();
         announce(n);
       };
+      /** Where the drag began; a drag that cancels or ends there changes nothing (an unset size stays unset). */
+      let from = 50;
       const drag = createOrnamentDrag({
-        size: () => currentSize() ?? 50,
+        size: () => (from = currentSize() ?? 50),
         textWidth: () => dom.clientWidth,
-        set: (n, c) => (c ? commit(n) : preview(n))
+        set: (n, c) => {
+          if (dead) return;
+          if (!c) preview(n);
+          else if (n === from) render(); // restore the live preview; no transaction, no undo entry
+          else commit(n);
+        }
       });
-      const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape' && drag.active()) { e.preventDefault(); e.stopPropagation(); drag.cancel(); document.removeEventListener('keydown', onEsc, true); } };
+      const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape' && drag.active()) { e.preventDefault(); e.stopPropagation(); stopDrag(true); } };
+      const stopDrag = (cancel: boolean, e?: PointerEvent) => {
+        if (cancel) drag.cancel(); else if (e) drag.up(e);
+        document.removeEventListener('keydown', onEsc, true);
+      };
       handle.addEventListener('pointerdown', (e) => { drag.down(e); if (drag.active()) document.addEventListener('keydown', onEsc, true); });
       handle.addEventListener('pointermove', (e) => drag.move(e));
-      const end = (e: PointerEvent) => { drag.up(e); document.removeEventListener('keydown', onEsc, true); };
-      handle.addEventListener('pointerup', end);
-      handle.addEventListener('pointercancel', () => { drag.cancel(); document.removeEventListener('keydown', onEsc, true); });
+      handle.addEventListener('pointerup', (e) => stopDrag(false, e));
+      handle.addEventListener('pointercancel', () => stopDrag(true));
+      handle.addEventListener('lostpointercapture', () => stopDrag(true)); // a no-op after a normal release
+      /** Keys the handle takes; everything else (undo, delete, Esc) belongs to the editor. */
+      const handled = (e: KeyboardEvent) => !e.ctrlKey && !e.metaKey && !e.altKey && ornamentKey(e.key, e.shiftKey, 50) !== null;
       handle.addEventListener('keydown', (e) => {
+        if (!handled(e)) return;
         const n = ornamentKey(e.key, e.shiftKey, currentSize() ?? 50);
         if (n === null) return;
         e.preventDefault();
@@ -198,6 +213,7 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
               img.classList.add('sized');
               img.style.width = `${size}%`;
             }
+            img.addEventListener('load', () => { if (selected) syncHandle(); });
             img.src = src;
             dom.dataset.asset = c.assetId!;
             put(img);
@@ -218,8 +234,8 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
         },
         selectNode() { selected = true; dom.classList.add('ProseMirror-selectednode'); if (image()) { dom.append(handle); syncHandle(); } },
         deselectNode() { selected = false; dom.classList.remove('ProseMirror-selectednode'); handle.remove(); },
-        stopEvent: (e) => e.target instanceof globalThis.Node && handle.contains(e.target),
-        destroy() { views.delete(render); },
+        stopEvent: (e) => e.target instanceof globalThis.Node && handle.contains(e.target) && (!(e instanceof KeyboardEvent) || handled(e)),
+        destroy() { dead = false; stopDrag(true); dead = true; views.delete(render); },
         ignoreMutation: () => true
       };
     };
