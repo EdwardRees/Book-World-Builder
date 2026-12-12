@@ -1,6 +1,6 @@
 {
   "name": "inkally",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "",
   "type": "module",
   "scripts": {
@@ -14,7 +14,8 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "tauri": "tauri",
-    "test": "vitest run"
+    "test": "vitest run",
+    "version:set": "node scripts/set-version.mjs"
   },
   "license": "MIT",
   "packageManager": "pnpm@12.16.1",
