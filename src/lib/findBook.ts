@@ -14,7 +14,14 @@ export async function scanBook(_bookId: string, ids: string[], query: string, op
   let total = 0;
   for (const id of ids) {
     const ch = await data.getChapter(id);
-    const count = query ? countInDoc(JSON.parse(ch.content), query, opts) : 0;
+    let count = 0;
+    if (query) {
+      try {
+        count = countInDoc(JSON.parse(ch.content), query, opts);
+      } catch {
+        // malformed content: treat as no matches so one bad chapter does not fail the scan
+      }
+    }
     total += count;
     chapters.push({ id, title: ch.title, label: chapterLabel(ch), count, updated_at: ch.updated_at, content: ch.content });
   }

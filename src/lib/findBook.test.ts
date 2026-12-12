@@ -28,6 +28,12 @@ describe('scanBook', () => {
     expect(scan.total).toBe(3);
     expect(scan.chapters[0]).toMatchObject({ id: 'c1', title: 'Tc1', label: 'Chapter 1. Tc1', updated_at: 'u-c1', content: doc('cat and cat') });
   });
+  it('treats a chapter with malformed content as zero matches', async () => {
+    api.getChapter.mockImplementation(async (id: string) => (id === 'c2' ? { ...chapter(id, ''), content: 'not json' } : chapter(id, texts[id])));
+    const scan = await scanBook('b1', ['c1', 'c2', 'c3'], 'cat', opts);
+    expect(scan.chapters.map((c) => c.count)).toEqual([2, 0, 1]);
+    expect(scan.total).toBe(3);
+  });
   it('returns an empty scan for an empty query', async () => {
     const scan = await scanBook('b1', ['c1'], '', opts);
     expect(scan.total).toBe(0);

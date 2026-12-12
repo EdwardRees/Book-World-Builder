@@ -188,7 +188,6 @@ describe('commitBreakdown', () => {
   });
 });
 
-
 describe('reloadAfterReplace', () => {
   it('relists chapters and re-shows the current chapter, bumping version', async () => {
     await manuscript.init();
@@ -199,5 +198,31 @@ describe('reloadAfterReplace', () => {
     expect(manuscript.version).toBe(v + 1);
     expect(manuscript.chapters.map((c) => c.word_count)).toEqual([42, 42]);
     expect(manuscript.current?.content).toBe('{"fresh":1}');
+  });
+  it('discards a stale pending autosave instead of writing it over the replaced text', async () => {
+    vi.useFakeTimers();
+    try {
+      await manuscript.init();
+      manuscript.queueSave('c1', '{"stale":1}');
+      expect(manuscript.saveState).toBe('dirty');
+      await manuscript.reloadAfterReplace();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(api.saveChapterContent).not.toHaveBeenCalled();
+      expect(manuscript.saveState).toBe('saved');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('falls back to the first chapter when the current one vanished', async () => {
+    await manuscript.init();
+    await manuscript.open('c2');
+    chaptersOf.b1 = ['c1'];
+    api.getChapter.mockImplementation(async (id: string) => {
+      if (id === 'c2') throw new Error('gone');
+      return chapter(id, bookOf(id));
+    });
+    await manuscript.reloadAfterReplace();
+    expect(manuscript.current?.id).toBe('c1');
+    expect(manuscript.chapters.map((c) => c.id)).toEqual(['c1']);
   });
 });

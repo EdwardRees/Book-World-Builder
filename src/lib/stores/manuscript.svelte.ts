@@ -263,9 +263,20 @@ class Manuscript {
   /** After a whole-book replace changed chapters in the database: relists them and re-opens the current one so the editor remounts with the new text. */
   async reloadAfterReplace() {
     if (!this.book || !this.current) return;
+    // anything still queued is the editor's old text; saving it now would overwrite the replaced chapter
+    if (this.#timer) clearTimeout(this.#timer);
+    this.#timer = null;
+    this.#pending = null;
     const id = this.current.id;
     this.chapters = await data.listChapters(this.book.book_id);
-    await this.#show(await data.getChapter(id));
+    let fresh: Chapter | null = null;
+    try {
+      fresh = await data.getChapter(id);
+    } catch {
+      if (this.chapters.length) fresh = await data.getChapter(this.chapters[0].id);
+    }
+    if (fresh) await this.#show(fresh);
+    else this.current = null;
   }
 
   async restore(revisionId: string) {
