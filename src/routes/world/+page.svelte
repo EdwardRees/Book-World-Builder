@@ -42,6 +42,11 @@
 
   let busy = false;
 
+  function failure(err: unknown): string {
+    const msg = String(err);
+    return msg.includes('reorder list must contain every entry') ? 'The list changed. It has been refreshed — try again.' : msg;
+  }
+
   /** Replaces one type's entries with the returned ones, keeping any the backend did not return. */
   function mergeType(type: EntryType, updated: EntrySummary[]) {
     const returned = new Set(updated.map((e) => e.id));
@@ -56,6 +61,7 @@
     try {
       const updated = await data.reorderEntries(wid, type, ids);
       if (worldId !== wid) return;
+      error = null;
       mergeType(type, updated);
       if (movedId) {
         const moved = updated.find((e) => e.id === movedId);
@@ -64,7 +70,7 @@
         await refocus(movedId);
       }
     } catch (err) {
-      error = String(err);
+      error = failure(err);
       await refresh();
     } finally {
       busy = false;
@@ -100,12 +106,13 @@
     try {
       const updated = await data.clearEntryOrder(wid, type);
       if (worldId !== wid) return;
+      error = null;
       mergeType(type, updated);
       announce(`${label} sorted A to Z`);
       await tick();
       requestAnimationFrame(() => document.getElementById(`g-${type}`)?.focus());
     } catch (err) {
-      error = String(err);
+      error = failure(err);
       await refresh();
     } finally {
       busy = false;
@@ -222,7 +229,11 @@
       <ul>
         {#each g.entries as e (e.id)}
           <li class:over={overId === e.id} draggable={reorderOk}
-              ondragstart={() => { if (reorderOk) { dragId = e.id; dragType = g.type; } }}
+              ondragstart={(ev) => {
+                if (!reorderOk) return;
+                dragId = e.id; dragType = g.type;
+                if (ev.dataTransfer) { ev.dataTransfer.setData('text/plain', e.id); ev.dataTransfer.effectAllowed = 'move'; }
+              }}
               ondragover={(ev) => { if (reorderOk && dragId && dragType === g.type) { ev.preventDefault(); overId = e.id; } }}
               ondragleave={() => (overId = null)}
               ondrop={(ev) => { ev.preventDefault(); drop(g, e.id); }}

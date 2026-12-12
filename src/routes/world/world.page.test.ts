@@ -184,4 +184,35 @@ describe('World page ordering', () => {
     expect(document.querySelector('[role="alert"]')!.textContent).toContain('bad');
     expect(api.listEntries.mock.calls.length).toBeGreaterThan(calls);
   });
+
+  it('clears the error after a later successful move', async () => {
+    api.reorderEntries.mockRejectedValueOnce('bad');
+    await show();
+    alt('c2', 'ArrowUp');
+    await settle();
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    alt('c2', 'ArrowUp');
+    await settle();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('shows friendly text for a stale list and refreshes', async () => {
+    api.reorderEntries.mockRejectedValue('Invalid: reorder list must contain every entry of that type exactly once');
+    await show();
+    const calls = api.listEntries.mock.calls.length;
+    alt('c2', 'ArrowUp');
+    await settle();
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('The list changed. It has been refreshed');
+    expect(api.listEntries.mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it('sets drag data on dragstart', async () => {
+    await show();
+    const setData = vi.fn();
+    const ev = new Event('dragstart', { bubbles: true }) as Event & { dataTransfer?: unknown };
+    ev.dataTransfer = { setData, effectAllowed: '' };
+    li('c3').dispatchEvent(ev);
+    expect(setData).toHaveBeenCalledWith('text/plain', 'c3');
+    expect((ev.dataTransfer as { effectAllowed: string }).effectAllowed).toBe('move');
+  });
 });

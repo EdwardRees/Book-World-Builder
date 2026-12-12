@@ -471,13 +471,18 @@ pub fn get_entry(conn: &Connection, id: &str) -> DbResult<Entry> {
     Ok(Entry { summary, world_id, fields, body, notes, aliases, profile_asset_id, template_ref, updated_at })
 }
 
-/// Summary rows only: the writer's order first, then the rest by name.
+/// Summary rows only, alphabetical for every caller. Each summary carries its `sort_order`; the World page applies the
+/// writer's own order itself (`groupEntries`).
 pub fn list_entries(conn: &Connection, world_id: &str, entry_type: Option<&str>) -> DbResult<Vec<EntrySummary>> {
+    summaries(conn, world_id, entry_type, "name COLLATE NOCASE, id")
+}
+
+fn summaries(conn: &Connection, world_id: &str, entry_type: Option<&str>, order_by: &str) -> DbResult<Vec<EntrySummary>> {
     if let Some(t) = entry_type {
         check_type(t)?;
     }
     let mut st = conn.prepare(&format!(
-        "SELECT {SUMMARY_COLS} FROM entries WHERE world_id=?1 AND (?2 IS NULL OR type=?2) ORDER BY (sort_order IS NULL), sort_order, name COLLATE NOCASE, id"
+        "SELECT {SUMMARY_COLS} FROM entries WHERE world_id=?1 AND (?2 IS NULL OR type=?2) ORDER BY {order_by}"
     ))?;
     let mut out: Vec<EntrySummary> = st.query_map(params![world_id, entry_type], row_summary)?.collect::<Result<_, _>>()?;
     let rows = world_alias_rows(conn, world_id)?;
@@ -512,9 +517,8 @@ pub fn reorder_entries(conn: &Connection, world_id: &str, entry_type: &str, orde
     for (i, id) in ordered_ids.iter().enumerate() {
         tx.execute("UPDATE entries SET sort_order=?1 WHERE id=?2", params![(i + 1) as i64, id])?;
     }
-    world_changed(&tx, world_id)?;
     tx.commit()?;
-    list_entries(conn, world_id, Some(entry_type))
+    summaries(conn, world_id, Some(entry_type), "(sort_order IS NULL), sort_order, name COLLATE NOCASE, id")
 }
 
 /// Forgets the writer's order for one type, so it lists alphabetically again.
@@ -1342,7 +1346,29 @@ mod tests {
         )
         .unwrap();
         let l = list_entries(&conn, &b.world_id, Some("character")).unwrap();
-        assert_eq!(names(&l), ["Cara", "Aaron", "Abe", "Bea"]);
+        assert_eq!(names(&l), ["Aaron", "Abe", "Bea", "Cara"], "list_entries is always alphabetical");
+        let so: Vec<_> = l.iter().map(|e| e.sort_order.is_some()).collect();
+        assert_eq!(so, [false, false, false, true]);
+    }
+
+    #[test]
+    fn entry_order_list_entries_stays_alphabetical_for_every_caller() {
+        let (conn, b) = setup();
+        let ids = three(&conn, &b.world_id);
+        let p = vec![
+            create_entry(&conn, &b.world_id, "place", "Yonder").unwrap().summary.id,
+            create_entry(&conn, &b.world_id, "place", "Alcove").unwrap().summary.id,
+        ];
+        reorder_entries(&conn, &b.world_id, "character", &ids).unwrap();
+        reorder_entries(&conn, &b.world_id, "place", &p).unwrap();
+        let all = list_entries(&conn, &b.world_id, None).unwrap();
+        let chars: Vec<_> = all.iter().filter(|e| e.entry_type == "character").map(|e| e.name.as_str()).collect();
+        let places: Vec<_> = all.iter().filter(|e| e.entry_type == "place").map(|e| e.name.as_str()).collect();
+        assert_eq!(chars, ["Abe", "Bea", "Cara"]);
+        assert_eq!(places, ["Alcove", "Yonder"]);
+        assert_eq!(names(&list_entries(&conn, &b.world_id, Some("character")).unwrap()), ["Abe", "Bea", "Cara"]);
+        assert_eq!(names(&list_entries(&conn, &b.world_id, Some("place")).unwrap()), ["Alcove", "Yonder"]);
+        assert!(all.iter().all(|e| e.sort_order.is_some()));
     }
 
     #[test]
@@ -1356,7 +1382,7 @@ mod tests {
         let n = create_entry(&conn, &b.world_id, "character", "Aaa").unwrap();
         assert_eq!(n.summary.sort_order, Some(5));
         let l = list_entries(&conn, &b.world_id, Some("character")).unwrap();
-        assert_eq!(names(&l).last(), Some(&"Aaa"));
+        assert_eq!(l.iter().find(|e| e.name == "Aaa").unwrap().sort_order, Some(5));
         assert_eq!(create_entry(&conn, &b.world_id, "place", "P").unwrap().summary.sort_order, None);
     }
 
@@ -1374,7 +1400,8 @@ mod tests {
         assert_eq!(names(&out), ["Abe", "Bea", "Cara"]);
         assert!(out.iter().all(|e| e.sort_order.is_none()));
         let places = list_entries(&conn, &b.world_id, Some("place")).unwrap();
-        assert_eq!(names(&places), ["Yonder", "Alcove"]);
+        assert_eq!(names(&places), ["Alcove", "Yonder"]);
+        assert_eq!(places.iter().map(|e| e.sort_order).collect::<Vec<_>>(), [Some(2), Some(1)], "places keep their order");
     }
 
     #[test]
