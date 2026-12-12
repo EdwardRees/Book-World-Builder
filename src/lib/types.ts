@@ -137,6 +137,8 @@ export interface Alias {
 export interface EntrySummary {
   id: string; type: EntryType; name: string; slug: string; subtype: string | null;
   summary: string | null; parent_id: string | null; collision_count: number;
+  /** Writer-chosen position within its type; null/absent until that type is ordered. */
+  sort_order?: number | null;
 }
 export interface Entry extends EntrySummary {
   world_id: string;

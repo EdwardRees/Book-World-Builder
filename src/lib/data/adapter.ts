@@ -86,6 +86,8 @@ export interface DataAdapter {
   createEntry(worldId: string, type: EntryType, name: string): Promise<Entry>;
   getEntry(id: string): Promise<Entry>;
   listEntries(worldId: string, type?: EntryType | null): Promise<EntrySummary[]>;
+  reorderEntries(worldId: string, type: EntryType, orderedIds: string[]): Promise<EntrySummary[]>;
+  clearEntryOrder(worldId: string, type: EntryType): Promise<EntrySummary[]>;
   updateEntry(id: string, update: EntryUpdate): Promise<Entry>;
   deleteEntry(id: string): Promise<void>;
   /** Alias operations return the refreshed entry (including collision info). */

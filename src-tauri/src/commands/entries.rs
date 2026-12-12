@@ -45,6 +45,8 @@ pub struct EntrySummary {
     pub subtype: Option<String>,
     pub summary: Option<String>,
     pub parent_id: Option<String>,
+    /// Writer-chosen position within its type; None until the writer orders that type.
+    pub sort_order: Option<i64>,
     /// Number of this entry's aliases that collide with another entry's.
     pub collision_count: i64,
 }
@@ -392,7 +394,7 @@ fn collisions_for(idx: &HashMap<String, Vec<&AliasRow>>, a: &AliasRow) -> Vec<Al
         .unwrap_or_default()
 }
 
-const SUMMARY_COLS: &str = "id, type, name, slug, subtype, summary, parent_id";
+const SUMMARY_COLS: &str = "id, type, name, slug, subtype, summary, parent_id, sort_order";
 
 fn row_summary(r: &rusqlite::Row) -> rusqlite::Result<EntrySummary> {
     Ok(EntrySummary {
@@ -403,6 +405,7 @@ fn row_summary(r: &rusqlite::Row) -> rusqlite::Result<EntrySummary> {
         subtype: r.get(4)?,
         summary: r.get(5)?,
         parent_id: r.get(6)?,
+        sort_order: r.get(7)?,
         collision_count: 0,
     })
 }
@@ -421,9 +424,11 @@ pub fn create_entry(conn: &Connection, world_id: &str, entry_type: &str, name: &
     let tx = conn.unchecked_transaction()?;
     let (id, ts) = (new_id(), now());
     let slug = unique_slug(&tx, world_id, &name, None)?;
+    // In a type the writer has ordered, a new entry goes last; in an untouched one it stays unplaced.
+    let last: Option<i64> = tx.query_row("SELECT max(sort_order) FROM entries WHERE world_id=?1 AND type=?2", params![world_id, entry_type], |r| r.get(0))?;
     tx.execute(
-        "INSERT INTO entries (id, world_id, type, name, slug, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?6)",
-        params![id, world_id, entry_type, name, slug, ts],
+        "INSERT INTO entries (id, world_id, type, name, slug, created_at, updated_at, sort_order) VALUES (?1,?2,?3,?4,?5,?6,?6,?7)",
+        params![id, world_id, entry_type, name, slug, ts, last.map(|m| m + 1)],
     )?;
     tx.execute(
         "INSERT INTO aliases (id, entry_id, alias, kind) VALUES (?1,?2,?3,'primary')",
@@ -442,7 +447,7 @@ pub fn get_entry(conn: &Connection, id: &str) -> DbResult<Entry> {
                         COALESCE(template_id, builtin_template) FROM entries WHERE id=?1"
             ),
             [id],
-            |r| Ok((row_summary(r)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?)),
+            |r| Ok((row_summary(r)?, r.get::<_, String>(8)?, r.get::<_, String>(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?)),
         )
         .optional()?
         .ok_or_else(|| DbError::NotFound(format!("entry {id}")))?;
@@ -466,13 +471,13 @@ pub fn get_entry(conn: &Connection, id: &str) -> DbResult<Entry> {
     Ok(Entry { summary, world_id, fields, body, notes, aliases, profile_asset_id, template_ref, updated_at })
 }
 
-/// Summary rows only, ordered by name.
+/// Summary rows only: the writer's order first, then the rest by name.
 pub fn list_entries(conn: &Connection, world_id: &str, entry_type: Option<&str>) -> DbResult<Vec<EntrySummary>> {
     if let Some(t) = entry_type {
         check_type(t)?;
     }
     let mut st = conn.prepare(&format!(
-        "SELECT {SUMMARY_COLS} FROM entries WHERE world_id=?1 AND (?2 IS NULL OR type=?2) ORDER BY name COLLATE NOCASE, id"
+        "SELECT {SUMMARY_COLS} FROM entries WHERE world_id=?1 AND (?2 IS NULL OR type=?2) ORDER BY (sort_order IS NULL), sort_order, name COLLATE NOCASE, id"
     ))?;
     let mut out: Vec<EntrySummary> = st.query_map(params![world_id, entry_type], row_summary)?.collect::<Result<_, _>>()?;
     let rows = world_alias_rows(conn, world_id)?;
@@ -487,6 +492,36 @@ pub fn list_entries(conn: &Connection, world_id: &str, entry_type: Option<&str>)
         e.collision_count = per_entry.get(e.id.as_str()).copied().unwrap_or(0);
     }
     Ok(out)
+}
+
+/// Places the entries of one type in the given order (positions 1..n), in one transaction. The list must hold every
+/// entry of that type in the world exactly once.
+pub fn reorder_entries(conn: &Connection, world_id: &str, entry_type: &str, ordered_ids: &[String]) -> DbResult<Vec<EntrySummary>> {
+    check_type(entry_type)?;
+    let mut a: Vec<String> = conn
+        .prepare("SELECT id FROM entries WHERE world_id=?1 AND type=?2")?
+        .query_map(params![world_id, entry_type], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut b: Vec<String> = ordered_ids.to_vec();
+    a.sort_unstable();
+    b.sort_unstable();
+    if a != b {
+        return Err(DbError::Invalid("reorder list must contain every entry of that type exactly once".into()));
+    }
+    let tx = conn.unchecked_transaction()?;
+    for (i, id) in ordered_ids.iter().enumerate() {
+        tx.execute("UPDATE entries SET sort_order=?1 WHERE id=?2", params![(i + 1) as i64, id])?;
+    }
+    world_changed(&tx, world_id)?;
+    tx.commit()?;
+    list_entries(conn, world_id, Some(entry_type))
+}
+
+/// Forgets the writer's order for one type, so it lists alphabetically again.
+pub fn clear_entry_order(conn: &Connection, world_id: &str, entry_type: &str) -> DbResult<Vec<EntrySummary>> {
+    check_type(entry_type)?;
+    conn.execute("UPDATE entries SET sort_order=NULL WHERE world_id=?1 AND type=?2", params![world_id, entry_type])?;
+    list_entries(conn, world_id, Some(entry_type))
 }
 
 /// Updates an entry. Keys of `fields` that start with `_` are reserved (structured life dates) and belong to
@@ -1222,5 +1257,112 @@ mod tests {
         }], None).unwrap();
         let n: i64 = conn.query_row("SELECT mention_count FROM mentions WHERE entry_id=?1", [&mira], |r| r.get(0)).unwrap();
         assert_eq!(n, 3);
+    }
+
+    // ---- entry_order ----
+    fn names(v: &[EntrySummary]) -> Vec<&str> {
+        v.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    fn three(conn: &Connection, w: &str) -> Vec<String> {
+        ["Cara", "Abe", "Bea"].iter().map(|n| create_entry(conn, w, "character", n).unwrap().summary.id).collect()
+    }
+
+    #[test]
+    fn entry_order_list_is_alphabetical_until_ordered() {
+        let (conn, b) = setup();
+        three(&conn, &b.world_id);
+        let l = list_entries(&conn, &b.world_id, Some("character")).unwrap();
+        assert_eq!(names(&l), ["Abe", "Bea", "Cara"]);
+        assert!(l.iter().all(|e| e.sort_order.is_none()));
+    }
+
+    #[test]
+    fn entry_order_reorder_sets_positions_and_lists_ordered_first() {
+        let (conn, b) = setup();
+        let ids = three(&conn, &b.world_id);
+        create_entry(&conn, &b.world_id, "place", "Yonder").unwrap();
+        create_entry(&conn, &b.world_id, "place", "Alcove").unwrap();
+        let out = reorder_entries(&conn, &b.world_id, "character", &[ids[0].clone(), ids[1].clone(), ids[2].clone()]).unwrap();
+        assert_eq!(names(&out), ["Cara", "Abe", "Bea"]);
+        assert_eq!(out.iter().map(|e| e.sort_order).collect::<Vec<_>>(), [Some(1), Some(2), Some(3)]);
+        let places = list_entries(&conn, &b.world_id, Some("place")).unwrap();
+        assert_eq!(names(&places), ["Alcove", "Yonder"]);
+        assert!(places.iter().all(|e| e.sort_order.is_none()));
+    }
+
+    #[test]
+    fn entry_order_reorder_rejects_a_wrong_list() {
+        let (conn, b) = setup();
+        let ids = three(&conn, &b.world_id);
+        let place = create_entry(&conn, &b.world_id, "place", "Yonder").unwrap().summary.id;
+        let other_world = {
+            conn.execute("INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w2','Other','t','t')", []).unwrap();
+            let id = create_entry(&conn, "w2", "character", "Zoe").unwrap().summary.id;
+            id
+        };
+        let (c, a, bea) = (ids[0].clone(), ids[1].clone(), ids[2].clone());
+        let bad: Vec<Vec<String>> = vec![
+            vec![c.clone(), a.clone()],
+            vec![c.clone(), a.clone(), bea.clone(), place.clone()],
+            vec![c.clone(), a.clone(), a.clone()],
+            vec![c.clone(), a.clone(), place.clone()],
+            vec![c.clone(), a.clone(), other_world.clone()],
+        ];
+        for list in bad {
+            assert!(matches!(reorder_entries(&conn, &b.world_id, "character", &list), Err(DbError::Invalid(_))), "{list:?}");
+        }
+        let l = list_entries(&conn, &b.world_id, Some("character")).unwrap();
+        assert_eq!(names(&l), ["Abe", "Bea", "Cara"]);
+        assert!(l.iter().all(|e| e.sort_order.is_none()));
+    }
+
+    #[test]
+    fn entry_order_unordered_entries_follow_ordered_ones_by_name() {
+        let (conn, b) = setup();
+        let ids = three(&conn, &b.world_id);
+        reorder_entries(&conn, &b.world_id, "character", &[ids[0].clone()]).unwrap_err();
+        // order only Cara: the list must hold all three, so order all, then null two through a raw update
+        reorder_entries(&conn, &b.world_id, "character", &ids).unwrap();
+        conn.execute("UPDATE entries SET sort_order=NULL WHERE id<>?1", [&ids[0]]).unwrap();
+        conn.execute(
+            "INSERT INTO entries (id, world_id, type, name, slug, created_at, updated_at) VALUES ('raw1',?1,'character','Aaron','aaron','t','t')",
+            [&b.world_id],
+        )
+        .unwrap();
+        let l = list_entries(&conn, &b.world_id, Some("character")).unwrap();
+        assert_eq!(names(&l), ["Cara", "Aaron", "Abe", "Bea"]);
+    }
+
+    #[test]
+    fn entry_order_new_entry_in_an_ordered_group_goes_last() {
+        let (conn, b) = setup();
+        let ids = three(&conn, &b.world_id);
+        let z = create_entry(&conn, &b.world_id, "character", "Zed").unwrap();
+        assert_eq!(z.summary.sort_order, None, "untouched group stays alphabetical");
+        let ids: Vec<String> = vec![ids[0].clone(), ids[1].clone(), ids[2].clone(), z.summary.id.clone()];
+        reorder_entries(&conn, &b.world_id, "character", &ids).unwrap();
+        let n = create_entry(&conn, &b.world_id, "character", "Aaa").unwrap();
+        assert_eq!(n.summary.sort_order, Some(5));
+        let l = list_entries(&conn, &b.world_id, Some("character")).unwrap();
+        assert_eq!(names(&l).last(), Some(&"Aaa"));
+        assert_eq!(create_entry(&conn, &b.world_id, "place", "P").unwrap().summary.sort_order, None);
+    }
+
+    #[test]
+    fn entry_order_clear_returns_to_alphabetical_for_that_type_only() {
+        let (conn, b) = setup();
+        let ids = three(&conn, &b.world_id);
+        let p = vec![
+            create_entry(&conn, &b.world_id, "place", "Yonder").unwrap().summary.id,
+            create_entry(&conn, &b.world_id, "place", "Alcove").unwrap().summary.id,
+        ];
+        reorder_entries(&conn, &b.world_id, "character", &ids).unwrap();
+        reorder_entries(&conn, &b.world_id, "place", &p).unwrap();
+        let out = clear_entry_order(&conn, &b.world_id, "character").unwrap();
+        assert_eq!(names(&out), ["Abe", "Bea", "Cara"]);
+        assert!(out.iter().all(|e| e.sort_order.is_none()));
+        let places = list_entries(&conn, &b.world_id, Some("place")).unwrap();
+        assert_eq!(names(&places), ["Yonder", "Alcove"]);
     }
 }

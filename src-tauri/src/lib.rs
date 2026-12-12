@@ -85,6 +85,8 @@ pub fn run() {
             create_entry_cmd,
             get_entry_cmd,
             list_entries_cmd,
+            reorder_entries_cmd,
+            clear_entry_order_cmd,
             update_entry_cmd,
             delete_entry_cmd,
             add_alias_cmd,

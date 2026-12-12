@@ -219,6 +219,14 @@ pub fn list_entries_cmd(db: State<Db>, world_id: String, entry_type: Option<Stri
     db.with(|c| list_entries(c, &world_id, entry_type.as_deref()))
 }
 
+pub fn reorder_entries_cmd(db: State<Db>, world_id: String, entry_type: String, ordered_ids: Vec<String>) -> DbResult<Vec<EntrySummary>> {
+    db.with(|c| reorder_entries(c, &world_id, &entry_type, &ordered_ids))
+}
+
+pub fn clear_entry_order_cmd(db: State<Db>, world_id: String, entry_type: String) -> DbResult<Vec<EntrySummary>> {
+    db.with(|c| clear_entry_order(c, &world_id, &entry_type))
+}
+
 pub fn update_entry_cmd(db: State<Db>, id: String, update: EntryUpdate) -> DbResult<Entry> {
     db.with(|c| update_entry(c, &id, update))
 }

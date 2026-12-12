@@ -212,6 +212,25 @@ mod tests {
     }
 
     #[test]
+    fn entry_order_commands_dispatch_with_camel_case_args() {
+        let c = ctx();
+        let (world, _) = ids(&c);
+        let mut made = vec![];
+        for n in ["Cara", "Abe", "Bea"] {
+            let e = dispatch(&c, "create_entry_cmd", &json!({ "worldId": world, "entryType": "character", "name": n })).unwrap();
+            made.push(e["id"].as_str().unwrap().to_string());
+        }
+        let r = dispatch(&c, "reorder_entries_cmd", &json!({ "worldId": world, "entryType": "character", "orderedIds": made })).unwrap();
+        let names: Vec<&str> = r.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Cara", "Abe", "Bea"]);
+        assert_eq!(r[0]["sort_order"], 1);
+        let r = dispatch(&c, "clear_entry_order_cmd", &json!({ "worldId": world, "entryType": "character" })).unwrap();
+        let names: Vec<&str> = r.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Abe", "Bea", "Cara"]);
+        assert!(r[0]["sort_order"].is_null());
+    }
+
+    #[test]
     fn images_are_stored_in_the_database_displayed_exported_and_deleted() {
         let c = ctx();
         let (world, book) = ids(&c);
