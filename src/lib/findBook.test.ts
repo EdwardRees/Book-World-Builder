@@ -42,6 +42,24 @@ describe('scanBook', () => {
   });
 });
 
+describe('scanBook with a replacement', () => {
+  it('counts per chapter only the matches a replace would change, keeping the find counts', async () => {
+    texts.c4 = 'Cat and cat';
+    try {
+      const scan = await scanBook('b1', ['c4', 'c2', 'c1'], 'cat', opts, 'cat');
+      expect(scan.chapters.map((c) => c.count)).toEqual([2, 0, 2]);
+      expect(scan.chapters.map((c) => c.replaceCount)).toEqual([1, 0, 0]);
+      expect(scan.total).toBe(4);
+      expect(scan.replaceTotal).toBe(1);
+      const r = await replaceInBook('b1', scan, 'cat', 'cat', opts);
+      expect(r).toEqual({ replaced: scan.replaceTotal, chapters: 1 });
+      expect(api.replaceInChapters.mock.calls[0][1].map((e: { chapter_id: string }) => e.chapter_id)).toEqual(['c4']);
+    } finally {
+      delete texts.c4;
+    }
+  });
+});
+
 describe('replaceInBook', () => {
   it('sends edits only for chapters with matches', async () => {
     const scan = await scanBook('b1', ['c1', 'c2', 'c3'], 'cat', opts);

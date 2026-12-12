@@ -174,4 +174,13 @@ describe('Find bar with the real manuscript store and autosave', () => {
     await manuscript.open('c3');
     expect(manuscript.current?.id).toBe('c3');
   });
+
+  it('asks with exactly the number of matches the replace changes', async () => {
+    db.rows.c1 = { content: docOf('Cat sat. cat ran.'), updated_at: bump() };
+    await askReplaceAll('cat', 'cat');
+    expect(document.body.textContent).toContain('Replace 1 match in 1 chapter?');
+    confirmBtn('Replace').click(); await settle(0);
+    expect(document.body.textContent).toContain('Replaced 1 match in 1 chapter.');
+    expect(textOf('c1')).toBe('cat sat. cat ran.');
+  });
 });

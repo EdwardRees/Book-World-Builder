@@ -76,11 +76,19 @@ export function findInString(text: string, query: string, opts: FindOptions): Fi
   return out;
 }
 
-export function countInDoc(doc: TipTapNode, query: string, opts: FindOptions): number {
+/**
+ * Counts the matches in a document. Given a `replacement`, counts only the matches a replace would change
+ * (as `replaceInDoc` does: a match whose text already equals the replacement is skipped).
+ */
+export function countInDoc(doc: TipTapNode, query: string, opts: FindOptions, replacement?: string): number {
   if (!query) return 0;
   let n = 0;
   const walk = (node: TipTapNode) => {
-    if (node.type === 'text') n += findInString(node.text ?? '', query, opts).length;
+    if (node.type === 'text') {
+      const text = node.text ?? '';
+      const found = findInString(text, query, opts);
+      n += replacement === undefined ? found.length : found.filter((m) => text.slice(m.from, m.to) !== replacement).length;
+    }
     node.content?.forEach(walk);
   };
   walk(doc);

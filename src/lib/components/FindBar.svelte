@@ -3,6 +3,7 @@
   import type { Editor } from '@tiptap/core';
   import { findBar, findOptions, lockOf, lockEditor, unlockEditor } from '$lib/findBarState.svelte';
   import { scanBook, replaceInBook, type BookScan } from '$lib/findBook';
+  import type { FindOptions } from '$lib/findReplace';
   import { manuscript } from '$lib/stores/manuscript.svelte';
 
   let { editor, onclose }: { editor: Editor | undefined; onclose: () => void } = $props();
@@ -13,8 +14,15 @@
   let scan = $state.raw<BookScan | null>(null);
   let err = $state<string | null>(null);
   let busy = $state(false);
-  /** Set while the "Replace N matches in M chapters?" row is showing; holds the (fresh) scan it will apply. */
-  let confirm = $state.raw<BookScan | null>(null);
+  /**
+   * Set while the "Replace N matches in M chapters?" row is showing: the (fresh) scan it will apply and the search
+   * it was made with. Confirming uses only these, never the live fields (which are read-only meanwhile; a change
+   * from elsewhere, such as Ctrl+F with a selection, cancels the question).
+   */
+  interface Ask { query: string; replacement: string; options: FindOptions }
+  let confirm = $state.raw<(Ask & { scan: BookScan }) | null>(null);
+  /** The fields cannot change while a whole-book replace is being asked or run. */
+  const frozen = $derived(!!confirm || busy);
   let seq = 0;
   /** True once the bar is gone: a scan or replace that resumes afterwards must not open the question. */
   let destroyed = false;
@@ -53,7 +61,8 @@
       tick = ++ticks;
       if (transaction?.docChanged && findBar.scope === 'book' && findBar.query && !confirm) {
         clearTimeout(docTimer);
-        docTimer = setTimeout(() => { rescan++; }, 300);
+        // the rescan saves and re-reads every chapter, so wait for a real pause in the typing
+        docTimer = setTimeout(() => { rescan++; }, 1000);
       }
     };
     ed.on('transaction', bump);
@@ -84,8 +93,11 @@
     untrack(() => ed.storage.findReplace.api?.set(ed.view, { replacement: r }));
   });
 
-  /** Saves pending typing, then reads every chapter from the database. Null (with `err` set) when it cannot be trusted. */
-  async function freshScan(): Promise<BookScan | null> {
+  /**
+   * Saves pending typing, then reads every chapter from the database. Null (with `err` set) when it cannot be trusted.
+   * Given a `replacement`, the scan also counts what a replace would change.
+   */
+  async function freshScan(query: string, options: FindOptions, replacement?: string): Promise<BookScan | null> {
     const bookId = manuscript.book?.book_id;
     if (!bookId) return null;
     await manuscript.flush();
@@ -93,7 +105,8 @@
       err = `Your latest changes could not be saved${manuscript.error ? ` (${manuscript.error})` : ''}, so the whole book was not searched.`;
       return null;
     }
-    return scanBook(bookId, manuscript.chapters.map((c) => c.id), findBar.query, findOptions());
+    const ids = manuscript.chapters.map((c) => c.id);
+    return replacement === undefined ? scanBook(bookId, ids, query, options) : scanBook(bookId, ids, query, options, replacement);
   }
 
   $effect(() => {
@@ -104,7 +117,7 @@
     const my = seq;
     const t = setTimeout(async () => {
       try {
-        const s = await freshScan();
+        const s = await freshScan(findBar.query, findOptions());
         if (my === seq && !confirm) { scan = s; if (s) err = null; }
       } catch (e) {
         if (my === seq) { scan = null; err = `Could not search the whole book: ${msg(e)}`; }
@@ -115,6 +128,9 @@
   });
 
   const changed = () => { findBar.message = ''; err = null; };
+  const SEARCHING = 'Searching…';
+  /** The matches Replace all would change in a chapter (every match when the scan was made without a replacement). */
+  const toReplace = (c: BookScan['chapters'][number]) => c.replaceCount ?? c.count;
 
   const chaptersWithMatches = $derived((scan?.chapters ?? []).filter((c) => c.count > 0));
   const status = $derived.by(() => {
@@ -122,9 +138,19 @@
     if (!findBar.query) return '';
     const here = fs && fs.matches.length ? `${fs.current + 1} of ${fs.matches.length}` : '';
     if (findBar.scope === 'chapter') return here || 'No matches';
-    if (!scan) return here ? `${here} in this chapter` : 'Searching…';
+    if (!scan) return here ? `${here} in this chapter` : SEARCHING;
     if (scan.total === 0) return 'No matches';
     return `${plural(scan.total, 'match', 'matches')} in ${plural(chaptersWithMatches.length, 'chapter', 'chapters')}${here ? ` · ${here} in this chapter` : ''}`;
+  });
+  /** What the polite live region says: not "Searching…" (it would be read on every keystroke), only the outcome. */
+  const announced = $derived(status === SEARCHING ? '' : status);
+  const sameAsk = (a: Ask) =>
+    a.query === findBar.query && a.replacement === findBar.replacement &&
+    a.options.caseSensitive === findBar.caseSensitive && a.options.wholeWord === findBar.wholeWord && findBar.scope === 'book';
+  // A change to the search while the question is showing (only possible from outside the bar) cancels the question.
+  $effect(() => {
+    void findBar.query; void findBar.replacement; void findBar.caseSensitive; void findBar.wholeWord; void findBar.scope;
+    untrack(() => { if (confirm && !busy && !sameAsk(confirm)) dropConfirm(false); });
   });
 
   async function hop(id: string, which: 'first' | 'last') {
@@ -194,13 +220,17 @@
     held = ed;
     busy = true;
     seq++;
+    const ask: Ask = { query: findBar.query, replacement: findBar.replacement, options: findOptions() };
     let keep = false;
     try {
-      const s = await freshScan();
-      if (destroyed || !s || editor !== ed) return;
-      scan = s;
-      if (s.total === 0) { findBar.message = 'No matches'; return; }
-      confirm = s;
+      const s = await freshScan(ask.query, ask.options, ask.replacement);
+      if (destroyed || !s || editor !== ed || !sameAsk(ask)) return;
+      scan = s; // the list and Next/Previous use `count` (every match); the question uses `replaceCount`
+      if ((s.replaceTotal ?? s.total) === 0) {
+        findBar.message = s.total ? `Nothing to replace: every match already reads "${ask.replacement}".` : 'No matches';
+        return;
+      }
+      confirm = { ...ask, scan: s };
       keep = true;
     } catch (e) {
       err = `Could not search the whole book: ${msg(e)}`;
@@ -211,18 +241,19 @@
     if (keep && !destroyed) { await tick_(); cancelBtn?.focus(); }
   }
 
-  function cancelConfirm() {
+  function dropConfirm(refocus: boolean) {
     confirm = null;
     if (held) unlockEditor(held, 'scanning', me);
     held = undefined;
-    replaceAllBtn?.focus();
+    if (refocus) replaceAllBtn?.focus();
   }
+  const cancelConfirm = () => dropConfirm(true);
 
   async function confirmReplace() {
-    const s = confirm;
+    const c = confirm;
     const bookId = manuscript.book?.book_id;
     const ed = held ?? editor;
-    if (!s || !bookId || !ed) return;
+    if (!c || !bookId || !ed) return;
     // only this run releases it, even if the bar is closed meanwhile
     if (!lockEditor(ed, 'replacing', me)) { lockRefused(ed); return; }
     held = undefined;
@@ -235,7 +266,7 @@
         err = `Your latest changes could not be saved${manuscript.error ? ` (${manuscript.error})` : ''}, so nothing was replaced.`;
         return;
       }
-      const r = await replaceInBook(bookId, s, findBar.query, findBar.replacement, findOptions());
+      const r = await replaceInBook(bookId, c.scan, c.query, c.replacement, c.options);
       findBar.message = r.replaced
         ? `Replaced ${plural(r.replaced, 'match', 'matches')} in ${plural(r.chapters, 'chapter', 'chapters')}. Each chapter's earlier text is in History.`
         : 'No matches';
@@ -263,7 +294,10 @@
   });
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') { e.preventDefault(); onclose(); }
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    // first Escape answers the question with Cancel; the next one closes the bar
+    if (confirm && !busy) cancelConfirm(); else onclose();
   }
   function findKeys(e: KeyboardEvent) {
     if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
@@ -277,19 +311,19 @@
 <div class="find" role="search" aria-label="Find and replace" {onkeydown}>
   <div class="row">
     <label>Find
-      <input bind:this={findInput} aria-label="Find" value={findBar.query} onkeydown={findKeys} autocomplete="off"
+      <input bind:this={findInput} aria-label="Find" value={findBar.query} onkeydown={findKeys} autocomplete="off" readonly={frozen}
              oninput={(e) => { findBar.query = e.currentTarget.value; changed(); }} />
     </label>
     <label>Replace with
-      <input aria-label="Replace with" value={findBar.replacement} onkeydown={replaceKeys} autocomplete="off"
+      <input aria-label="Replace with" value={findBar.replacement} onkeydown={replaceKeys} autocomplete="off" readonly={frozen}
              oninput={(e) => { findBar.replacement = e.currentTarget.value; }} />
     </label>
-    <label class="inline"><input type="checkbox" aria-label="Match case" checked={findBar.caseSensitive}
+    <label class="inline"><input type="checkbox" aria-label="Match case" checked={findBar.caseSensitive} disabled={frozen}
         onchange={(e) => { findBar.caseSensitive = e.currentTarget.checked; changed(); }} /> Match case</label>
-    <label class="inline"><input type="checkbox" aria-label="Whole word" checked={findBar.wholeWord}
+    <label class="inline"><input type="checkbox" aria-label="Whole word" checked={findBar.wholeWord} disabled={frozen}
         onchange={(e) => { findBar.wholeWord = e.currentTarget.checked; changed(); }} /> Whole word</label>
     <label>Search in
-      <select aria-label="Search in" value={findBar.scope}
+      <select aria-label="Search in" value={findBar.scope} disabled={frozen}
               onchange={(e) => { findBar.scope = e.currentTarget.value as 'chapter' | 'book'; changed(); }}>
         <option value="chapter">This chapter</option>
         <option value="book">Whole book</option>
@@ -303,11 +337,12 @@
             title={findBar.scope === 'book' ? 'Replaces in the open chapter only' : undefined}>Replace</button>
     <button type="button" bind:this={replaceAllBtn} onclick={replaceAll} aria-disabled={!findBar.query || undefined}>Replace all</button>
     <button type="button" onclick={onclose}>Close</button>
-    <span class="status" role="status" aria-live="polite">{status}</span>
+    <span class="status" aria-hidden="true">{status}</span>
+    <span class="sr-only" role="status" aria-live="polite">{announced}</span>
   </div>
   {#if confirm}
     <div class="row confirm" role="alertdialog" aria-label="Confirm replace all">
-      <span>Replace {plural(confirm.total, 'match', 'matches')} in {plural(confirm.chapters.filter((c) => c.count > 0).length, 'chapter', 'chapters')}?</span>
+      <span>Replace {plural(confirm.scan.replaceTotal ?? confirm.scan.total, 'match', 'matches')} in {plural(confirm.scan.chapters.filter((c) => toReplace(c) > 0).length, 'chapter', 'chapters')}?</span>
       <button type="button" onclick={confirmReplace} disabled={busy}>Replace</button>
       <button type="button" bind:this={cancelBtn} onclick={cancelConfirm} disabled={busy}>Cancel</button>
     </div>
@@ -335,6 +370,8 @@
   button { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.6rem; cursor: pointer; }
   button:disabled { opacity: 0.5; cursor: default; }
   .status { margin-left: auto; color: var(--muted); }
+  .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  input:read-only:not([type='checkbox']) { opacity: 0.7; }
   .confirm { align-items: center; font-weight: 600; }
   .err { color: var(--danger, #b00020); }
   .list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.3rem; max-height: 7rem; overflow: auto; }

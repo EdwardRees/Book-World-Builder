@@ -320,7 +320,9 @@ describe('FindBar', () => {
       m.scanBook.mockClear();
       m.scanBook.mockResolvedValue(scan([0, 1]));
       editor!.commands.setContent({ type: 'doc', content: [para('nothing')] });
-      await settle(300); await settle(300);
+      await settle(600);
+      expect(m.scanBook).not.toHaveBeenCalled(); // waits for a 1 s pause in the typing
+      await settle(400); await settle(300);
       expect(m.scanBook).toHaveBeenCalledTimes(1);
       expect(status()).toContain('1 match in 1 chapter');
     });
@@ -465,6 +467,104 @@ describe('FindBar', () => {
       expect(editor!.isEditable).toBe(false);
       confirmBtn('Cancel').click(); flushSync();
       expect(editor!.isEditable).toBe(true);
+    });
+
+    const ask = async (counts = [2], over: Partial<BookScan> = {}) => {
+      m.scanBook.mockResolvedValue(scan(counts, over));
+      m.replaceInBook.mockResolvedValue({ replaced: 2, chapters: 1 });
+      render();
+      await type(input('Find'), 'cat');
+      await type(input('Replace with'), 'dog');
+      await chooseBook();
+      button('Replace all').click(); await settle(0);
+      expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    };
+
+    it('freezes the search fields while asking, and a change from elsewhere cancels the question', async () => {
+      await ask();
+      expect(input('Find').readOnly).toBe(true);
+      expect(input('Replace with').readOnly).toBe(true);
+      expect(input('Match case').disabled).toBe(true);
+      expect(input('Whole word').disabled).toBe(true);
+      expect(document.querySelector<HTMLSelectElement>('select[aria-label="Search in"]')!.disabled).toBe(true);
+      await type(input('Find'), 'a'); // e.g. Ctrl+F with a selection sets the query from outside the bar
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(editor!.isEditable).toBe(true);
+      expect(input('Find').readOnly).toBe(false);
+      expect(m.replaceInBook).not.toHaveBeenCalled();
+    });
+
+    it('replaces only what was asked, even if the search changes while it runs', async () => {
+      await ask();
+      let saved!: () => void;
+      m.ms.flush.mockImplementationOnce(() => new Promise<void>((r) => { saved = r; }));
+      confirmBtn('Replace').click(); await settle(0);
+      findBar.query = 'a'; findBar.replacement = 'zzz'; findBar.wholeWord = true; flushSync();
+      saved(); await settle(0);
+      expect(m.replaceInBook).toHaveBeenCalledOnce();
+      expect(m.replaceInBook).toHaveBeenCalledWith('b1', expect.objectContaining({ total: 2 }), 'cat', 'dog', { caseSensitive: false, wholeWord: false });
+    });
+
+    it('a search changed during the pre-replace scan asks nothing', async () => {
+      m.scanBook.mockResolvedValue(scan([2]));
+      render();
+      await type(input('Find'), 'cat');
+      await chooseBook();
+      let release!: (s: BookScan) => void;
+      m.scanBook.mockImplementationOnce(() => new Promise<BookScan>((r) => { release = r; }));
+      button('Replace all').click(); await settle(0);
+      findBar.query = 'a'; flushSync();
+      release(scan([2])); await settle(0);
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(editor!.isEditable).toBe(true);
+    });
+
+    it('asks with the count a replace will change, scanning with the replacement', async () => {
+      const over = (rc: number[]): Partial<BookScan> => ({ replaceTotal: rc.reduce((a, b) => a + b, 0) });
+      const withReplace = (counts: number[], rc: number[]) => {
+        const s = scan(counts, over(rc));
+        s.chapters.forEach((c, i) => (c.replaceCount = rc[i]));
+        return s;
+      };
+      m.scanBook.mockResolvedValue(withReplace([2, 1], [1, 0]));
+      render();
+      await type(input('Find'), 'cat');
+      await type(input('Replace with'), 'Cat');
+      await chooseBook();
+      button('Replace all').click(); await settle(0);
+      expect(m.scanBook).toHaveBeenLastCalledWith('b1', ['c1', 'c2', 'c3'], 'cat', { caseSensitive: false, wholeWord: false }, 'Cat');
+      expect(document.body.textContent).toContain('Replace 1 match in 1 chapter?');
+      // the chapter list still counts every match
+      expect(document.querySelectorAll('[aria-label="Matches by chapter"] button')).toHaveLength(2);
+      confirmBtn('Cancel').click(); flushSync();
+      m.scanBook.mockResolvedValue(withReplace([2, 1], [0, 0]));
+      button('Replace all').click(); await settle(0);
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(findBar.message).toBe('Nothing to replace: every match already reads "Cat".');
+      expect(editor!.isEditable).toBe(true);
+    });
+
+    it('Escape in the question cancels it (focus back on Replace all); a second Escape closes the bar', async () => {
+      await ask();
+      key(confirmBtn('Cancel'), 'Escape');
+      expect(onclose).not.toHaveBeenCalled();
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(editor!.isEditable).toBe(true);
+      expect(document.activeElement).toBe(button('Replace all'));
+      key(button('Replace all'), 'Escape');
+      expect(onclose).toHaveBeenCalledOnce();
+    });
+
+    it('shows "Searching…" but does not announce it, only the result', async () => {
+      let release!: (s: BookScan) => void;
+      m.scanBook.mockImplementation(() => new Promise<BookScan>((r) => { release = r; }));
+      render();
+      await type(input('Find'), 'zzz');
+      await chooseBook();
+      expect(document.querySelector('.status')!.textContent).toBe('Searching…');
+      expect(status()).toBe('');
+      release(scan([1, 1])); await settle(0);
+      expect(status()).toBe('2 matches in 2 chapters');
     });
 
     it('does not replace when the save before it fails', async () => {
