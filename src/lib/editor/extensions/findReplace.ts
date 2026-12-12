@@ -3,6 +3,7 @@ import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/s
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { DEFAULT_FIND_OPTIONS, findInString, type FindOptions } from '$lib/findReplace';
+import { lockOf } from '$lib/findBarState.svelte';
 
 /**
  * In-chapter find and replace. Matches are ProseMirror decorations (the document is never
@@ -64,9 +65,12 @@ const EMPTY: PluginState = {
   query: '', replacement: '', options: DEFAULT_FIND_OPTIONS, matches: [], current: 0, decos: DecorationSet.empty
 };
 
-export function createFindPlugin(): { plugin: Plugin<PluginState>; api: FindApi } {
+/** `isLocked`: while it returns true, transactions that change the document are rejected (the Find bar's replace lock). */
+export function createFindPlugin(isLocked: () => boolean = () => false): { plugin: Plugin<PluginState>; api: FindApi } {
   const plugin = new Plugin<PluginState>({
     key: findKey,
+    // setEditable(false) only stops typing; commands (toolbar buttons, shortcuts) would still edit, and be autosaved.
+    filterTransaction: (tr) => !(tr.docChanged && isLocked()),
     state: {
       init: () => EMPTY,
       apply(tr, prev, _old, state) {
@@ -177,7 +181,8 @@ export const FindReplace = Extension.create<Record<string, never>, { api: FindAp
     return { api: null };
   },
   addProseMirrorPlugins() {
-    const { plugin, api } = createFindPlugin();
+    const ed = this.editor;
+    const { plugin, api } = createFindPlugin(() => !!lockOf(ed));
     this.storage.api = api;
     return [plugin];
   }

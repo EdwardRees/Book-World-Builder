@@ -4,6 +4,7 @@ import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { FindReplace, findKey } from './extensions/findReplace';
 import { DEFAULT_FIND_OPTIONS } from '$lib/findReplace';
+import { lockEditor, unlockEditor } from '$lib/findBarState.svelte';
 
 beforeAll(() => {
   const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON() {} };
@@ -145,5 +146,22 @@ describe('find/replace extension', () => {
     api.set(view, { query: 'cat' });
     api.next(view);
     expect(ed.can().undo()).toBe(false);
+  });
+
+  it('rejects document changes while the Find bar holds a lock, but still moves between matches', () => {
+    const { ed, api, view } = make();
+    api.set(view, { query: 'cat', replacement: 'dog' });
+    lockEditor(ed, 'scanning');
+    ed.commands.setTextSelection({ from: 5, to: 8 });
+    ed.commands.toggleBold();
+    ed.commands.insertContent('x');
+    api.replaceAll(view);
+    expect(ed.getText({ blockSeparator: '|' })).toBe('The cat sat. Cat!|A cat.');
+    expect(ed.getHTML()).not.toContain('<strong>');
+    api.next(view);
+    expect(api.state(view).current).toBe(1);
+    unlockEditor(ed);
+    ed.commands.insertContentAt(1, 'x');
+    expect(ed.getText({ blockSeparator: '|' })).toBe('xThe cat sat. Cat!|A cat.');
   });
 });

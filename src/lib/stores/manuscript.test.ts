@@ -213,6 +213,20 @@ describe('reloadAfterReplace', () => {
       vi.useRealTimers();
     }
   });
+  it('open refuses to switch chapters while a replace is running', async () => {
+    await manuscript.init();
+    manuscript.replacing = true;
+    try {
+      api.getChapter.mockClear();
+      await manuscript.open('c2');
+      expect(api.getChapter).not.toHaveBeenCalled();
+      expect(manuscript.current?.id).toBe('c1');
+    } finally {
+      manuscript.replacing = false;
+    }
+    await manuscript.open('c2');
+    expect(manuscript.current?.id).toBe('c2');
+  });
   it('falls back to the first chapter when the current one vanished', async () => {
     await manuscript.init();
     await manuscript.open('c2');

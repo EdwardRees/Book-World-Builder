@@ -5,7 +5,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 vi.mock('$lib/data', () => ({ data: { getAsset: vi.fn(async () => ({ alt_text: '' })), listGlossary: vi.fn(async () => []) } }));
 vi.mock('$lib/assets', () => ({ assetUrl: async () => '', pickAndImport: vi.fn() }));
 import Editor from './Editor.svelte';
-import { findBar, resetFindBar } from '$lib/findBarState.svelte';
+import { findBar, lockEditor, resetFindBar, unlockEditor } from '$lib/findBarState.svelte';
 
 beforeAll(() => {
   const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON() {} };
@@ -77,5 +77,17 @@ describe('Editor find', () => {
     expect(document.querySelector('[role="search"]')).toBeNull();
     ctrlF(); await settle();
     expect(document.querySelector('[role="search"]')).not.toBeNull();
+  });
+
+  it('disables the editing toolbar buttons while the editor is locked, but not Find', async () => {
+    await render({ find: true });
+    const ed = (document.querySelector('.ProseMirror') as HTMLElement & { editor: import('@tiptap/core').Editor }).editor;
+    const btn = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    expect(btn('Bold').disabled).toBe(false);
+    lockEditor(ed, 'replacing'); await settle();
+    for (const l of ['Bold', 'Italic', 'Heading', 'Scene break', 'Insert image', 'Move block up (Alt+Up)']) expect(btn(l).disabled).toBe(true);
+    expect(btn('Find and replace').disabled).toBe(false);
+    unlockEditor(ed); await settle();
+    expect(btn('Bold').disabled).toBe(false);
   });
 });

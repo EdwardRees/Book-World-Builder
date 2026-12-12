@@ -20,7 +20,7 @@
   import SpellMenu from '$lib/components/SpellMenu.svelte';
   import { FindReplace } from '$lib/editor/extensions/findReplace';
   import FindBar from '$lib/components/FindBar.svelte';
-  import { findBar } from '$lib/findBarState.svelte';
+  import { findBar, lockOf, lockStatus } from '$lib/findBarState.svelte';
   import ParagraphFormatControl from '$lib/components/ParagraphFormat.svelte';
   import WikiSuggest from '$lib/components/WikiSuggest.svelte';
   import { WikiLink, refreshWikiLinks, type SuggestUi } from '$lib/editor/extensions/wikilink';
@@ -78,6 +78,8 @@
   });
   const inThread = $derived.by(() => { void tick; return editor?.isActive('textThread') ?? false; });
   const liveEditor = () => { void tick; return editor; };
+  /** Read-only for a whole-book replace (the Find bar's lock): the editing buttons are disabled too. */
+  const locked = $derived.by(() => { void lockStatus.version; return !!lockOf(barEditor); });
   const active = (name: string, attrs?: object) => {
     void tick; // re-evaluate on every transaction
     return editor?.isActive(name, attrs) ?? false;
@@ -308,23 +310,23 @@
 
 <svelte:window onkeydown={onWindowKey} />
 <div class="toolbar" role="toolbar" aria-label="Formatting">
-  <button class:on={active('bold')} onclick={() => editor?.chain().focus().toggleBold().run()} aria-label="Bold"><b>B</b></button>
-  <button class:on={active('italic')} onclick={() => editor?.chain().focus().toggleItalic().run()} aria-label="Italic"><i>I</i></button>
-  <button class:on={active('underline')} onclick={() => editor?.chain().focus().toggleUnderline().run()} aria-label="Underline"><u>U</u></button>
-  <button class:on={active('smallCaps')} onclick={() => editor?.chain().focus().toggleMark('smallCaps').run()} aria-label="Small caps">Sc</button>
+  <button disabled={locked} class:on={active('bold')} onclick={() => editor?.chain().focus().toggleBold().run()} aria-label="Bold"><b>B</b></button>
+  <button disabled={locked} class:on={active('italic')} onclick={() => editor?.chain().focus().toggleItalic().run()} aria-label="Italic"><i>I</i></button>
+  <button disabled={locked} class:on={active('underline')} onclick={() => editor?.chain().focus().toggleUnderline().run()} aria-label="Underline"><u>U</u></button>
+  <button disabled={locked} class:on={active('smallCaps')} onclick={() => editor?.chain().focus().toggleMark('smallCaps').run()} aria-label="Small caps">Sc</button>
   <span class="sep"></span>
-  <button class:on={active('heading', { level: 2 })} onclick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()} aria-label="Heading">H</button>
-  <button class:on={active('bulletList')} onclick={() => editor?.chain().focus().toggleBulletList().run()} aria-label="Bullet list">•</button>
-  <button class:on={active('orderedList')} onclick={() => editor?.chain().focus().toggleOrderedList().run()} aria-label="Numbered list">1.</button>
-  <button class:on={active('blockquote')} onclick={() => editor?.chain().focus().toggleBlockquote().run()} aria-label="Quote">❝</button>
-  <button onclick={() => editor?.chain().focus().insertSceneBreak().run()} aria-label="Scene break">* * *</button>
-  <button class:on={active('letter')} onclick={() => editor?.chain().focus().insertLetter().run()} aria-label="Letter (Ctrl/Cmd+Alt+L)" title="Letter (Ctrl/Cmd+Alt+L)">Letter</button>
-  <button class:on={inThread} onclick={() => editor?.chain().focus().insertTextThread().run()} aria-label="Text thread (Ctrl/Cmd+Alt+T)" title="Text thread (Ctrl/Cmd+Alt+T)">Thread</button>
+  <button disabled={locked} class:on={active('heading', { level: 2 })} onclick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()} aria-label="Heading">H</button>
+  <button disabled={locked} class:on={active('bulletList')} onclick={() => editor?.chain().focus().toggleBulletList().run()} aria-label="Bullet list">•</button>
+  <button disabled={locked} class:on={active('orderedList')} onclick={() => editor?.chain().focus().toggleOrderedList().run()} aria-label="Numbered list">1.</button>
+  <button disabled={locked} class:on={active('blockquote')} onclick={() => editor?.chain().focus().toggleBlockquote().run()} aria-label="Quote">❝</button>
+  <button disabled={locked} onclick={() => editor?.chain().focus().insertSceneBreak().run()} aria-label="Scene break">* * *</button>
+  <button disabled={locked} class:on={active('letter')} onclick={() => editor?.chain().focus().insertLetter().run()} aria-label="Letter (Ctrl/Cmd+Alt+L)" title="Letter (Ctrl/Cmd+Alt+L)">Letter</button>
+  <button disabled={locked} class:on={inThread} onclick={() => editor?.chain().focus().insertTextThread().run()} aria-label="Text thread (Ctrl/Cmd+Alt+T)" title="Text thread (Ctrl/Cmd+Alt+T)">Thread</button>
   {#if !compact}
-    <button onclick={insertImage} aria-label="Insert image">Image</button>
+    <button disabled={locked} onclick={insertImage} aria-label="Insert image">Image</button>
     <span class="sep"></span>
-    <button onclick={() => { if (editor) { moveBlock(editor, -1); editor.commands.focus(); } }} aria-label="Move block up (Alt+Up)">↑</button>
-    <button onclick={() => { if (editor) { moveBlock(editor, 1); editor.commands.focus(); } }} aria-label="Move block down (Alt+Down)">↓</button>
+    <button disabled={locked} onclick={() => { if (editor) { moveBlock(editor, -1); editor.commands.focus(); } }} aria-label="Move block up (Alt+Up)">↑</button>
+    <button disabled={locked} onclick={() => { if (editor) { moveBlock(editor, 1); editor.commands.focus(); } }} aria-label="Move block down (Alt+Down)">↓</button>
     <span class="sep"></span>
     <!-- `editor` is not reactive (set on mount); reading `tick` re-reads it after each transaction -->
     <ParagraphFormatControl editor={liveEditor()} {tick} defaults={bookStyle.paraDefaults} />
@@ -342,9 +344,9 @@
 {#if inThread}
   <div class="options" role="group" aria-label="Text thread options">
     <span>Enter: next line or message · Enter on an empty message leaves the thread</span>
-    <button type="button" onclick={() => editor?.chain().focus().addThreadMessage().run()}>Add message</button>
-    <button type="button" onclick={() => editor?.chain().focus().switchThreadSide().run()} title="Ctrl/Cmd+Alt+S">Switch side</button>
-    <button type="button" onclick={() => editor?.chain().focus().removeThreadMessage().run()} title="Ctrl/Cmd+Alt+Backspace">Remove message</button>
+    <button type="button" disabled={locked} onclick={() => editor?.chain().focus().addThreadMessage().run()}>Add message</button>
+    <button type="button" disabled={locked} onclick={() => editor?.chain().focus().switchThreadSide().run()} title="Ctrl/Cmd+Alt+S">Switch side</button>
+    <button type="button" disabled={locked} onclick={() => editor?.chain().focus().removeThreadMessage().run()} title="Ctrl/Cmd+Alt+Backspace">Remove message</button>
   </div>
 {/if}
 {#if selected?.type === 'image'}
@@ -417,7 +419,8 @@
 <style>
   .toolbar { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--divider); background: var(--surface); }
   .toolbar button { min-width: 2rem; height: 2rem; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--fg); cursor: pointer; }
-  .toolbar button:hover { background: var(--hover); }
+  .toolbar button:hover:not(:disabled) { background: var(--hover); }
+  .toolbar button:disabled { opacity: 0.45; cursor: default; }
   .toolbar button.on { background: var(--accent-soft); border-color: var(--accent); }
   .options { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--divider); background: var(--accent-soft); font-size: 0.8rem; }
   .field-error { color: var(--danger, #b00020); }

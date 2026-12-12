@@ -142,4 +142,36 @@ describe('Find bar with the real manuscript store and autosave', () => {
     expect(textOf('c1')).toBe('The dog sat.');
     expect(api.saveChapterContent).not.toHaveBeenCalled();
   });
+
+  it('a locked editor ignores commands (toolbar Bold) and autosaves nothing', async () => {
+    render();
+    editor!.commands.setTextSelection({ from: 5, to: 8 });
+    const before = editor!.getJSON();
+    lockEditor(editor!, 'replacing');
+    editor!.chain().focus().toggleBold().run();
+    editor!.commands.insertContent('x');
+    expect(editor!.getJSON()).toEqual(before);
+    await settle(5000);
+    expect(api.saveChapterContent).not.toHaveBeenCalled();
+    unlockEditor(editor!);
+    editor!.chain().toggleBold().run();
+    expect(editor!.getHTML()).toContain('<strong>cat</strong>');
+  });
+
+  it('refuses to open another chapter while a whole-book replace is writing', async () => {
+    let release!: () => void;
+    db.replaceGate = new Promise<void>((r) => { release = r; });
+    await askReplaceAll();
+    confirmBtn('Replace').click(); await settle(0);
+    expect(manuscript.replacing).toBe(true);
+    api.getChapter.mockClear();
+    await manuscript.open('c3');
+    expect(api.getChapter).not.toHaveBeenCalled();
+    expect(manuscript.current?.id).toBe('c1');
+    release(); await settle(0);
+    expect(manuscript.replacing).toBe(false);
+    expect(textOf('c1')).toBe('The dog sat.');
+    await manuscript.open('c3');
+    expect(manuscript.current?.id).toBe('c3');
+  });
 });

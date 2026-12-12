@@ -227,6 +227,7 @@
     if (!lockEditor(ed, 'replacing', me)) { lockRefused(ed); return; }
     held = undefined;
     busy = true; err = null;
+    manuscript.replacing = true; // no chapter switch (outline, links) until the write and reload are done
     let reloadFailed = false;
     try {
       await manuscript.flush();
@@ -251,6 +252,7 @@
     } finally {
       confirm = null;
       busy = false;
+      manuscript.replacing = false;
       if (reloadFailed) lockEditor(ed, 'stale', me); else unlockEditor(ed, 'replacing', me);
     }
     if (!reloadFailed && !destroyed) replaceAllBtn?.focus();

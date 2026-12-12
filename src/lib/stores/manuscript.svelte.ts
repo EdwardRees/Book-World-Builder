@@ -16,6 +16,8 @@ class Manuscript {
   /** Bumped when a breakdown save is rejected, so the panel can resync its inputs. */
   breakdownRejected = $state(0);
   saveState = $state<SaveState>('saved');
+  /** True while a whole-book replace is writing and reloading: opening another chapter then would race the reload, so `open` refuses. */
+  replacing = $state(false);
   error = $state<string | null>(null);
 
   totalWords = $derived(this.chapters.reduce((n, c) => n + c.word_count, 0));
@@ -117,6 +119,7 @@ class Manuscript {
    * timeline, search...) makes that book the active one first, so the outline and the editor agree.
    */
   async open(id: string) {
+    if (this.replacing) return;
     await this.flush();
     const ch = await data.getChapter(id);
     if (this.book && ch.book_id && ch.book_id !== this.book.book_id) {

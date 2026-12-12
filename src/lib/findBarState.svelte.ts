@@ -34,6 +34,8 @@ export type EditorLock = 'scanning' | 'replacing' | 'stale';
 const rank: Record<EditorLock, number> = { scanning: 0, replacing: 1, stale: 2 };
 /** Each lock remembers who took it (a Find bar instance), so a late `finally` from a closed bar cannot release a lock another bar holds. */
 const locks = new WeakMap<Editor, { state: EditorLock; owner?: object }>();
+/** Bumped on every lock change, so UI (the toolbar) can react to a lock, which the WeakMap alone cannot signal. */
+export const lockStatus = $state({ version: 0 });
 export const lockOf = (ed: Editor | undefined) => (ed ? locks.get(ed)?.state : undefined);
 /**
  * Makes the editor read-only in `state`. Never moves a lock down (`stale` > `replacing` > `scanning`):
@@ -43,6 +45,8 @@ export function lockEditor(ed: Editor, state: EditorLock, owner?: object): boole
   const cur = locks.get(ed);
   if (cur && rank[cur.state] > rank[state]) return false;
   locks.set(ed, { state, owner });
+  lockStatus.version++;
+  // Read-only covers typing only: the FindReplace plugin also rejects doc changes (commands, toolbar) while locked.
   ed.setEditable(false, false); // no `update` event: it would autosave the editor's (possibly old) text
   return true;
 }
@@ -54,5 +58,6 @@ export function unlockEditor(ed: Editor, only?: EditorLock, owner?: object) {
   const cur = locks.get(ed);
   if (!cur || cur.state === 'stale' || (only && cur.state !== only) || (owner && cur.owner !== owner)) return;
   locks.delete(ed);
+  lockStatus.version++;
   if (!ed.isDestroyed) ed.setEditable(true, false);
 }
