@@ -2,6 +2,9 @@ import { data } from '$lib/data';
 import { mergePatch } from '$lib/breakdown';
 import type { BookInfo, BookSummary, BookUpdate, BreakdownUpdate, Chapter, ChapterKind, ChapterMeta, ChapterSummary } from '$lib/types';
 
+/** Shown when a book is switched or deleted while a whole-book Find and Replace is writing. */
+const REPLACE_RUNNING = 'A replace is still running. Try again when it has finished.';
+
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'error';
 
 class Manuscript {
@@ -70,6 +73,10 @@ class Manuscript {
   /** Switches the active book (remembered across launches). Unsaved text is saved first. */
   async switchBook(bookId: string) {
     if (this.book?.book_id === bookId) return;
+    if (this.replacing) {
+      this.error = REPLACE_RUNNING;
+      return;
+    }
     await this.flush();
     this.error = null;
     try {
@@ -106,6 +113,7 @@ class Manuscript {
 
   /** Deletes a book. When it was the active one the neighbour the backend chose is loaded. */
   async deleteBook(bookId: string) {
+    if (this.replacing) throw new Error(REPLACE_RUNNING);
     await this.flush();
     const wasActive = this.book?.book_id === bookId;
     const report = await data.deleteBook(bookId, true);

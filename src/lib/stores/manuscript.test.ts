@@ -227,6 +227,25 @@ describe('reloadAfterReplace', () => {
     await manuscript.open('c2');
     expect(manuscript.current?.id).toBe('c2');
   });
+  it('switchBook and deleteBook refuse while a replace is running', async () => {
+    await manuscript.init();
+    manuscript.replacing = true;
+    try {
+      api.setActiveBook.mockClear();
+      api.deleteBook.mockClear();
+      await manuscript.switchBook('b2');
+      expect(api.setActiveBook).not.toHaveBeenCalled();
+      expect(manuscript.book?.book_id).toBe('b1');
+      expect(manuscript.error).toMatch(/replace is still running/i);
+      await expect(manuscript.deleteBook('b1')).rejects.toThrow(/replace is still running/i);
+      expect(api.deleteBook).not.toHaveBeenCalled();
+    } finally {
+      manuscript.replacing = false;
+    }
+    manuscript.error = null;
+    await manuscript.switchBook('b2');
+    expect(manuscript.book?.book_id).toBe('b2');
+  });
   it('refreshes the book totals, and a failure there does not fail the reload', async () => {
     await manuscript.init();
     books = [{ ...summary(1), word_count: 99 }, summary(2), summary(3)];
