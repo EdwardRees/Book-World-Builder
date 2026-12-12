@@ -49,9 +49,10 @@
   let editor: Editor | undefined;
   let tick = $state(0);
   let menu = $state<SpellMenuInfo | null>(null);
+  let spellMenu = $state<SpellMenu>();
   let spellHint = $state(false);
   let spellHintTimer: ReturnType<typeof setTimeout> | undefined;
-  $effect(() => { if (menu) spellHint = false; });
+  $effect(() => { if (menu || !settings.spellcheck) spellHint = false; });
   let suggest = $state<SuggestUi | null>(null);
   const listId = `wikilink-${Math.random().toString(36).slice(2, 8)}`;
   let notice = $state<string | null>(null);
@@ -109,8 +110,12 @@
           // Our dictionary replaces the webview's (which differs per OS); fall back if there is none.
           onSupport: (ok) => editor?.view.dom.setAttribute('spellcheck', String(ok && settings.spellcheck)),
           onMenu: (info) => (menu = info),
+          clickMenu: () => (menu?.source === 'click' ? menu : null),
+          onDismiss: () => (menu = null),
+          onFocusMenu: () => spellMenu?.focusMenu(),
           onFirstFlag: () => {
-            if (settings.spellHintSeen) return;
+            // Only the main editor, and only once the stored "seen" flag has been read.
+            if (compact || !settings.loaded || settings.spellHintSeen) return;
             spellHint = true;
             void settings.markSpellHintSeen();
             clearTimeout(spellHintTimer);
@@ -352,7 +357,7 @@
 <div class="editor" class:compact bind:this={el} style={compact ? undefined : bookStyle.paraDefaultsCss || undefined}></div>
 <WikiSuggest ui={suggest} />
 {#if menu}
-  <SpellMenu info={menu} bookId={manuscript.book?.book_id ?? null} onreplace={replaceWord}
+  <SpellMenu bind:this={spellMenu} info={menu} bookId={manuscript.book?.book_id ?? null} onreplace={replaceWord}
              onaddglossary={addToGlossary} onignore={ignoreWord} onclose={closeMenu} />
 {/if}
 

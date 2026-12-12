@@ -12,7 +12,10 @@ import type { Node as PMNode } from '@tiptap/pm/model';
  * in-memory pass.
  */
 export interface SpellWord { from: number; to: number; word: string }
-export interface SpellMenuInfo extends SpellWord { x: number; y: number }
+/** `click`: opened by a plain click, so it must not take focus from the editor. */
+export type SpellMenuSource = 'click' | 'contextmenu' | 'keyboard';
+/** x/y is the anchor: the left edge and the bottom of the word (the cursor for a right-click). */
+export interface SpellMenuInfo extends SpellWord { x: number; y: number; source: SpellMenuSource }
 export interface SpellCheckResult { supported: boolean; misspelled: string[] }
 
 export interface SpellOptions {
@@ -24,6 +27,12 @@ export interface SpellOptions {
   onSupport?: (supported: boolean) => void;
   /** Called at most once per editor, the first time any word is underlined. */
   onFirstFlag?: () => void;
+  /** The range of a click-opened (non-focused) menu that is currently showing, if any. */
+  clickMenu?: () => { from: number; to: number } | null;
+  /** The click-opened menu should close (typing, edit or selection move). */
+  onDismiss?: () => void;
+  /** ArrowDown in the editor while a click-opened menu shows: move focus into it. */
+  onFocusMenu?: () => void;
   debounceMs?: number;
 }
 
@@ -146,9 +155,6 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
     props: {
       decorations: (state) => spellKey.getState(state)?.decos ?? DecorationSet.empty,
       handleDOMEvents: {
-        // Re-scan on focus changes.
-        focus(view) { schedule(view, 100); return false; },
-        blur(view) { schedule(view, 100); return false; },
         contextmenu(view, event) {
           const e = event as MouseEvent;
           const hit = view.posAtCoords({ left: e.clientX, top: e.clientY });
@@ -156,23 +162,31 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
           const d = spellKey.getState(view.state)?.decos.find(hit.pos, hit.pos)[0];
           if (!d) return false;
           e.preventDefault();
-          opts.onMenu({ from: d.from, to: d.to, word: view.state.doc.textBetween(d.from, d.to), x: e.clientX, y: e.clientY });
+          opts.onMenu({ from: d.from, to: d.to, word: view.state.doc.textBetween(d.from, d.to), x: e.clientX, y: e.clientY, source: 'contextmenu' });
           return true;
         }
       },
       handleClick(view, pos, event) {
         if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || !view.state.selection.empty) return false;
-        const d = spellKey.getState(view.state)?.decos.find(pos, pos)[0];
-        if (d) opts.onMenu({ from: d.from, to: d.to, word: view.state.doc.textBetween(d.from, d.to), x: event.clientX, y: event.clientY });
+        // Strictly inside the word: a click at either edge (or after a line-ending word) just places the caret.
+        const d = spellKey.getState(view.state)?.decos.find(pos, pos).find((x) => x.from < pos && pos < x.to);
+        if (d) {
+          const c = view.coordsAtPos(d.from);
+          opts.onMenu({ from: d.from, to: d.to, word: view.state.doc.textBetween(d.from, d.to), x: c.left, y: c.bottom, source: 'click' });
+        }
         return false; // let the caret land in the word
       },
       handleKeyDown(view, event) {
+        if (opts.clickMenu?.()) {
+          if (event.key === 'ArrowDown') { event.preventDefault(); opts.onFocusMenu?.(); return true; }
+          if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) opts.onDismiss?.();
+        }
         if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === '.') {
           const w = wordAtCursor(view);
           if (!w) return false;
           event.preventDefault();
           const c = view.coordsAtPos(w.from);
-          opts.onMenu({ ...w, x: c.left, y: c.bottom });
+          opts.onMenu({ ...w, x: c.left, y: c.bottom, source: 'keyboard' });
           return true;
         }
         return false;
@@ -182,6 +196,8 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
       schedule(view, 50);
       return {
         update(v, prev) {
+          const cm = opts.clickMenu?.();
+          if (cm && (prev.doc !== v.state.doc || v.state.selection.from < cm.from || v.state.selection.from > cm.to || !v.state.selection.empty)) opts.onDismiss?.();
           if (prev.doc !== v.state.doc) {
             lastEdit = Date.now();
             clearTimeout(pauseTimer);

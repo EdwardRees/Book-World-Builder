@@ -197,13 +197,55 @@ describe('spell-check plugin', () => {
       const click = (pos: number, init: MouseEventInit = {}) =>
         editor!.view.someProp('handleClick', (f) => f(editor!.view, pos, new MouseEvent('click', { clientX: 10, clientY: 20, ...init })));
 
-      it('a plain click on an underlined word opens the menu with its range and the click coordinates', async () => {
+      it('a plain click on an underlined word opens the menu, anchored under the word, with source click', async () => {
         const onMenu = vi.fn();
         await mk(onMenu);
         const d = spellKey.getState(editor!.state)!.decos.find()[0];
         expect(click(d.from + 2)).toBeFalsy(); // the click is not swallowed
         expect(onMenu).toHaveBeenCalledTimes(1);
-        expect(onMenu).toHaveBeenCalledWith({ word: 'wrold', from: d.from, to: d.to, x: 10, y: 20 });
+        expect(onMenu).toHaveBeenCalledWith({ word: 'wrold', from: d.from, to: d.to, x: 0, y: 0, source: 'click' });
+      });
+
+      it('a click at either edge of the word, or at the end of the line, only places the caret', async () => {
+        const onMenu = vi.fn();
+        await mk(onMenu);
+        const d = spellKey.getState(editor!.state)!.decos.find()[0];
+        click(d.from);
+        click(d.to); // the word ends the paragraph
+        expect(onMenu).not.toHaveBeenCalled();
+      });
+
+      it('a click-opened menu is dismissed by a key other than ArrowDown, ArrowDown focuses it, edits and selection moves dismiss it', async () => {
+        let open: { from: number; to: number } | null = null;
+        const onDismiss = vi.fn(); const onFocusMenu = vi.fn();
+        vi.useFakeTimers();
+        const check = async (words: string[]) => ({ supported: true, misspelled: words.filter((w) => w === 'wrold') });
+        editor = new Editor({
+          element: document.createElement('div'),
+          content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'The wrold' }] }] },
+          extensions: [StarterKit, Spellcheck.configure({ check, enabled: () => true, onMenu: (i) => { open = i; }, clickMenu: () => open, onDismiss, onFocusMenu })]
+        });
+        await vi.advanceTimersByTimeAsync(500);
+        const key = (k: string) => editor!.view.someProp('handleKeyDown', (f) => f(editor!.view, new KeyboardEvent('keydown', { key: k })));
+        const d = spellKey.getState(editor!.state)!.decos.find()[0];
+        const reopen = () => { editor!.commands.setTextSelection(d.from + 2); open = { from: d.from, to: d.to }; onDismiss.mockClear(); };
+        reopen();
+        expect(key('Shift')).toBeFalsy();
+        expect(onDismiss).not.toHaveBeenCalled();
+        expect(key('ArrowDown')).toBe(true);
+        expect(onFocusMenu).toHaveBeenCalledTimes(1);
+        expect(onDismiss).not.toHaveBeenCalled();
+        expect(key(' ')).toBeFalsy(); // the keystroke still reaches the editor
+        expect(onDismiss).toHaveBeenCalledTimes(1);
+        reopen();
+        editor!.commands.insertContent('x');
+        expect(onDismiss).toHaveBeenCalled();
+        reopen();
+        editor!.commands.setTextSelection(1);
+        expect(onDismiss).toHaveBeenCalled();
+        open = null; onDismiss.mockClear();
+        expect(key('ArrowDown')).toBeFalsy();
+        expect(onDismiss).not.toHaveBeenCalled();
       });
 
       it('a click on a correct word, an ignored word, or outside any word does nothing', async () => {
