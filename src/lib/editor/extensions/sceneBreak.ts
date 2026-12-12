@@ -1,10 +1,10 @@
 import { Node, mergeAttributes } from '@tiptap/core';
-import { cleanSize } from '$lib/ornament';
+import { cleanSize, effectiveSize } from '$lib/ornament';
 
 export type SceneBreakKind = '***' | 'fleuron' | 'asset';
 /** A node's `style` is one of the kinds, or 'default' to follow the book's default. */
 export type SceneBreakStyleAttr = SceneBreakKind | 'default';
-export interface SceneBreakChoice { style: SceneBreakKind; assetId: string | null }
+export interface SceneBreakChoice { style: SceneBreakKind; assetId: string | null; /** The book default image size (percent of the text width). */ size?: number | null }
 
 declare module '@tiptap/core' {
   interface Storage { sceneBreak: { refresh: () => void } }
@@ -13,6 +13,8 @@ declare module '@tiptap/core' {
       insertSceneBreak: () => ReturnType;
       /** Changes the selected scene break. */
       setSceneBreakStyle: (attrs: { style: SceneBreakStyleAttr; assetId?: string | null }) => ReturnType;
+      /** Sets the selected scene break's own ornament size (10 to 100); null or an invalid value clears it. */
+      setSceneBreakSize: (size: number | null) => ReturnType;
     };
   }
 }
@@ -104,7 +106,9 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
         dom.replaceChildren(s);
       };
       const render = () => {
-        const c = effectiveChoice(current.attrs, getDefault());
+        const def = getDefault();
+        const c = effectiveChoice(current.attrs, def);
+        const size = effectiveSize(current.attrs.size, def.size);
         dom.dataset.style = c.style;
         const mine = ++seq;
         if (c.style === 'asset' && c.assetId) {
@@ -114,6 +118,12 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
             const img = document.createElement('img');
             img.alt = ''; // decorative
             img.className = 'scene-break-img';
+            if (size !== null) {
+              // The one place a size becomes CSS: width is a percent of the text width (the break's own box); the
+              // `sized` class caps the height at a third of the text height. No size: the class rules alone apply.
+              img.classList.add('sized');
+              img.style.width = `${size}%`;
+            }
             img.src = src;
             dom.replaceChildren(img);
           }, () => {});
@@ -143,7 +153,10 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
           commands.insertContent({ type: this.name, attrs: { style: 'default' } }),
       setSceneBreakStyle:
         ({ style, assetId = null }) => ({ commands }) =>
-          commands.updateAttributes(this.name, { style, assetId: style === 'asset' ? assetId : null })
+          commands.updateAttributes(this.name, { style, assetId: style === 'asset' ? assetId : null }),
+      setSceneBreakSize:
+        (size) => ({ commands }) =>
+          commands.updateAttributes(this.name, { size: cleanSize(size) })
     };
   }
 });

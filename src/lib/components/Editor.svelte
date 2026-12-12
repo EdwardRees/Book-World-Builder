@@ -4,7 +4,8 @@
   import StarterKit from '@tiptap/starter-kit';
   import { SmallCaps } from '$lib/editor/extensions/smallCaps';
   import { NodeSelection } from '@tiptap/pm/state';
-  import { SceneBreak } from '$lib/editor/extensions/sceneBreak';
+  import { SceneBreak, effectiveChoice } from '$lib/editor/extensions/sceneBreak';
+  import { cleanSize, ORNAMENT_MIN, ORNAMENT_MAX } from '$lib/ornament';
   import { Image } from '$lib/editor/extensions/image';
   import { Letter } from '$lib/editor/extensions/letter';
   import { TextThreadBlock } from '$lib/editor/extensions/textThread';
@@ -164,6 +165,36 @@
     editor?.chain().focus().setSceneBreakStyle({ style, assetId: style === 'asset' ? (selected?.attrs.assetId as string | null) ?? null : null }).run();
   }
 
+  const sizeRange = `Enter a whole number from ${ORNAMENT_MIN} to ${ORNAMENT_MAX}.`;
+  let ownSizeError = $state<string | null>(null);
+  let defaultSizeError = $state<string | null>(null);
+  /** Whether the selected scene break shows the image ornament (own or inherited), so the size fields apply. */
+  const breakIsImage = $derived(
+    selected?.type === 'sceneBreak' && effectiveChoice(selected.attrs as { style?: string; assetId?: string | null }, bookStyle.sceneBreak).style === 'asset'
+  );
+  const selFrom = $derived.by(() => { void tick; return editor?.state.selection.from ?? -1; });
+  $effect(() => { void selFrom; ownSizeError = null; });
+
+  /** A typed size: blank clears (null); a whole number 10 to 100 is valid; anything else is undefined (rejected). */
+  function typedSize(raw: string): number | null | undefined {
+    if (raw.trim() === '') return null;
+    return cleanSize(Number(raw)) ?? undefined;
+  }
+  function setOwnSize(raw: string) {
+    const n = typedSize(raw);
+    if (n === undefined) { ownSizeError = sizeRange; return; }
+    ownSizeError = null;
+    editor?.chain().focus().setSceneBreakSize(n).run();
+  }
+  async function setDefaultSize(raw: string | null) {
+    const n = raw === null ? null : typedSize(raw);
+    if (n === undefined) { defaultSizeError = sizeRange; return; }
+    defaultSizeError = null;
+    notice = null;
+    try { await bookStyle.setSceneBreakSize(n); }
+    catch (e) { notice = String(e); }
+  }
+
   async function chooseBreakImage(forBookDefault: boolean) {
     const worldId = manuscript.book?.world_id;
     if (!worldId || !editor) return;
@@ -268,6 +299,16 @@
     {#if selected.attrs.style === 'asset'}
       <button type="button" onclick={() => chooseBreakImage(false)}>{selected.attrs.assetId ? 'Change image…' : 'Choose image…'}</button>
     {/if}
+    {#if breakIsImage}
+      <label>Size (% of text width)
+        <input type="number" min={ORNAMENT_MIN} max={ORNAMENT_MAX} step="1" value={cleanSize(selected.attrs.size) ?? ''}
+               placeholder={bookStyle.sceneBreak.size === null ? '' : String(bookStyle.sceneBreak.size)}
+               aria-invalid={ownSizeError ? 'true' : undefined} aria-describedby={ownSizeError ? 'sb-own-size-err' : undefined}
+               onchange={(e) => setOwnSize(e.currentTarget.value)} />
+      </label>
+      <button type="button" onclick={() => { ownSizeError = null; editor?.chain().focus().setSceneBreakSize(null).run(); }}>Use default size</button>
+      {#if ownSizeError}<span class="field-error" id="sb-own-size-err" role="alert">{ownSizeError}</span>{/if}
+    {/if}
     <span class="sep"></span>
     <label>Book default
       <select value={bookStyle.sceneBreak.style} onchange={(e) => setBookDefault(e.currentTarget.value as SceneBreakStyle)}>
@@ -278,6 +319,13 @@
     </label>
     {#if bookStyle.sceneBreak.style === 'asset'}
       <button type="button" onclick={() => chooseBreakImage(true)}>{bookStyle.sceneBreak.assetId ? 'Change default image…' : 'Choose default image…'}</button>
+      <label>Default size (%)
+        <input type="number" min={ORNAMENT_MIN} max={ORNAMENT_MAX} step="1" value={bookStyle.sceneBreak.size ?? ''}
+               aria-invalid={defaultSizeError ? 'true' : undefined} aria-describedby={defaultSizeError ? 'sb-def-size-err' : undefined}
+               onchange={(e) => setDefaultSize(e.currentTarget.value)} />
+      </label>
+      <button type="button" onclick={() => setDefaultSize(null)}>Standard size</button>
+      {#if defaultSizeError}<span class="field-error" id="sb-def-size-err" role="alert">{defaultSizeError}</span>{/if}
     {/if}
   </div>
 {/if}
@@ -296,6 +344,7 @@
   .toolbar button:hover { background: var(--hover); }
   .toolbar button.on { background: var(--accent-soft); border-color: var(--accent); }
   .options { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--divider); background: var(--accent-soft); font-size: 0.8rem; }
+  .field-error { color: var(--danger, #b00020); }
   .options label { display: flex; flex-direction: column; gap: 0.15rem; }
   .options input, .options select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.25rem 0.4rem; min-width: 12rem; }
   .options select { min-width: 0; }
@@ -314,6 +363,8 @@
   }
   .editor :global(.scene-break) { text-align: center; margin: 1.5em 0; color: var(--muted); letter-spacing: 0.4em; }
   .editor :global(.scene-break-img) { max-height: 2.5em; max-width: 60%; vertical-align: middle; }
+  /* A sized ornament: width is set inline (percent of the text width); height is capped at a third of the text height. */
+  .editor :global(.scene-break-img.sized) { max-width: 100%; max-height: calc(var(--page-text-h, 100vh) / 3); height: auto; object-fit: contain; }
   .editor :global(.wf-image) { margin: 1.2em 0; text-align: center; }
   .editor :global(.wf-image img) { max-width: 100%; height: auto; border-radius: 2px; }
   .editor :global(.wf-image img:not([src])) { display: none; }

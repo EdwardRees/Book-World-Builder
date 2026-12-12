@@ -106,6 +106,8 @@
   .reader :global(.prose p) { margin: 0 0 0.9em; }
   .reader :global(.scene-break) { text-align: center; margin: 1.5em 0; color: var(--muted); letter-spacing: 0.4em; }
   .reader :global(.scene-break-img) { max-height: 2.5em; max-width: 60%; vertical-align: middle; }
+  /* A sized ornament: width is set inline (percent of the text width); height is capped at a third of the text height. */
+  .reader :global(.scene-break-img.sized) { max-width: 100%; max-height: calc(var(--page-text-h, 100vh) / 3); height: auto; object-fit: contain; }
   .reader :global(.wf-image) { margin: 1.2em 0; text-align: center; }
   .reader :global(.wf-image img) { max-width: 100%; height: auto; border-radius: 2px; }
   .reader :global(.wf-image img:not([src])) { display: none; }
