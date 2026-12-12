@@ -32,6 +32,15 @@ pub struct ChapterSummary {
     pub status: String,
 }
 
+/// A chapter row for the dashboard: its summary plus the breakdown fields it shows.
+#[derive(Debug, Serialize, Clone)]
+pub struct ChapterOverview {
+    #[serde(flatten)]
+    pub summary: ChapterSummary,
+    pub summary_text: Option<String>,
+    pub pov_entry_id: Option<String>,
+}
+
 #[derive(Debug, Serialize, Clone)]
 pub struct Chapter {
     #[serde(flatten)]
@@ -206,6 +215,16 @@ pub fn list_chapters(conn: &Connection, book_id: &str) -> DbResult<Vec<ChapterSu
         "SELECT {SUMMARY_COLS} FROM chapters WHERE book_id = ?1 ORDER BY position"
     ))?;
     let rows = stmt.query_map([book_id], row_summary)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn list_chapter_overview(conn: &Connection, book_id: &str) -> DbResult<Vec<ChapterOverview>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {SUMMARY_COLS}, summary, pov_entry_id FROM chapters WHERE book_id = ?1 ORDER BY position"
+    ))?;
+    let rows = stmt.query_map([book_id], |r| {
+        Ok(ChapterOverview { summary: row_summary(r)?, summary_text: r.get(7)?, pov_entry_id: r.get(8)? })
+    })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -615,6 +634,26 @@ mod tests {
         let ch = create_chapter(&conn, &b.book_id, "chapter", Some("1".into()), "x", None).unwrap();
         let m = update_chapter_meta(&conn, &ch.id, ChapterMeta { title: Some("New".into()), number_label: Some(None), status: Some("final".into()), ..Default::default() }).unwrap();
         assert_eq!((m.title.as_str(), m.number_label, m.status.as_str()), ("New", None, "final"));
+    }
+
+    #[test]
+    fn list_chapter_overview_returns_summary_and_pov_in_order() {
+        let (conn, b) = setup();
+        let c1 = create_chapter(&conn, &b.book_id, "chapter", Some("1".into()), "One", None).unwrap();
+        let c2 = create_chapter(&conn, &b.book_id, "chapter", Some("2".into()), "Two", None).unwrap();
+        let mira = crate::commands::entries::create_entry(&conn, &b.world_id, "character", "Mira").unwrap().summary.id;
+        update_chapter_breakdown(&conn, &c2.id, BreakdownUpdate {
+            summary: Some(Some("Mira arrives".into())), pov_entry_id: Some(Some(mira.clone())), ..Default::default()
+        }).unwrap();
+        let o = list_chapter_overview(&conn, &b.book_id).unwrap();
+        assert_eq!(o.iter().map(|c| c.summary.id.as_str()).collect::<Vec<_>>(), [c1.id.as_str(), c2.id.as_str()]);
+        assert_eq!((o[0].summary_text.as_deref(), o[0].pov_entry_id.as_deref()), (None, None));
+        assert_eq!((o[1].summary_text.as_deref(), o[1].pov_entry_id.as_deref()), (Some("Mira arrives"), Some(mira.as_str())));
+        let plain = list_chapters(&conn, &b.book_id).unwrap();
+        assert_eq!(o.iter().map(|c| c.summary.clone()).collect::<Vec<_>>(), plain);
+        let v = serde_json::to_value(&o[1]).unwrap();
+        assert_eq!(v["summary_text"], "Mira arrives");
+        assert_eq!(v["title"], "Two");
     }
 
     #[test]

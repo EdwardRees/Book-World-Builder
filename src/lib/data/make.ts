@@ -52,6 +52,7 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     updateBookLayout: (bookId, patch) => invoke('update_book_layout_cmd', { bookId, patch }),
     resetBookLayout: (bookId) => invoke('reset_book_layout_cmd', { bookId }),
     listChapters: (bookId) => invoke('list_chapters_cmd', { bookId }),
+    listChapterOverview: (bookId) => invoke('list_chapter_overview_cmd', { bookId }),
     getChapter: (id) => invoke('get_chapter_cmd', { id }),
     createChapter: ({ bookId, kind, numberLabel = null, title, afterId = null }) =>
       invoke('create_chapter_cmd', { bookId, kind, numberLabel, title, afterId }),
@@ -64,8 +65,8 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     listRevisions: (chapterId) => invoke('list_revisions_cmd', { chapterId }),
     restoreRevision: (revisionId) => invoke('restore_revision_cmd', { revisionId }),
     previewImport: (path, worldId) => (isWebFile(path) ? readWeb('preview_import_cmd', { worldId }, path) : invoke('preview_import_cmd', { path, worldId })),
-    commitImport: ({ bookId, sourceName, format, trackedChangesFound, chapters }) =>
-      invoke('commit_import_cmd', { bookId, sourceName, format, trackedChangesFound, chapters }),
+    commitImport: ({ bookId, sourceName, format, trackedChangesFound, chapters, paraDefault }) =>
+      invoke('commit_import_cmd', { bookId, sourceName, format, trackedChangesFound, chapters, paraDefault }),
 
     createEntry: (worldId, entryType, name) => invoke('create_entry_cmd', { worldId, entryType, name }),
     getEntry: (id) => invoke('get_entry_cmd', { id }),

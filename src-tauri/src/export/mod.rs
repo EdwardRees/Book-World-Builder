@@ -53,10 +53,15 @@ pub struct ExportBook {
     /// The book default for scene breaks: '***' | 'fleuron' | 'asset'.
     pub scene_break_style: String,
     pub scene_break_asset: Option<String>,
+    /// The book default image-ornament size, percent of the text width (10 to 100); None when unset or invalid.
+    pub scene_break_size: Option<u32>,
     /// The cover image (an asset id). Used by the EPUB export and its preview only.
     pub cover_asset: Option<String>,
     /// The book's resolved style settings; set only for the 'book' layout.
     pub style: Option<style::ResolvedStyle>,
+    /// The book's paragraph layout default (`body.para_defaults`), for every layout: paragraph node attrs are stored
+    /// relative to it, so it applies wherever they do (unset top-level body paragraphs only).
+    pub para_default: Option<crate::import::ParaFormat>,
 }
 
 #[derive(Debug, Clone)]
@@ -138,6 +143,43 @@ fn parse_doc(s: &str) -> Value {
     serde_json::from_str(s).unwrap_or(Value::Null)
 }
 
+/// The size of an image scene break, a whole percent (10 to 100) of the text width: the break's own `size` attribute when
+/// valid, else the book default, else None (the fixed ornament box). Corrupt own values ("big", 500, 12.5) are ignored.
+pub(super) fn ornament_size(own: Option<&Value>, book_default: Option<u32>) -> Option<u32> {
+    own.and_then(Value::as_u64).filter(|n| (10..=100).contains(n)).map(|n| n as u32).or(book_default)
+}
+
+/// The width and height of an image scene break, in the caller's units (EMU for Word, inches for ODT).
+/// `img_w`/`img_h` are the picture's natural size in those units (only the proportions matter with a size).
+/// No size: the picture fitted into the `fallback` box, never enlarged (the fixed rendering). A size: that percent of
+/// `text_w`, proportions kept, with the height capped at a third of `text_h`. Callers pass their maximum image height
+/// as `text_h`: the text height minus 0.1 in with a book layout, a fixed 8 in otherwise (so not exactly a third of
+/// the text height). The editor and Read page use CSS with the same idea but their own base (see the changelog).
+pub(super) fn ornament_extent(size: Option<u32>, img_w: f64, img_h: f64, text_w: f64, text_h: f64, fallback: (f64, f64)) -> (f64, f64) {
+    match size {
+        None => {
+            let scale = (fallback.0 / img_w).min(fallback.1 / img_h).min(1.0);
+            (img_w * scale, img_h * scale)
+        }
+        Some(p) => {
+            let aspect = if img_w > 0.0 && img_h > 0.0 && (img_w / img_h).is_finite() { img_w / img_h } else { 1.0 };
+            let mut w = text_w * p as f64 / 100.0;
+            let mut h = w / aspect;
+            if h > text_h / 3.0 {
+                h = text_h / 3.0;
+                w = h * aspect;
+            }
+            (w, h)
+        }
+    }
+}
+
+/// `scene_break.size` from the book style config, when it is a whole number from 10 to 100.
+fn scene_break_size(sb: Option<&Value>) -> Option<u32> {
+    let n = sb?.get("size")?.as_u64()?;
+    (10..=100).contains(&n).then_some(n as u32)
+}
+
 fn load_book(conn: &Connection, book_id: &str, use_style: bool) -> DbResult<ExportBook> {
     let (title, subtitle, author, language, cover_asset): (String, Option<String>, Option<String>, String, Option<String>) = conn
         .query_row("SELECT title, subtitle, author, language, cover_asset_id FROM books WHERE id=?1", [book_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
@@ -145,6 +187,8 @@ fn load_book(conn: &Connection, book_id: &str, use_style: bool) -> DbResult<Expo
         .ok_or_else(|| DbError::NotFound(format!("book {book_id}")))?;
     let style = get_book_style(conn, book_id)?;
     let sb = style.get("scene_break");
+    let settings = get_style_settings(conn, book_id)?.settings;
+    let para_default = settings.body.para_defaults.clone().map(crate::import::ParaFormat::normalised).filter(|d| *d != Default::default());
     Ok(ExportBook {
         title,
         subtitle,
@@ -152,8 +196,10 @@ fn load_book(conn: &Connection, book_id: &str, use_style: bool) -> DbResult<Expo
         language,
         scene_break_style: sb.and_then(|s| s.get("style")).and_then(Value::as_str).unwrap_or("***").to_string(),
         scene_break_asset: sb.and_then(|s| s.get("asset_id")).and_then(Value::as_str).map(str::to_string),
+        scene_break_size: scene_break_size(sb),
         cover_asset,
-        style: if use_style { Some(style::resolve(&get_style_settings(conn, book_id)?.settings)) } else { None },
+        style: if use_style { Some(style::resolve(&settings)) } else { None },
+        para_default,
     })
 }
 

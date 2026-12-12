@@ -661,3 +661,145 @@ fn odt_round_trip_keeps_numbered_lists_scene_breaks_images_and_notes() {
     let prev = preview_from_bytes("rt.odt", &bytes).unwrap();
     super::super::tests::assert_rich_round_trip(&prev);
 }
+
+#[test]
+fn odt_with_a_sized_ornament_re_imports_at_the_standard_size() {
+    let f = fx();
+    super::super::tests::sized_ornament_book(&f);
+    let prev = preview_from_bytes("sized.odt", &f.odt(&bare())).unwrap();
+    super::super::tests::assert_sized_ornament_imports_unsized(&prev);
+}
+
+fn fmt_p(t: &str, attrs: serde_json::Value) -> serde_json::Value {
+    json!({"type":"paragraph","attrs":attrs,"content":[text(t)]})
+}
+/// The style name on the `<text:p>`/`<text:h>` holding `needle`.
+fn style_of(c: &str, needle: &str) -> String {
+    let at = c.find(needle).unwrap_or_else(|| panic!("{needle} missing"));
+    let start = c[..at].rfind("text:style-name=\"").unwrap() + 17;
+    c[start..start + c[start..].find('"').unwrap()].to_string()
+}
+/// The automatic paragraph style called `name`.
+fn auto_style(c: &str, name: &str) -> String {
+    let at = c.find(&format!(r#"<style:style style:name="{name}""#)).unwrap_or_else(|| panic!("no style {name}"));
+    c[at..at + c[at..].find("</style:style>").unwrap() + 14].to_string()
+}
+
+#[test]
+fn paragraph_formats_become_shared_automatic_styles() {
+    let f = fx();
+    let fmt = json!({"indentFirst":36,"spaceAfter":12,"lineHeight":1.5,"align":"justify"});
+    f.add("chapter", Some("1"), "Formats", doc(vec![
+        fmt_p("Justified one.", fmt.clone()),
+        fmt_p("Justified two.", fmt),
+        fmt_p("Hanging.", json!({"indentFirst":-18,"indentLeft":36,"indentRight":9,"spaceBefore":6})),
+        fmt_p("Nulls.", json!({"indentFirst":null,"align":null,"lineHeight":"2"})),
+        json!({"type":"heading","attrs":{"level":3,"align":"right"},"content":[text("Heading.")]}),
+        json!({"type":"blockquote","content":[fmt_p("Quoted.", json!({"align":"center"}))]}),
+    ]));
+    for opts in [bare(), book_opts()] {
+        let bytes = f.odt(&opts);
+        check_xml(&bytes);
+        let c = content(&bytes);
+        let j = style_of(&c, "Justified one.");
+        assert_eq!(style_of(&c, "Justified two."), j, "identical formats share one style");
+        assert_eq!(auto_style(&c, &j), format!(r#"<style:style style:name="{j}" style:family="paragraph" style:parent-style-name="Text_20_body"><style:paragraph-properties fo:text-indent="36pt" fo:margin-bottom="12pt" fo:line-height="150%" fo:text-align="justify"/></style:style>"#));
+        let h = style_of(&c, "Hanging.");
+        assert!(auto_style(&c, &h).contains(r#"<style:paragraph-properties fo:text-indent="-18pt" fo:margin-left="36pt" fo:margin-right="9pt" fo:margin-top="6pt"/>"#), "{}", auto_style(&c, &h));
+        assert_eq!(style_of(&c, "Nulls."), "Text_20_body");
+        let hd = style_of(&c, "Heading.");
+        assert!(auto_style(&c, &hd).contains(r#"style:parent-style-name="Heading_20_3"><style:paragraph-properties fo:text-align="right"/>"#));
+        assert!(c.contains(&format!(r#"<text:h text:style-name="{hd}" text:outline-level="3">Heading.</text:h>"#)), "headings keep their outline level");
+        assert!(auto_style(&c, &style_of(&c, "Quoted.")).contains(r#"style:parent-style-name="Quote""#));
+    }
+}
+
+#[test]
+fn odt_book_default_applies_to_unset_top_level_body_paragraphs_only() {
+    let f = fx();
+    f.add("chapter", Some("1"), "Defaults", doc(vec![
+        p(vec![text("Plain.")]),
+        fmt_p("Own.", json!({"indentFirst":0})),
+        json!({"type":"heading","attrs":{"level":2},"content":[text("Heading.")]}),
+        json!({"type":"blockquote","content":[p(vec![text("Quoted.")])]}),
+        json!({"type":"bulletList","content":[{"type":"listItem","content":[p(vec![text("Item.")])]}]}),
+    ]));
+    set_style(&f, json!({"body": {"para_defaults": {"indentFirst": 18, "align": "justify"}}}));
+    let c = content(&f.odt(&bare()));
+    assert!(auto_style(&c, &style_of(&c, "Plain.")).contains(r#"<style:paragraph-properties fo:text-indent="18pt" fo:text-align="justify"/>"#));
+    assert!(auto_style(&c, &style_of(&c, "Own.")).contains(r#"<style:paragraph-properties fo:text-indent="0pt" fo:text-align="justify"/>"#));
+    assert_eq!(style_of(&c, "Heading."), "Heading_20_2");
+    assert_eq!(style_of(&c, "Quoted."), "Quote");
+    assert_eq!(style_of(&c, "Item."), "ListParagraph");
+}
+
+#[test]
+fn formatted_headings_and_quotes_survive_an_odt_round_trip() {
+    let f = fx();
+    f.add("chapter", Some("1"), "Formats", doc(vec![
+        p(vec![text("Before.")]),
+        json!({"type":"heading","attrs":{"level":2,"indentFirst":0},"content":[text("Sub heading")]}),
+        json!({"type":"blockquote","content":[fmt_p("Quoted words.", json!({"align":"center"}))]}),
+        fmt_p("Justified body.", json!({"indentFirst":36,"align":"justify"})),
+    ]));
+    let prev = imported(&f.odt(&bare()));
+    let c = prev.chapters.iter().find(|c| c.title == "Formats").expect("chapter").content.to_string();
+    let blocks = prev.chapters.iter().find(|c| c.title == "Formats").unwrap().content["content"].as_array().unwrap().clone();
+    let find = |t: &str| blocks.iter().find(|b| b.to_string().contains(t)).unwrap_or_else(|| panic!("{t} missing: {c}")).clone();
+    let h = find("Sub heading");
+    assert_eq!(h["type"], "heading", "a heading with its own automatic style is still a heading");
+    assert_eq!(h["attrs"]["indentFirst"], 0.0);
+    // The importers have no blockquote node: a quote comes back as a paragraph (as before), keeping its alignment.
+    assert_eq!(find("Quoted words.")["attrs"]["align"], "center");
+    assert_eq!(find("Justified body.")["attrs"]["align"], "justify");
+}
+
+fn odt_break(node: serde_json::Value, default_size: Option<u32>) -> String {
+    let f = fx();
+    let orn = f.image("orn.png", "");
+    let mut sb = json!({"style":"asset","asset_id":orn});
+    if let Some(s) = default_size {
+        sb["size"] = json!(s);
+    }
+    crate::commands::books::update_book_style(&f.c, &f.book_id, &json!({"scene_break": sb})).unwrap();
+    let mut attrs = json!({"style":"default"});
+    for (k, v) in node.as_object().unwrap() {
+        attrs[k] = v.clone();
+    }
+    f.add("chapter", Some("1"), "B", doc(vec![json!({"type":"sceneBreak","attrs":attrs})]));
+    content(&f.odt(&bare()))
+}
+
+// The fixture picture is 40 x 40 px; the bare layout's text box is 6.5 x 8 in (the image height limit is 8 in, so the cap is a third of that: 2.667 in).
+#[test]
+fn odt_ornament_without_a_size_keeps_the_fixed_box() {
+    let want = r#"svg:width="0.400in" svg:height="0.400in""#;
+    assert!(odt_break(json!({}), None).contains(want));
+    for bad in [json!("big"), json!(500), json!(12.5)] {
+        assert!(odt_break(json!({"size": bad}), None).contains(want), "{bad}");
+    }
+}
+
+#[test]
+fn odt_ornament_size_comes_from_the_node_then_the_book_default() {
+    let sq = |inches: &str| format!(r#"svg:width="{inches}in" svg:height="{inches}in""#);
+    assert!(odt_break(json!({"size": 20}), None).contains(&sq("1.300")));
+    assert!(odt_break(json!({}), Some(30)).contains(&sq("1.950")), "default applies");
+    assert!(odt_break(json!({"size": 20}), Some(30)).contains(&sq("1.300")), "own beats default");
+    for bad in [json!("big"), json!(500), json!(12.5)] {
+        assert!(odt_break(json!({"size": bad}), Some(30)).contains(&sq("1.950")), "{bad}");
+    }
+    assert!(odt_break(json!({"size": 60}), Some(30)).contains(&sq("2.667")), "capped at a third of the maximum image height");
+}
+
+#[test]
+fn odt_glyph_and_fleuron_breaks_ignore_the_size() {
+    let f = fx();
+    f.add("chapter", Some("1"), "B", doc(vec![
+        json!({"type":"sceneBreak","attrs":{"style":"fleuron","size":50}}),
+        json!({"type":"sceneBreak","attrs":{"style":"***","size":50}}),
+    ]));
+    crate::commands::books::update_book_style(&f.c, &f.book_id, &json!({"scene_break":{"style":"fleuron","size":50}})).unwrap();
+    let c = content(&f.odt(&bare()));
+    assert!(!c.contains("<draw:frame"));
+}

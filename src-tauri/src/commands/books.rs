@@ -371,6 +371,11 @@ fn validate_known(key: &str, v: &Value) -> DbResult<()> {
                 Some(Value::String(s)) if !s.is_empty() && s.len() <= 100 => {}
                 _ => return bad("scene_break.asset_id must be a string or null"),
             }
+            match o.get("size") {
+                None | Some(Value::Null) => {}
+                Some(n) if n.as_u64().is_some_and(|n| (10..=100).contains(&n)) => {}
+                _ => return bad("scene_break.size must be a whole number from 10 to 100"),
+            }
             Ok(())
         }
         "words_per_page" => match v.as_f64() {
@@ -440,6 +445,21 @@ mod tests {
         assert!(update_book(&c, &b.book_id, BookUpdate { trim_size: Some("huge".into()), ..Default::default() }).is_err());
         assert!(matches!(update_book(&c, "nope", BookUpdate::default()), Err(DbError::NotFound(_))));
         assert_eq!(ensure_default_book(&c).unwrap().trim_size, "6x9");
+    }
+
+    #[test]
+    fn scene_break_size_is_validated() {
+        let c = open_in_memory().unwrap();
+        let b = ensure_default_book(&c).unwrap();
+        let sb = |size: Value| json!({"scene_break": {"style": "asset", "asset_id": "a", "size": size}});
+        for ok in [json!(10), json!(100), json!(55), Value::Null] {
+            assert!(update_book_style(&c, &b.book_id, &sb(ok.clone())).is_ok(), "{ok}");
+        }
+        assert!(update_book_style(&c, &b.book_id, &json!({"scene_break": {"style": "asset", "asset_id": "a"}})).is_ok());
+        for bad in [json!(9), json!(101), json!(12.5), json!("40"), json!(true), json!(-5)] {
+            let e = update_book_style(&c, &b.book_id, &sb(bad.clone())).unwrap_err();
+            assert!(e.to_string().contains("scene_break.size must be a whole number from 10 to 100"), "{bad}: {e}");
+        }
     }
 
     #[test]

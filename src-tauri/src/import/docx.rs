@@ -18,11 +18,15 @@ struct StyleInfo {
     size_hp: Option<u32>,
     num: Option<(String, u8)>,
     page_break_before: bool,
+    fmt: ParaFormat,
 }
 
 #[derive(Default)]
 struct Styles {
     map: HashMap<String, StyleInfo>,
+    doc_default: ParaFormat,
+    /// The paragraph style marked `w:default="1"` (Normal): it applies to paragraphs with no pStyle.
+    default_para: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -34,6 +38,7 @@ struct Resolved {
     num: Option<(String, u8)>,
     page_break_before: bool,
     scene_break: bool,
+    fmt: ParaFormat,
 }
 
 fn norm(s: &str) -> String {
@@ -59,6 +64,7 @@ impl Styles {
         let (mut have_c, mut have_b, mut have_s, mut have_n, mut have_h) = (false, false, false, false, false);
         let mut cur = id.map(str::to_string);
         let mut hops = 0;
+        let mut chain: Vec<&ParaFormat> = vec![];
         // an id that has no style definition may still be a heading id such as "Heading1"
         if let Some(i) = id {
             if !self.map.contains_key(i) {
@@ -115,8 +121,11 @@ impl Styles {
                 }
             }
             r.page_break_before |= s.page_break_before;
+            chain.push(&s.fmt);
             cur = s.based_on.clone();
         }
+        // root-most first: docDefaults, then the based-on chain down to the paragraph's style
+        r.fmt = chain.iter().rev().fold(self.doc_default.clone(), |acc, f| f.merged_over(&acc));
         r
     }
 }
@@ -125,11 +134,59 @@ fn val_on(e: &quick_xml::events::BytesStart) -> bool {
     !matches!(attr(e, "val").as_deref(), Some("0") | Some("false") | Some("none") | Some("off"))
 }
 
+fn twips(e: &quick_xml::events::BytesStart, name: &str) -> Option<f64> {
+    attr(e, name).and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).map(|v| v / 20.0)
+}
+
+/// Reads `w:ind`, `w:spacing` and `w:jc` (inside a `w:pPr`) into `f`; other elements are ignored.
+fn read_ppr_fmt(name: &str, e: &quick_xml::events::BytesStart, f: &mut ParaFormat) {
+    match name {
+        "ind" => {
+            if let Some(v) = twips(e, "firstLine") {
+                f.indent_first = Some(v);
+            }
+            if let Some(h) = twips(e, "hanging") {
+                f.indent_first = Some(-h);
+            }
+            if let Some(v) = twips(e, "left").or_else(|| twips(e, "start")) {
+                f.indent_left = Some(v);
+            }
+            if let Some(v) = twips(e, "right").or_else(|| twips(e, "end")) {
+                f.indent_right = Some(v);
+            }
+        }
+        "spacing" => {
+            if let Some(v) = twips(e, "before") {
+                f.space_before = Some(v);
+            }
+            if let Some(v) = twips(e, "after") {
+                f.space_after = Some(v);
+            }
+            if matches!(attr(e, "lineRule").as_deref(), None | Some("auto")) {
+                if let Some(v) = attr(e, "line").and_then(|v| v.trim().parse::<f64>().ok()) {
+                    f.line_height = Some(v / 240.0);
+                }
+            }
+        }
+        "jc" => {
+            f.align = match attr(e, "val").as_deref() {
+                Some("left") | Some("start") => Some("left".to_string()),
+                Some("center") | Some("centre") => Some("center".to_string()),
+                Some("right") | Some("end") => Some("right".to_string()),
+                Some("both") | Some("justify") => Some("justify".to_string()),
+                _ => None,
+            };
+        }
+        _ => {}
+    }
+}
+
 fn parse_styles(xml: &str) -> Styles {
     let mut st = Styles::default();
     let mut rd = Reader::from_str(xml);
     let mut cur: Option<StyleInfo> = None;
     let (mut in_ppr, mut in_rpr, mut in_numpr) = (false, false, false);
+    let mut in_change = false;
     let mut num_id: Option<String> = None;
     let mut ilvl: u8 = 0;
     loop {
@@ -140,6 +197,10 @@ fn parse_styles(xml: &str) -> Styles {
                 match e.local_name().as_ref() {
                     "style" => {
                         cur = Some(StyleInfo { id: attr(e, "styleId").unwrap_or_default(), ..Default::default() });
+                        let is_default = matches!(attr(e, "default").as_deref(), Some("1") | Some("true") | Some("on"));
+                        if is_default && attr(e, "type").as_deref() == Some("paragraph") && st.default_para.is_none() {
+                            st.default_para = attr(e, "styleId");
+                        }
                         in_ppr = false;
                         in_rpr = false;
                     }
@@ -153,21 +214,30 @@ fn parse_styles(xml: &str) -> Styles {
                             c.based_on = attr(e, "val");
                         }
                     }
+                    "pPrChange" => in_change = !empty,
                     "pPr" => in_ppr = !empty,
                     "rPr" => in_rpr = !empty,
-                    "numPr" if in_ppr => {
+                    n @ ("ind" | "spacing") if in_ppr && !in_change => match cur.as_mut() {
+                        Some(c) => read_ppr_fmt(n, e, &mut c.fmt),
+                        None => read_ppr_fmt(n, e, &mut st.doc_default),
+                    },
+                    "numPr" if in_ppr && !in_change => {
                         in_numpr = !empty;
                         num_id = None;
                         ilvl = 0;
                     }
                     "ilvl" if in_numpr => ilvl = attr(e, "val").and_then(|v| v.parse().ok()).unwrap_or(0),
                     "numId" if in_numpr => num_id = attr(e, "val"),
-                    "jc" if in_ppr => {
+                    "jc" if in_ppr && !in_change => {
+                        match cur.as_mut() {
+                            Some(c) => read_ppr_fmt("jc", e, &mut c.fmt),
+                            None => read_ppr_fmt("jc", e, &mut st.doc_default),
+                        }
                         if let Some(c) = cur.as_mut() {
                             c.centered = Some(matches!(attr(e, "val").as_deref(), Some("center") | Some("centre")));
                         }
                     }
-                    "pageBreakBefore" if in_ppr => {
+                    "pageBreakBefore" if in_ppr && !in_change => {
                         if let Some(c) = cur.as_mut() {
                             c.page_break_before = val_on(e);
                         }
@@ -191,6 +261,7 @@ fn parse_styles(xml: &str) -> Styles {
                         st.map.insert(c.id.clone(), c);
                     }
                 }
+                "pPrChange" => in_change = false,
                 "pPr" => in_ppr = false,
                 "rPr" => in_rpr = false,
                 "numPr" => {
@@ -350,6 +421,8 @@ struct PState {
     style_id: Option<String>,
     num: Option<(String, u8)>,
     direct_center: Option<bool>,
+    direct_fmt: ParaFormat,
+    in_ppr_change: bool,
     in_ppr: bool,
     in_numpr: bool,
     in_sectpr: bool,
@@ -429,7 +502,7 @@ fn is_toc_style(id: &str) -> bool {
 
 fn new_pstate() -> PState {
     PState {
-        para: Para::new(ParaKind::Normal), style_id: None, num: None, direct_center: None,
+        para: Para::new(ParaKind::Normal), style_id: None, num: None, direct_center: None, direct_fmt: ParaFormat::default(), in_ppr_change: false,
         in_ppr: false, in_numpr: false, in_sectpr: false, in_run: false, in_rpr: false, in_t: false,
         fmt: Run::default(), draw: None,
     }
@@ -522,9 +595,10 @@ fn run_part<R: Read + Seek>(xml: &str, env: &mut Env<R>) -> DbResult<PartOut> {
                     _ => {
                         let Some(s) = stack.last_mut() else { continue };
                         match name {
+                            "pPrChange" => s.in_ppr_change = !is_empty,
                             "pPr" => s.in_ppr = !is_empty,
-                            "pStyle" if s.in_ppr => s.style_id = attr(e, "val"),
-                            "numPr" if s.in_ppr => s.in_numpr = !is_empty,
+                            "pStyle" if s.in_ppr && !s.in_ppr_change => s.style_id = attr(e, "val"),
+                            "numPr" if s.in_ppr && !s.in_ppr_change => s.in_numpr = !is_empty,
                             "ilvl" if s.in_numpr => {
                                 let lvl = attr(e, "val").and_then(|v| v.parse().ok()).unwrap_or(0);
                                 s.num = Some((s.num.take().map(|n| n.0).unwrap_or_default(), lvl));
@@ -534,8 +608,12 @@ fn run_part<R: Read + Seek>(xml: &str, env: &mut Env<R>) -> DbResult<PartOut> {
                                 let lvl = s.num.take().map(|n| n.1).unwrap_or(0);
                                 s.num = Some((id, lvl));
                             }
-                            "jc" if s.in_ppr => s.direct_center = Some(matches!(attr(e, "val").as_deref(), Some("center") | Some("centre"))),
-                            "pageBreakBefore" if s.in_ppr => {
+                            n @ ("ind" | "spacing") if s.in_ppr && !s.in_ppr_change => read_ppr_fmt(n, e, &mut s.direct_fmt),
+                            "jc" if s.in_ppr && !s.in_ppr_change => {
+                                s.direct_center = Some(matches!(attr(e, "val").as_deref(), Some("center") | Some("centre")));
+                                read_ppr_fmt("jc", e, &mut s.direct_fmt);
+                            }
+                            "pageBreakBefore" if s.in_ppr && !s.in_ppr_change => {
                                 if val_on(e) {
                                     s.para.page_break_before = true;
                                 }
@@ -676,6 +754,11 @@ fn run_part<R: Read + Seek>(xml: &str, env: &mut Env<R>) -> DbResult<PartOut> {
                             out.paras.push(p);
                         }
                     }
+                    "pPrChange" => {
+                        if let Some(s) = stack.last_mut() {
+                            s.in_ppr_change = false;
+                        }
+                    }
                     "pPr" => {
                         if let Some(s) = stack.last_mut() {
                             s.in_ppr = false;
@@ -722,7 +805,14 @@ fn run_part<R: Read + Seek>(xml: &str, env: &mut Env<R>) -> DbResult<PartOut> {
                         if p.is_blank() && p.page_break_before {
                             env.pending_break = true; // a page break on its own line starts the next paragraph on a new page
                         }
-                        let r = env.styles.resolve(s.style_id.as_deref());
+                        let mut r = env.styles.resolve(s.style_id.as_deref());
+                        if s.style_id.is_none() {
+                            // a paragraph with no pStyle is in the default style (Normal); only its layout is
+                            // taken, so heading, bold, size and centring cues for chapter detection are unchanged
+                            if let Some(d) = env.styles.default_para.as_deref() {
+                                r.fmt = env.styles.resolve(Some(d)).fmt;
+                            }
+                        }
                         if s.style_id.as_deref().is_some_and(is_toc_style) {
                             carry.extend(p.comments); // a generated contents list repeats chapter headings; it must not create chapters
                             continue;
@@ -739,6 +829,7 @@ fn run_part<R: Read + Seek>(xml: &str, env: &mut Env<R>) -> DbResult<PartOut> {
                         p.style = s.style_id.clone();
                         p.scene_break_style = r.scene_break;
                         p.centered = s.direct_center.unwrap_or(r.centered);
+                        p.fmt = s.direct_fmt.merged_over(&r.fmt).normalised();
                         p.page_break_before |= r.page_break_before;
                         p.style_bold = r.bold;
                         p.style_size_hp = r.size_hp;
@@ -985,5 +1076,123 @@ pub(crate) mod tests {
         assert!(!l[0].ordered);
         assert!(l[1].ordered && l[1].start == 3 && l[1].id == "2");
         assert!(l[2].ordered && l[2].level == 1);
+    }
+
+    fn fmt_of(body: &str, styles: Option<&str>) -> ParaFormat {
+        parse(std::io::Cursor::new(build_docx(body, styles))).unwrap().paras[0].fmt.clone()
+    }
+
+    #[test]
+    fn reads_direct_indent_and_spacing() {
+        let body = r#"<w:p><w:pPr><w:ind w:firstLine="720" w:left="360"/><w:spacing w:before="120" w:after="240" w:line="360" w:lineRule="auto"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#;
+        let f = fmt_of(body, None);
+        assert_eq!(f.indent_first, Some(36.0));
+        assert_eq!(f.indent_left, Some(18.0));
+        assert_eq!(f.space_before, Some(6.0));
+        assert_eq!(f.space_after, Some(12.0));
+        assert_eq!(f.line_height, Some(1.5));
+    }
+
+    #[test]
+    fn style_chain_and_doc_defaults_resolve() {
+        let styles = r#"<w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:styleId="Body"><w:name w:val="Body"/><w:pPr><w:ind w:firstLine="720"/><w:spacing w:after="100"/></w:pPr></w:style><w:style w:styleId="Kid"><w:name w:val="Kid"/><w:basedOn w:val="Body"/><w:pPr><w:spacing w:after="200"/></w:pPr></w:style>"#;
+        let f = fmt_of(&p(Some("Kid"), "x"), Some(styles));
+        assert_eq!(f.indent_first, Some(36.0));
+        assert_eq!(f.space_after, Some(10.0));
+        assert_eq!(f.line_height, Some(1.15));
+    }
+
+    #[test]
+    fn the_default_paragraph_style_applies_to_paragraphs_without_a_style() {
+        // Word writes no pStyle for Normal paragraphs; Normal's layout must still apply.
+        let styles = r#"<w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+            <w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:pPr><w:ind w:firstLine="1440"/></w:pPr></w:style>
+            <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:ind w:firstLine="720"/><w:spacing w:after="0" w:line="480" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:sz w:val="48"/></w:rPr></w:style>
+            <w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720"/></w:pPr></w:style>"#;
+        let direct = r#"<w:p><w:pPr><w:spacing w:line="360" w:lineRule="auto"/></w:pPr><w:r><w:t>Direct</w:t></w:r></w:p>"#;
+        let body = format!("{}{}{}", p(None, "Plain"), p(Some("Quote"), "Quoted"), direct);
+        let parsed = parse(std::io::Cursor::new(build_docx(&body, Some(styles)))).unwrap();
+        let f = &parsed.paras[0].fmt;
+        assert_eq!((f.indent_first, f.line_height, f.space_after), (Some(36.0), Some(2.0), Some(0.0)));
+        assert_eq!(f.align.as_deref(), Some("center"));
+        // only the layout comes from the default style: heading, bold, size and centring cues are untouched
+        let p0 = &parsed.paras[0];
+        assert!(p0.kind == ParaKind::Normal && !p0.centered && !p0.style_bold && p0.style_size_hp.is_none() && p0.style.is_none());
+        let q = &parsed.paras[1].fmt;
+        assert_eq!((q.indent_first, q.indent_left, q.line_height), (Some(36.0), Some(36.0), Some(2.0)), "inherits via the chain");
+        let d = &parsed.paras[2].fmt;
+        assert_eq!((d.indent_first, d.line_height), (Some(36.0), Some(1.5)), "direct formatting wins");
+    }
+
+    #[test]
+    fn direct_formatting_overrides_style() {
+        let styles = r#"<w:style w:styleId="Body"><w:name w:val="Body"/><w:pPr><w:ind w:firstLine="720"/><w:jc w:val="center"/></w:pPr></w:style>"#;
+        let body = r#"<w:p><w:pPr><w:pStyle w:val="Body"/><w:ind w:firstLine="0"/><w:jc w:val="right"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#;
+        let f = fmt_of(body, Some(styles));
+        assert_eq!(f.indent_first, Some(0.0));
+        assert_eq!(f.align.as_deref(), Some("right"));
+    }
+
+    #[test]
+    fn hanging_indent_is_negative_first() {
+        let body = r#"<w:p><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#;
+        let f = fmt_of(body, None);
+        assert_eq!(f.indent_first, Some(-18.0));
+        assert_eq!(f.indent_left, Some(36.0));
+    }
+
+    #[test]
+    fn jc_values_map() {
+        for (v, want) in [("both", "justify"), ("right", "right"), ("center", "center"), ("left", "left"), ("start", "left")] {
+            let body = format!(r#"<w:p><w:pPr><w:jc w:val="{v}"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#);
+            assert_eq!(fmt_of(&body, None).align.as_deref(), Some(want), "{v}");
+        }
+    }
+
+    #[test]
+    fn extreme_values_are_clamped() {
+        let body = r#"<w:p><w:pPr><w:ind w:left="99999999"/><w:spacing w:after="abc"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#;
+        let f = fmt_of(body, None);
+        assert_eq!(f.indent_left, Some(720.0));
+        assert_eq!(f.space_after, None);
+    }
+
+    #[test]
+    fn tracked_ppr_change_formatting_is_ignored() {
+        let body = r#"<w:p><w:pPr><w:ind w:left="720"/><w:jc w:val="right"/><w:pPrChange w:id="1"><w:pPr><w:ind w:left="0"/><w:spacing w:after="999"/><w:jc w:val="center"/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#;
+        let parsed = parse(std::io::Cursor::new(build_docx(body, None))).unwrap();
+        let f = &parsed.paras[0].fmt;
+        assert_eq!(f.indent_left, Some(36.0));
+        assert_eq!(f.space_after, None);
+        assert_eq!(f.align.as_deref(), Some("right"));
+        assert!(!parsed.paras[0].centered);
+        let styles = r#"<w:style w:styleId="S"><w:name w:val="S"/><w:pPr><w:ind w:left="720"/><w:pPrChange w:id="2"><w:pPr><w:ind w:left="0"/></w:pPr></w:pPrChange></w:pPr></w:style>"#;
+        assert_eq!(fmt_of(&p(Some("S"), "x"), Some(styles)).indent_left, Some(36.0));
+    }
+
+    #[test]
+    fn tracked_ppr_change_style_numbering_and_page_break_are_ignored() {
+        let change = r#"<w:pPrChange w:id="1"><w:pPr><w:pStyle w:val="Heading1"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:pageBreakBefore/></w:pPr></w:pPrChange>"#;
+        let body = format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="Body"/>{change}</w:pPr><w:r><w:t>Styled</w:t></w:r></w:p><w:p><w:pPr>{change}</w:pPr><w:r><w:t>Plain</w:t></w:r></w:p>"#
+        );
+        let styles = r#"<w:style w:type="paragraph" w:styleId="Body"><w:name w:val="Body"/></w:style>"#;
+        let parsed = parse(std::io::Cursor::new(build_docx(&body, Some(styles)))).unwrap();
+        for (p, style) in parsed.paras.iter().zip([Some("Body"), None]) {
+            assert_eq!(p.kind, ParaKind::Normal, "{}", p.text());
+            assert_eq!(p.style.as_deref(), style, "{}", p.text());
+            assert!(p.list.is_none() && !p.page_break_before, "{}", p.text());
+        }
+        // the same inside a style definition
+        let styles = r#"<w:style w:type="paragraph" w:styleId="S"><w:name w:val="S"/><w:pPr><w:pPrChange w:id="2"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:pageBreakBefore/></w:pPr></w:pPrChange></w:pPr></w:style>"#;
+        let parsed = parse(std::io::Cursor::new(build_docx(&p(Some("S"), "x"), Some(styles)))).unwrap();
+        assert!(parsed.paras[0].list.is_none() && !parsed.paras[0].page_break_before && parsed.paras[0].kind == ParaKind::Normal);
+    }
+
+    #[test]
+    fn partial_ind_elements_do_not_clear_earlier_values() {
+        let body = r#"<w:p><w:pPr><w:ind w:left="720"/><w:ind w:firstLine="360"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#;
+        let f = fmt_of(body, None);
+        assert_eq!((f.indent_left, f.indent_first), (Some(36.0), Some(18.0)));
     }
 }

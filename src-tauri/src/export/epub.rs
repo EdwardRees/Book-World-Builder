@@ -7,7 +7,7 @@
 
 use super::docx::xml_escape;
 use super::style::{self, MatterKind, MatterPage, ParagraphStyle, ResolvedStyle, INDENT_EM, PARAGRAPH_GAP_EM};
-use super::{ExportBook, ExportChapter, ImageData, ImageSource};
+use super::{ornament_size, ExportBook, ExportChapter, ImageData, ImageSource};
 use crate::commands::chapters::extract_plain_text;
 use crate::db::{DbError, DbResult};
 use serde::Serialize;
@@ -184,9 +184,25 @@ struct Renderer<'a> {
     media_name: HashMap<String, String>,
     webp: usize,
     unreadable: usize,
+    /// How many containers (quote, letter, list) the current block sits in; 0 = top level of the chapter.
+    depth: u32,
+}
+
+/// ` style="..."` for a paragraph format, or nothing when no field is set. The CSS is built from numbers and the
+/// alignment whitelist only (`style::para_css`), so it needs no escaping.
+fn style_attr(f: &crate::import::ParaFormat) -> String {
+    let css = style::para_css(f);
+    if css.is_empty() { css } else { format!(" style=\"{css}\"") }
 }
 
 impl Renderer<'_> {
+    /// `blocks` one container deeper.
+    fn nested(&mut self, nodes: &[Value], out: &mut String) {
+        self.depth += 1;
+        self.blocks(nodes, out);
+        self.depth -= 1;
+    }
+
     fn blocks(&mut self, nodes: &[Value], out: &mut String) {
         for n in nodes {
             self.block(n, out);
@@ -196,7 +212,9 @@ impl Renderer<'_> {
     fn para(&self, n: &Value, out: &mut String) {
         let c = inline(children(n));
         if !c.is_empty() {
-            out.push_str(&format!("<p>{c}</p>"));
+            // The book default is for top-level body paragraphs only, as in the editor.
+            let default = if self.depth == 0 { self.book.para_default.as_ref() } else { None };
+            out.push_str(&format!("<p{}>{c}</p>", style_attr(&style::para_format(n, default))));
         }
     }
 
@@ -208,17 +226,17 @@ impl Renderer<'_> {
                 let tag = if n.pointer("/attrs/level").and_then(Value::as_u64).unwrap_or(2) >= 3 { "h3" } else { "h2" };
                 let c = inline(children(n));
                 if !c.is_empty() {
-                    out.push_str(&format!("<{tag}>{c}</{tag}>"));
+                    out.push_str(&format!("<{tag}{}>{c}</{tag}>", style_attr(&style::para_format(n, None))));
                 }
             }
             Some("blockquote") => {
                 out.push_str("<blockquote>");
-                self.blocks(children(n), out);
+                self.nested(children(n), out);
                 out.push_str("</blockquote>");
             }
             Some("letter") => {
                 out.push_str("<div class=\"letter\">");
-                self.blocks(children(n), out);
+                self.nested(children(n), out);
                 out.push_str("</div>");
             }
             Some("textThread") => self.text_thread(n, out),
@@ -232,11 +250,12 @@ impl Renderer<'_> {
                 let t: String = children(n).iter().filter_map(|c| c.get("text").and_then(Value::as_str)).collect();
                 out.push_str(&format!("<pre><code>{}</code></pre>", xml_escape(&t.replace("\r\n", "\n").replace('\r', "\n"))));
             }
-            Some("horizontalRule") => self.scene_break("default", None, out),
+            Some("horizontalRule") => self.scene_break("default", None, None, out),
             Some("sceneBreak") => {
                 let style = n.pointer("/attrs/style").and_then(Value::as_str).unwrap_or("default").to_string();
                 let asset = n.pointer("/attrs/assetId").and_then(Value::as_str).map(str::to_string);
-                self.scene_break(&style, asset.as_deref(), out);
+                let size = n.pointer("/attrs/size");
+                self.scene_break(&style, asset.as_deref(), size, out);
             }
             Some("image") => self.image(n, out),
             Some(_) | None => {
@@ -278,7 +297,7 @@ impl Renderer<'_> {
             out.push_str("<li>");
             let kids = children(item);
             if kids.iter().any(|k| k.get("type").is_some()) {
-                self.blocks(kids, out);
+                self.nested(kids, out);
             }
             out.push_str("</li>");
         }
@@ -299,14 +318,29 @@ impl Renderer<'_> {
         }
     }
 
-    fn scene_break(&mut self, style: &str, asset: Option<&str>, out: &mut String) {
+    fn scene_break(&mut self, style: &str, asset: Option<&str>, own_size: Option<&Value>, out: &mut String) {
         let (s, a) = self.effective(style, asset);
         if s == "asset" {
             if let Some(id) = a {
                 if let Some(img) = self.images.image(&id) {
                     let alt = if img.alt.trim().is_empty() { "Scene break ornament".to_string() } else { img.alt.trim().to_string() };
                     let file = self.register(&id, &img);
-                    out.push_str(&format!("<p class=\"break\"><img class=\"ornament\" src=\"../images/{file}\" alt=\"{}\"/></p>", xml_escape(&alt)));
+                    // With a size the width is that percent of the text column. The cap on the height is a third of the
+                    // screen/page (33.3vh: an EPUB has no fixed text height), expressed as a max-width of 33.3vh times the
+                    // picture's proportions so the picture never distorts; `max-height: none` lifts the 2.5em default.
+                    // An `em` declaration comes first for readers that do not understand `vh` (12em tall, by the same
+                    // proportions); readers that do use the later one. (`max-width: 100%` would not cap the height.)
+                    let style_attr = match ornament_size(own_size, self.book.scene_break_size) {
+                        Some(p) => {
+                            let aspect = match (img.width, img.height) {
+                                (Some(w), Some(h)) if w > 0 && h > 0 => w as f64 / h as f64,
+                                _ => 1.0,
+                            };
+                            format!(" style=\"width:{p}%;max-width:{:.1}em;max-width:{:.1}vh;max-height:none\"", 12.0 * aspect, 100.0 / 3.0 * aspect)
+                        }
+                        None => String::new(),
+                    };
+                    out.push_str(&format!("<p class=\"break\"><img class=\"ornament\" src=\"../images/{file}\" alt=\"{}\"{style_attr}/></p>", xml_escape(&alt)));
                     return;
                 }
             }
@@ -476,7 +510,7 @@ pub(super) fn book_title(book: &ExportBook) -> String {
 pub(super) fn assemble(book: &ExportBook, chapters: &[ExportChapter], images: &mut dyn ImageSource) -> DbResult<Package> {
     let fallback = style::resolve(&Default::default());
     let rs: &ResolvedStyle = book.style.as_ref().unwrap_or(&fallback);
-    let mut r = Renderer { book, style: rs, images, media: vec![], media_name: HashMap::new(), webp: 0, unreadable: 0 };
+    let mut r = Renderer { book, style: rs, images, media: vec![], media_name: HashMap::new(), webp: 0, unreadable: 0, depth: 0 };
     let mut pages: Vec<Page> = vec![];
     let push = |pages: &mut Vec<Page>, prefix: &str, kind: PageKind, title: String, toc: bool, body: String| {
         let n = pages.len() + 1;

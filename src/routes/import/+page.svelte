@@ -3,6 +3,7 @@
   import { open } from '$lib/dialogs';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
+  import { bookStyle } from '$lib/stores/bookStyle.svelte';
   import { blockLabel, describeCounts, mergeChapters, needsCheck, splitChapter, summarize, toReview, wordCount, type ReviewChapter } from '$lib/import';
   import type { ChapterKind, ImportPreview } from '$lib/types';
 
@@ -64,6 +65,7 @@
         sourceName: preview.source_name,
         format: preview.format,
         trackedChangesFound: preview.tracked_changes_found,
+        paraDefault: preview.para_default ?? null,
         chapters: included.map((c) => ({
           kind: c.kind, number_label: c.number_label, title: c.title, confidence: c.confidence, content: c.content, notes: c.notes
         }))
@@ -73,6 +75,7 @@
       } else {
         manuscript.chapters = await data.listChapters(bookId);
         await manuscript.open(manuscript.chapters[0].id);
+        await bookStyle.reloadParaDefaults(); // the import may have set the book's paragraph default
       }
       await manuscript.refreshBooks();
       await goto('/write');

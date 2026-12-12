@@ -80,7 +80,7 @@
     confirmReset = false;
     try {
       apply(await data.resetBookLayout(book.book_id));
-      notice = 'Reset to the built-in defaults.';
+      notice = 'Reset to the built-in defaults. Your book\'s paragraph formatting was kept.';
     } catch (e) {
       error = String(e);
     } finally {
@@ -231,7 +231,7 @@
         <div class="row actions">
           <button class="primary" type="submit" disabled={busy || !valid || !dirty}>{busy ? 'Saving…' : 'Save book style'}</button>
           {#if confirmReset}
-            <span role="alertdialog" aria-label="Confirm reset">Reset every setting to the defaults?
+            <span role="alertdialog" aria-label="Confirm reset">Reset the page layout to the defaults? Paragraph formatting from imports is kept.
               <button type="button" onclick={reset} disabled={busy}>Yes, reset</button>
               <button type="button" onclick={() => (confirmReset = false)}>Cancel</button></span>
           {:else}

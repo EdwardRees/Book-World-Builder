@@ -5,16 +5,18 @@
 //! `Pictures/*`. Chapter headings are real `text:h` outline-level-1 headings; everything else mirrors the DOCX
 //! export (same layouts, matter pages, scene breaks, letters, text threads, image alt text).
 //!
-//! Named paragraph styles live in `styles.xml` and only text-span styles live in `content.xml`: the ODT
-//! importer reads character formatting from `content.xml`, so this keeps a round trip from turning whole
-//! paragraphs bold.
+//! Named paragraph styles live in `styles.xml`; `content.xml` holds text-span styles and automatic paragraph
+//! styles that only add paragraph properties (page breaks, matter spacing, a paragraph's own indent / spacing /
+//! line height / alignment). The ODT importer reads character formatting from `content.xml`, so keeping
+//! character properties out of the paragraph styles stops a round trip from turning whole paragraphs bold.
 
 use super::docx::{chapter_heading, effective_scene_break, marks_of, xml_escape, Marks, FLEURON, STARS};
 use super::style::{self, MatterKind, MatterPage};
 use super::styles::{self, Layout};
-use super::{ExportBook, ExportChapter, ExportOptions, ImageData, ImageSource};
+use super::{ornament_extent, ornament_size, ExportBook, ExportChapter, ExportOptions, ImageData, ImageSource};
 use crate::commands::chapters::extract_plain_text;
 use crate::db::{DbError, DbResult};
+use crate::import::ParaFormat;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::Write;
@@ -311,7 +313,28 @@ impl<'a> Builder<'a> {
         } else {
             "Text_20_body"
         };
-        self.p(style, &content);
+        // The book default is for top-level body paragraphs only, as in the editor.
+        let default = if style == "Text_20_body" { self.book.para_default.as_ref() } else { None };
+        let style = self.formatted(style, &style::para_format(n, default));
+        self.p(&style, &content);
+    }
+
+    /// `style` itself, or a shared automatic style on top of it carrying the format's set fields.
+    fn formatted(&mut self, style: &str, f: &ParaFormat) -> String {
+        let pt = |v: f64| format!("{}pt", style::fmt_num(v));
+        let mut ppr = String::new();
+        for (attr, v) in [("text-indent", f.indent_first), ("margin-left", f.indent_left), ("margin-right", f.indent_right), ("margin-top", f.space_before), ("margin-bottom", f.space_after)] {
+            if let Some(v) = v {
+                ppr.push_str(&format!(r#" fo:{attr}="{}""#, pt(v)));
+            }
+        }
+        if let Some(lh) = f.line_height {
+            ppr.push_str(&format!(r#" fo:line-height="{}%""#, (lh * 100.0).round() as i64));
+        }
+        if let Some(a) = f.align.as_deref().and_then(style::align_keyword) {
+            ppr.push_str(&format!(r#" fo:text-align="{a}""#));
+        }
+        if ppr.is_empty() { style.to_string() } else { self.auto_para(style, &ppr, None) }
     }
 
     fn block(&mut self, n: &Value, ctx: Ctx) {
@@ -322,7 +345,8 @@ impl<'a> Builder<'a> {
                 let level = n.pointer("/attrs/level").and_then(Value::as_u64).unwrap_or(2);
                 let lvl = if level >= 3 { 3 } else { 2 };
                 let content = self.inline(Self::children(n));
-                self.body.push_str(&format!(r#"<text:h text:style-name="Heading_20_{lvl}" text:outline-level="{lvl}">{content}</text:h>"#));
+                let style = self.formatted(&format!("Heading_20_{lvl}"), &style::para_format(n, None));
+                self.body.push_str(&format!(r#"<text:h text:style-name="{style}" text:outline-level="{lvl}">{content}</text:h>"#));
             }
             Some("blockquote") => self.blocks(Self::children(n), Ctx { quote: true, ..ctx }),
             Some("letter") => self.blocks(Self::children(n), Ctx { letter: true, ..ctx }),
@@ -339,11 +363,12 @@ impl<'a> Builder<'a> {
                     self.p("Preformatted_20_Text", &x);
                 }
             }
-            Some("horizontalRule") => self.scene_break("default", None),
+            Some("horizontalRule") => self.scene_break("default", None, None),
             Some("sceneBreak") => {
                 let style = n.pointer("/attrs/style").and_then(Value::as_str).unwrap_or("default").to_string();
                 let asset = n.pointer("/attrs/assetId").and_then(Value::as_str).map(str::to_string);
-                self.scene_break(&style, asset.as_deref());
+                let size = n.pointer("/attrs/size");
+                self.scene_break(&style, asset.as_deref(), size);
             }
             Some("image") => self.image(n),
             Some(_) | None => {
@@ -427,13 +452,13 @@ impl<'a> Builder<'a> {
         self.body.push_str("</text:list>");
     }
 
-    fn scene_break(&mut self, style: &str, asset: Option<&str>) {
+    fn scene_break(&mut self, style: &str, asset: Option<&str>, own_size: Option<&Value>) {
         let (s, a) = effective_scene_break(self.book, style, asset);
         if s == "asset" {
             if let Some(id) = a.as_deref() {
                 if let Some(img) = self.images.image(id) {
                     let alt = if img.alt.trim().is_empty() { "Scene break ornament".to_string() } else { img.alt.trim().to_string() };
-                    let frame = self.frame(id, &img, &alt, 1.0, 0.4);
+                    let frame = self.frame(id, &img, &alt, ornament_size(own_size, self.book.scene_break_size), (1.0, 0.4));
                     self.p("SceneBreak", &frame);
                     return;
                 }
@@ -454,7 +479,7 @@ impl<'a> Builder<'a> {
         match img {
             Some(img) => {
                 let alt = if own_alt.is_empty() { img.alt.trim().to_string() } else { own_alt };
-                let frame = self.frame(&id, &img, &alt, self.max_w, self.max_h);
+                let frame = self.frame(&id, &img, &alt, None, (self.max_w, self.max_h));
                 self.p(style, &frame);
             }
             None => {
@@ -470,8 +495,8 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// An as-character picture scaled to fit `max_w` x `max_h` inches, never enlarged. Alt text goes in `svg:desc`.
-    fn frame(&mut self, asset_id: &str, img: &Rc<ImageData>, alt: &str, max_w: f64, max_h: f64) -> String {
+    /// An as-character picture scaled to fit the `fit` box (inches), never enlarged, or sized as a share of the text width when `size` is set. Alt text goes in `svg:desc`.
+    fn frame(&mut self, asset_id: &str, img: &Rc<ImageData>, alt: &str, size: Option<u32>, fit: (f64, f64)) -> String {
         let file = match self.media_name.get(asset_id) {
             Some(f) => f.clone(),
             None => {
@@ -488,8 +513,8 @@ impl<'a> Builder<'a> {
             (Some(w), Some(h)) if w > 0 && h > 0 => (w as f64 / 96.0, h as f64 / 96.0),
             _ => (4.0, 3.0),
         };
-        let scale = (max_w / w).min(max_h / h).min(1.0);
-        let (cw, ch) = ((w * scale).max(0.01), (h * scale).max(0.01));
+        let (ew, eh) = ornament_extent(size, w, h, self.max_w, self.max_h, fit);
+        let (cw, ch) = (ew.max(0.01), eh.max(0.01));
         self.frames += 1;
         let n = self.frames;
         let desc = if alt.trim().is_empty() { String::new() } else { format!("<svg:desc>{}</svg:desc>", xml_escape(alt.trim())) };

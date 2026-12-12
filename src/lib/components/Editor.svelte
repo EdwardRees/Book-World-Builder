@@ -4,7 +4,8 @@
   import StarterKit from '@tiptap/starter-kit';
   import { SmallCaps } from '$lib/editor/extensions/smallCaps';
   import { NodeSelection } from '@tiptap/pm/state';
-  import { SceneBreak } from '$lib/editor/extensions/sceneBreak';
+  import { SceneBreak, effectiveChoice } from '$lib/editor/extensions/sceneBreak';
+  import { cleanSize, ORNAMENT_MIN, ORNAMENT_MAX } from '$lib/ornament';
   import { Image } from '$lib/editor/extensions/image';
   import { Letter } from '$lib/editor/extensions/letter';
   import { TextThreadBlock } from '$lib/editor/extensions/textThread';
@@ -12,10 +13,12 @@
   import { bookStyle } from '$lib/stores/bookStyle.svelte';
   import type { SceneBreakStyle } from '$lib/types';
   import { Indent, moveBlock } from '$lib/editor/extensions/indent';
+  import { ParagraphFormat, stripNullFormat } from '$lib/editor/extensions/paragraphFormat';
   import { ProtectedTypography } from '$lib/editor/extensions/protectedTypography';
   import { BlockHandles } from '$lib/editor/extensions/blockHandles';
   import { Spellcheck, type SpellMenuInfo } from '$lib/editor/extensions/spellcheck';
   import SpellMenu from '$lib/components/SpellMenu.svelte';
+  import ParagraphFormatControl from '$lib/components/ParagraphFormat.svelte';
   import WikiSuggest from '$lib/components/WikiSuggest.svelte';
   import { WikiLink, refreshWikiLinks, type SuggestUi } from '$lib/editor/extensions/wikilink';
   import type { WikiTarget } from '$lib/wiki/suggest';
@@ -49,6 +52,8 @@
   let suggest = $state<SuggestUi | null>(null);
   const listId = `wikilink-${Math.random().toString(36).slice(2, 8)}`;
   let notice = $state<string | null>(null);
+  /** Polite live-region text (ornament resize). */
+  let announcement = $state('');
   let altInput = $state<HTMLInputElement>();
   /** The image or scene break currently selected as a node, for the options bar. */
   const selected = $derived.by(() => {
@@ -59,6 +64,7 @@
     return t === 'image' || t === 'sceneBreak' ? { type: t, attrs: sel.node.attrs as Record<string, unknown> } : null;
   });
   const inThread = $derived.by(() => { void tick; return editor?.isActive('textThread') ?? false; });
+  const liveEditor = () => { void tick; return editor; };
   const active = (name: string, attrs?: object) => {
     void tick; // re-evaluate on every transaction
     return editor?.isActive(name, attrs) ?? false;
@@ -81,9 +87,10 @@
         StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
         ProtectedTypography.configure({ getProtectedTerms: () => dictionary.protectedTerms }),
         SmallCaps,
+        ParagraphFormat,
         // always in the schema (a body must never lose its links when loaded); the `[[` behaviour needs `wikiLinks`
         WikiLink.configure({ enabled: () => !!wikiLinks, getTargets: () => wikiLinks?.targets() ?? [], onSuggest: (ui) => (suggest = ui), listId }),
-        SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl }),
+        SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl, announce: (n) => { announcement = ''; setTimeout(() => { announcement = `Ornament size ${n} percent of text width`; }, 50); } }),
         Image.configure({ resolveSrc: assetUrl, resolveAlt: assetAlt }),
         Letter,
         ...TextThreadBlock,
@@ -104,7 +111,7 @@
       editorProps: {
         attributes: { class: 'prose', 'aria-label': label, spellcheck: 'false' }
       },
-      onUpdate: ({ editor }) => onchange(JSON.stringify(editor.getJSON())),
+      onUpdate: ({ editor }) => onchange(JSON.stringify(stripNullFormat(editor.getJSON()))),
       onTransaction: () => tick++
     });
   });
@@ -158,6 +165,40 @@
 
   function setBreakStyle(style: SceneBreakStyle | 'default') {
     editor?.chain().focus().setSceneBreakStyle({ style, assetId: style === 'asset' ? (selected?.attrs.assetId as string | null) ?? null : null }).run();
+  }
+
+  const sizeRange = `Enter a whole number from ${ORNAMENT_MIN} to ${ORNAMENT_MAX}.`;
+  let ownSizeError = $state<string | null>(null);
+  let defaultSizeError = $state<string | null>(null);
+  /** Whether the selected scene break shows the image ornament (own or inherited), so the size fields apply. */
+  const breakIsImage = $derived(
+    selected?.type === 'sceneBreak' && effectiveChoice(selected.attrs as { style?: string; assetId?: string | null }, bookStyle.sceneBreak).style === 'asset'
+  );
+  const selFrom = $derived.by(() => { void tick; return editor?.state.selection.from ?? -1; });
+  $effect(() => { void selFrom; ownSizeError = null; defaultSizeError = null; });
+  $effect(() => { void bookStyle.sceneBreak.style; void bookStyle.sceneBreak.assetId; defaultSizeError = null; });
+
+  /** A typed size: blank clears (null); a whole number 10 to 100 is valid; anything else is undefined (rejected). */
+  function typedSize(raw: string): number | null | undefined {
+    if (raw.trim() === '') return null;
+    return cleanSize(Number(raw)) ?? undefined;
+  }
+  /** Unparsable text: <input type=number> reports '' for it, which must not be read as "clear". */
+  const unparsable = (el: HTMLInputElement) => el.validity.badInput;
+  function setOwnSize(el: HTMLInputElement) {
+    const n = unparsable(el) ? undefined : typedSize(el.value);
+    // Rejected: show the stored value again, so a rejected number does not linger in the field.
+    if (n === undefined) { ownSizeError = sizeRange; el.value = String(cleanSize(selected?.attrs.size) ?? ''); return; }
+    ownSizeError = null;
+    editor?.chain().focus().setSceneBreakSize(n).run();
+  }
+  async function setDefaultSize(el: HTMLInputElement | null) {
+    const n = el === null ? null : unparsable(el) ? undefined : typedSize(el.value);
+    if (n === undefined) { defaultSizeError = sizeRange; if (el) el.value = String(bookStyle.sceneBreak.size ?? ''); return; }
+    defaultSizeError = null;
+    notice = null;
+    try { await bookStyle.setSceneBreakSize(n); }
+    catch (e) { notice = String(e); }
   }
 
   async function chooseBreakImage(forBookDefault: boolean) {
@@ -226,6 +267,9 @@
     <span class="sep"></span>
     <button onclick={() => { if (editor) { moveBlock(editor, -1); editor.commands.focus(); } }} aria-label="Move block up (Alt+Up)">↑</button>
     <button onclick={() => { if (editor) { moveBlock(editor, 1); editor.commands.focus(); } }} aria-label="Move block down (Alt+Down)">↓</button>
+    <span class="sep"></span>
+    <!-- `editor` is not reactive (set on mount); reading `tick` re-reads it after each transaction -->
+    <ParagraphFormatControl editor={liveEditor()} {tick} defaults={bookStyle.paraDefaults} />
   {/if}
   <span class="hint">Esc, then Tab to leave the editor{compact ? '' : ' · Alt+↑/↓ moves a block, or drag its handle'}{spell && settings.spellcheck ? ' · Ctrl/Cmd+. for spelling' : ''}</span>
 </div>
@@ -261,6 +305,16 @@
     {#if selected.attrs.style === 'asset'}
       <button type="button" onclick={() => chooseBreakImage(false)}>{selected.attrs.assetId ? 'Change image…' : 'Choose image…'}</button>
     {/if}
+    {#if breakIsImage}
+      <label>Size (% of text width)
+        <input type="number" min={ORNAMENT_MIN} max={ORNAMENT_MAX} step="1" value={cleanSize(selected.attrs.size) ?? ''}
+               placeholder={bookStyle.sceneBreak.size === null ? '' : String(bookStyle.sceneBreak.size)}
+               aria-invalid={ownSizeError ? 'true' : undefined} aria-describedby={ownSizeError ? 'sb-own-size-err' : undefined}
+               onchange={(e) => setOwnSize(e.currentTarget)} />
+      </label>
+      <button type="button" onclick={() => { ownSizeError = null; editor?.chain().focus().setSceneBreakSize(null).run(); }}>Use default size</button>
+      {#if ownSizeError}<span class="field-error" id="sb-own-size-err" role="alert">{ownSizeError}</span>{/if}
+    {/if}
     <span class="sep"></span>
     <label>Book default
       <select value={bookStyle.sceneBreak.style} onchange={(e) => setBookDefault(e.currentTarget.value as SceneBreakStyle)}>
@@ -271,11 +325,20 @@
     </label>
     {#if bookStyle.sceneBreak.style === 'asset'}
       <button type="button" onclick={() => chooseBreakImage(true)}>{bookStyle.sceneBreak.assetId ? 'Change default image…' : 'Choose default image…'}</button>
+      <label>Default size (%)
+        <input type="number" min={ORNAMENT_MIN} max={ORNAMENT_MAX} step="1" value={bookStyle.sceneBreak.size ?? ''}
+               aria-invalid={defaultSizeError ? 'true' : undefined} aria-describedby={defaultSizeError ? 'sb-def-size-err' : undefined}
+               onchange={(e) => setDefaultSize(e.currentTarget)} />
+      </label>
+      <button type="button" onclick={() => setDefaultSize(null)}>Standard size</button>
+      {#if defaultSizeError}<span class="field-error" id="sb-def-size-err" role="alert">{defaultSizeError}</span>{/if}
     {/if}
   </div>
 {/if}
 {#if notice}<div class="notice" role="alert">{notice}</div>{/if}
-<div class="editor" class:compact bind:this={el}></div>
+<p class="sr-only" role="status" aria-live="polite">{announcement}</p>
+<!-- the book's paragraph default (CSS variables) applies to chapter text only, not notes or entry bodies -->
+<div class="editor" class:compact bind:this={el} style={compact ? undefined : bookStyle.paraDefaultsCss || undefined}></div>
 <WikiSuggest ui={suggest} />
 {#if menu}
   <SpellMenu info={menu} bookId={manuscript.book?.book_id ?? null} onreplace={replaceWord}
@@ -288,6 +351,7 @@
   .toolbar button:hover { background: var(--hover); }
   .toolbar button.on { background: var(--accent-soft); border-color: var(--accent); }
   .options { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--divider); background: var(--accent-soft); font-size: 0.8rem; }
+  .field-error { color: var(--danger, #b00020); }
   .options label { display: flex; flex-direction: column; gap: 0.15rem; }
   .options input, .options select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.25rem 0.4rem; min-width: 12rem; }
   .options select { min-width: 0; }
@@ -298,8 +362,20 @@
   .editor { flex: 1; overflow: auto; padding: 2rem 2.5rem; }
   .editor :global(.prose) { max-width: 42rem; margin: 0 auto; outline: none; font-family: var(--font-prose); font-size: calc(var(--font-size-base) * 1.1); line-height: var(--line-height); min-height: 60vh; }
   .editor :global(.prose p) { margin: 0 0 0.9em; }
+  /* Body paragraphs take the book's paragraph default when it sets a field (variables from paraDefaultsVars);
+     fallbacks are the look above. A paragraph's own format is an inline style, so it wins. */
+  .editor :global(.prose > p) {
+    margin: var(--para-space-before, 0) var(--para-indent-right, 0) var(--para-space-after, 0.9em) var(--para-indent-left, 0);
+    text-indent: var(--para-indent-first, 0); line-height: var(--para-line-height, inherit); text-align: var(--para-align, start);
+  }
   .editor :global(.scene-break) { text-align: center; margin: 1.5em 0; color: var(--muted); letter-spacing: 0.4em; }
   .editor :global(.scene-break-img) { max-height: 2.5em; max-width: 60%; vertical-align: middle; }
+  /* A sized ornament: width is set inline (percent of the text width); height is capped at a third of the text height. */
+  .editor :global(.scene-break) { position: relative; }
+  .editor :global(.scene-break-handle) { position: absolute; bottom: 0; width: 0.9rem; height: 0.9rem; margin-left: -0.45rem; background: var(--accent, #2563eb); border: 2px solid var(--bg, #fff); border-radius: 2px; cursor: ew-resize; touch-action: none; }
+  .editor :global(.scene-break-handle:focus-visible) { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .editor :global(.scene-break-img.sized) { max-width: 100%; max-height: calc(var(--page-text-h, 100vh) / 3); height: auto; }
   .editor :global(.wf-image) { margin: 1.2em 0; text-align: center; }
   .editor :global(.wf-image img) { max-width: 100%; height: auto; border-radius: 2px; }
   .editor :global(.wf-image img:not([src])) { display: none; }

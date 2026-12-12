@@ -25,11 +25,16 @@ class Manuscript {
   #bdTimer: ReturnType<typeof setTimeout> | null = null;
   #bdPending: { id: string; patch: BreakdownUpdate } | null = null;
 
+  /** False until `init()` has settled (loaded the active book, failed, or found none), so screens do not mistake "still loading" for "no book". */
+  ready = $state(false);
+
   async init() {
     try {
       await this.#enter(await data.getBook());
     } catch (e) {
       this.error = String(e);
+    } finally {
+      this.ready = true;
     }
   }
 
@@ -150,14 +155,29 @@ class Manuscript {
     this.#bdTimer = setTimeout(() => void this.flushBreakdown(), delayMs);
   }
 
-  async flushBreakdown() {
+  /**
+   * Saves a breakdown change now (for the chapters dashboard, where edits target any chapter).
+   * Flushes whatever is pending first, so a different chapter's queued patch is saved, not replaced.
+   * Like `flushBreakdown` it never throws on a rejected save: it sets `error`, resyncs the
+   * current chapter and bumps `breakdownRejected`. Resolves to whether THIS chapter's patch was saved,
+   * so a rejected flush of some other chapter's queued patch is never blamed on `id`.
+   */
+  async commitBreakdown(id: string, patch: BreakdownUpdate): Promise<boolean> {
+    await this.flushBreakdown();
+    this.queueBreakdown(id, patch);
+    return this.flushBreakdown();
+  }
+
+  /** Saves the pending breakdown patch now; resolves to false when it was rejected (it never throws). */
+  async flushBreakdown(): Promise<boolean> {
     if (this.#bdTimer) clearTimeout(this.#bdTimer);
     this.#bdTimer = null;
     const p = this.#bdPending;
-    if (!p) return;
+    if (!p) return true;
     this.#bdPending = null;
     try {
       await data.updateChapterBreakdown(p.id, p.patch);
+      return true;
     } catch (e) {
       this.error = String(e);
       // resync the fields from the database so the UI doesn't show a rejected value
@@ -172,6 +192,7 @@ class Manuscript {
         }
       } catch {}
       this.breakdownRejected++;
+      return false;
     }
   }
 
