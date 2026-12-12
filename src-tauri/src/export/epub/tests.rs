@@ -645,3 +645,45 @@ fn book_default_applies_inline_to_unset_top_level_body_paragraphs_only() {
         assert!(x.contains(needle), "missing {needle} in {x}");
     }
 }
+
+fn epub_break(node: Value, default_size: Option<u32>) -> String {
+    let mut attrs = json!({"style":"asset","assetId":"img1"});
+    for (k, v) in node.as_object().unwrap() {
+        attrs[k] = v.clone();
+    }
+    let c = vec![ch("chapter", Some("1"), "T", doc(vec![json!({"type":"sceneBreak","attrs":attrs})]))];
+    let mut b = book(None);
+    b.scene_break_size = default_size;
+    part(&make(&b, &c), "OEBPS/text/chapter002.xhtml")
+}
+
+#[test]
+fn epub_ornament_without_a_size_is_unchanged() {
+    let want = "<p class=\"break\"><img class=\"ornament\" src=\"../images/image1.png\" alt=\"A map\"/></p>";
+    assert!(epub_break(json!({}), None).contains(want));
+    for bad in [json!("big"), json!(500), json!(12.5)] {
+        assert!(epub_break(json!({"size": bad}), None).contains(want), "{bad}");
+    }
+    assert!(part(&make(&book(None), &[]), "OEBPS/styles/style.css").contains("img.ornament { max-height: 2.5em; }\n"));
+}
+
+#[test]
+fn epub_ornament_size_is_a_percent_width_with_a_proportional_height_cap() {
+    // the fixture picture is square, so the cap (a third of the screen height) is 33.3vh wide
+    let st = |w: u32| format!("style=\"width:{w}%;max-width:33.3vh;max-height:none\"");
+    assert!(epub_break(json!({"size": 20}), None).contains(&st(20)));
+    assert!(epub_break(json!({}), Some(30)).contains(&st(30)), "default applies");
+    assert!(epub_break(json!({"size": 60}), Some(30)).contains(&st(60)), "own beats default");
+    for bad in [json!("big"), json!(500), json!(12.5)] {
+        assert!(epub_break(json!({"size": bad}), Some(30)).contains(&st(30)), "{bad}");
+    }
+}
+
+#[test]
+fn epub_glyph_and_fleuron_breaks_ignore_the_size() {
+    let c = vec![ch("chapter", Some("1"), "T", doc(vec![json!({"type":"sceneBreak","attrs":{"style":"fleuron","size":50}})]))];
+    let mut b = book(None);
+    b.scene_break_size = Some(50);
+    let x = part(&make(&b, &c), "OEBPS/text/chapter002.xhtml");
+    assert!(x.contains("<p class=\"break\">") && !x.contains("<img") && !x.contains("width:"));
+}

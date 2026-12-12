@@ -13,7 +13,7 @@
 use super::docx::{chapter_heading, effective_scene_break, marks_of, xml_escape, Marks, FLEURON, STARS};
 use super::style::{self, MatterKind, MatterPage};
 use super::styles::{self, Layout};
-use super::{ExportBook, ExportChapter, ExportOptions, ImageData, ImageSource};
+use super::{ornament_extent, ornament_size, ExportBook, ExportChapter, ExportOptions, ImageData, ImageSource};
 use crate::commands::chapters::extract_plain_text;
 use crate::db::{DbError, DbResult};
 use crate::import::ParaFormat;
@@ -363,11 +363,12 @@ impl<'a> Builder<'a> {
                     self.p("Preformatted_20_Text", &x);
                 }
             }
-            Some("horizontalRule") => self.scene_break("default", None),
+            Some("horizontalRule") => self.scene_break("default", None, None),
             Some("sceneBreak") => {
                 let style = n.pointer("/attrs/style").and_then(Value::as_str).unwrap_or("default").to_string();
                 let asset = n.pointer("/attrs/assetId").and_then(Value::as_str).map(str::to_string);
-                self.scene_break(&style, asset.as_deref());
+                let size = n.pointer("/attrs/size");
+                self.scene_break(&style, asset.as_deref(), size);
             }
             Some("image") => self.image(n),
             Some(_) | None => {
@@ -451,13 +452,13 @@ impl<'a> Builder<'a> {
         self.body.push_str("</text:list>");
     }
 
-    fn scene_break(&mut self, style: &str, asset: Option<&str>) {
+    fn scene_break(&mut self, style: &str, asset: Option<&str>, own_size: Option<&Value>) {
         let (s, a) = effective_scene_break(self.book, style, asset);
         if s == "asset" {
             if let Some(id) = a.as_deref() {
                 if let Some(img) = self.images.image(id) {
                     let alt = if img.alt.trim().is_empty() { "Scene break ornament".to_string() } else { img.alt.trim().to_string() };
-                    let frame = self.frame(id, &img, &alt, 1.0, 0.4);
+                    let frame = self.frame(id, &img, &alt, ornament_size(own_size, self.book.scene_break_size), (1.0, 0.4));
                     self.p("SceneBreak", &frame);
                     return;
                 }
@@ -478,7 +479,7 @@ impl<'a> Builder<'a> {
         match img {
             Some(img) => {
                 let alt = if own_alt.is_empty() { img.alt.trim().to_string() } else { own_alt };
-                let frame = self.frame(&id, &img, &alt, self.max_w, self.max_h);
+                let frame = self.frame(&id, &img, &alt, None, (self.max_w, self.max_h));
                 self.p(style, &frame);
             }
             None => {
@@ -494,8 +495,8 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// An as-character picture scaled to fit `max_w` x `max_h` inches, never enlarged. Alt text goes in `svg:desc`.
-    fn frame(&mut self, asset_id: &str, img: &Rc<ImageData>, alt: &str, max_w: f64, max_h: f64) -> String {
+    /// An as-character picture scaled to fit the `fit` box (inches), never enlarged, or sized as a share of the text width when `size` is set. Alt text goes in `svg:desc`.
+    fn frame(&mut self, asset_id: &str, img: &Rc<ImageData>, alt: &str, size: Option<u32>, fit: (f64, f64)) -> String {
         let file = match self.media_name.get(asset_id) {
             Some(f) => f.clone(),
             None => {
@@ -512,8 +513,8 @@ impl<'a> Builder<'a> {
             (Some(w), Some(h)) if w > 0 && h > 0 => (w as f64 / 96.0, h as f64 / 96.0),
             _ => (4.0, 3.0),
         };
-        let scale = (max_w / w).min(max_h / h).min(1.0);
-        let (cw, ch) = ((w * scale).max(0.01), (h * scale).max(0.01));
+        let (ew, eh) = ornament_extent(size, w, h, self.max_w, self.max_h, fit);
+        let (cw, ch) = (ew.max(0.01), eh.max(0.01));
         self.frames += 1;
         let n = self.frames;
         let desc = if alt.trim().is_empty() { String::new() } else { format!("<svg:desc>{}</svg:desc>", xml_escape(alt.trim())) };

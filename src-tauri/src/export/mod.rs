@@ -143,6 +143,35 @@ fn parse_doc(s: &str) -> Value {
     serde_json::from_str(s).unwrap_or(Value::Null)
 }
 
+/// The size of an image scene break, a whole percent (10 to 100) of the text width: the break's own `size` attribute when
+/// valid, else the book default, else None (the fixed ornament box). Corrupt own values ("big", 500, 12.5) are ignored.
+pub(super) fn ornament_size(own: Option<&Value>, book_default: Option<u32>) -> Option<u32> {
+    own.and_then(Value::as_u64).filter(|n| (10..=100).contains(n)).map(|n| n as u32).or(book_default)
+}
+
+/// The width and height of an image scene break, in the caller's units (EMU for Word, inches for ODT).
+/// `img_w`/`img_h` are the picture's natural size in those units (only the proportions matter with a size).
+/// No size: the picture fitted into the `fallback` box, never enlarged (the fixed rendering). A size: that percent of
+/// `text_w`, proportions kept, with the height capped at a third of `text_h` (the editor's `ornamentBox`).
+pub(super) fn ornament_extent(size: Option<u32>, img_w: f64, img_h: f64, text_w: f64, text_h: f64, fallback: (f64, f64)) -> (f64, f64) {
+    match size {
+        None => {
+            let scale = (fallback.0 / img_w).min(fallback.1 / img_h).min(1.0);
+            (img_w * scale, img_h * scale)
+        }
+        Some(p) => {
+            let aspect = if img_w > 0.0 && img_h > 0.0 && (img_w / img_h).is_finite() { img_w / img_h } else { 1.0 };
+            let mut w = text_w * p as f64 / 100.0;
+            let mut h = w / aspect;
+            if h > text_h / 3.0 {
+                h = text_h / 3.0;
+                w = h * aspect;
+            }
+            (w, h)
+        }
+    }
+}
+
 /// `scene_break.size` from the book style config, when it is a whole number from 10 to 100.
 fn scene_break_size(sb: Option<&Value>) -> Option<u32> {
     let n = sb?.get("size")?.as_u64()?;

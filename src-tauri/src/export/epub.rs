@@ -7,7 +7,7 @@
 
 use super::docx::xml_escape;
 use super::style::{self, MatterKind, MatterPage, ParagraphStyle, ResolvedStyle, INDENT_EM, PARAGRAPH_GAP_EM};
-use super::{ExportBook, ExportChapter, ImageData, ImageSource};
+use super::{ornament_size, ExportBook, ExportChapter, ImageData, ImageSource};
 use crate::commands::chapters::extract_plain_text;
 use crate::db::{DbError, DbResult};
 use serde::Serialize;
@@ -250,11 +250,12 @@ impl Renderer<'_> {
                 let t: String = children(n).iter().filter_map(|c| c.get("text").and_then(Value::as_str)).collect();
                 out.push_str(&format!("<pre><code>{}</code></pre>", xml_escape(&t.replace("\r\n", "\n").replace('\r', "\n"))));
             }
-            Some("horizontalRule") => self.scene_break("default", None, out),
+            Some("horizontalRule") => self.scene_break("default", None, None, out),
             Some("sceneBreak") => {
                 let style = n.pointer("/attrs/style").and_then(Value::as_str).unwrap_or("default").to_string();
                 let asset = n.pointer("/attrs/assetId").and_then(Value::as_str).map(str::to_string);
-                self.scene_break(&style, asset.as_deref(), out);
+                let size = n.pointer("/attrs/size");
+                self.scene_break(&style, asset.as_deref(), size, out);
             }
             Some("image") => self.image(n, out),
             Some(_) | None => {
@@ -317,14 +318,27 @@ impl Renderer<'_> {
         }
     }
 
-    fn scene_break(&mut self, style: &str, asset: Option<&str>, out: &mut String) {
+    fn scene_break(&mut self, style: &str, asset: Option<&str>, own_size: Option<&Value>, out: &mut String) {
         let (s, a) = self.effective(style, asset);
         if s == "asset" {
             if let Some(id) = a {
                 if let Some(img) = self.images.image(&id) {
                     let alt = if img.alt.trim().is_empty() { "Scene break ornament".to_string() } else { img.alt.trim().to_string() };
                     let file = self.register(&id, &img);
-                    out.push_str(&format!("<p class=\"break\"><img class=\"ornament\" src=\"../images/{file}\" alt=\"{}\"/></p>", xml_escape(&alt)));
+                    // With a size the width is that percent of the text column. The cap on the height is a third of the
+                    // screen/page (33.3vh: an EPUB has no fixed text height), expressed as a max-width of 33.3vh times the
+                    // picture's proportions so the picture never distorts; `max-height: none` lifts the 2.5em default.
+                    let style_attr = match ornament_size(own_size, self.book.scene_break_size) {
+                        Some(p) => {
+                            let aspect = match (img.width, img.height) {
+                                (Some(w), Some(h)) if w > 0 && h > 0 => w as f64 / h as f64,
+                                _ => 1.0,
+                            };
+                            format!(" style=\"width:{p}%;max-width:{:.1}vh;max-height:none\"", 100.0 / 3.0 * aspect)
+                        }
+                        None => String::new(),
+                    };
+                    out.push_str(&format!("<p class=\"break\"><img class=\"ornament\" src=\"../images/{file}\" alt=\"{}\"{style_attr}/></p>", xml_escape(&alt)));
                     return;
                 }
             }

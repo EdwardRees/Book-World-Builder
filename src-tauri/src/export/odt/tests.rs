@@ -745,3 +745,53 @@ fn formatted_headings_and_quotes_survive_an_odt_round_trip() {
     assert_eq!(find("Quoted words.")["attrs"]["align"], "center");
     assert_eq!(find("Justified body.")["attrs"]["align"], "justify");
 }
+
+fn odt_break(node: serde_json::Value, default_size: Option<u32>) -> String {
+    let f = fx();
+    let orn = f.image("orn.png", "");
+    let mut sb = json!({"style":"asset","asset_id":orn});
+    if let Some(s) = default_size {
+        sb["size"] = json!(s);
+    }
+    crate::commands::books::update_book_style(&f.c, &f.book_id, &json!({"scene_break": sb})).unwrap();
+    let mut attrs = json!({"style":"default"});
+    for (k, v) in node.as_object().unwrap() {
+        attrs[k] = v.clone();
+    }
+    f.add("chapter", Some("1"), "B", doc(vec![json!({"type":"sceneBreak","attrs":attrs})]));
+    content(&f.odt(&bare()))
+}
+
+// The fixture picture is 40 x 40 px; the bare layout's text box is 6.5 x 8 in (a third of the height: 2.667 in).
+#[test]
+fn odt_ornament_without_a_size_keeps_the_fixed_box() {
+    let want = r#"svg:width="0.400in" svg:height="0.400in""#;
+    assert!(odt_break(json!({}), None).contains(want));
+    for bad in [json!("big"), json!(500), json!(12.5)] {
+        assert!(odt_break(json!({"size": bad}), None).contains(want), "{bad}");
+    }
+}
+
+#[test]
+fn odt_ornament_size_comes_from_the_node_then_the_book_default() {
+    let sq = |inches: &str| format!(r#"svg:width="{inches}in" svg:height="{inches}in""#);
+    assert!(odt_break(json!({"size": 20}), None).contains(&sq("1.300")));
+    assert!(odt_break(json!({}), Some(30)).contains(&sq("1.950")), "default applies");
+    assert!(odt_break(json!({"size": 20}), Some(30)).contains(&sq("1.300")), "own beats default");
+    for bad in [json!("big"), json!(500), json!(12.5)] {
+        assert!(odt_break(json!({"size": bad}), Some(30)).contains(&sq("1.950")), "{bad}");
+    }
+    assert!(odt_break(json!({"size": 60}), Some(30)).contains(&sq("2.667")), "capped at a third of the text height");
+}
+
+#[test]
+fn odt_glyph_and_fleuron_breaks_ignore_the_size() {
+    let f = fx();
+    f.add("chapter", Some("1"), "B", doc(vec![
+        json!({"type":"sceneBreak","attrs":{"style":"fleuron","size":50}}),
+        json!({"type":"sceneBreak","attrs":{"style":"***","size":50}}),
+    ]));
+    crate::commands::books::update_book_style(&f.c, &f.book_id, &json!({"scene_break":{"style":"fleuron","size":50}})).unwrap();
+    let c = content(&f.odt(&bare()));
+    assert!(!c.contains("<draw:frame"));
+}

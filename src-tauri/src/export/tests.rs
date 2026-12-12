@@ -899,3 +899,112 @@ fn load_book_reads_scene_break_size() {
     update_book_style(&f.c, &f.book_id, &json!({"scene_break":{"style":"fleuron","size":40}})).unwrap();
     assert_eq!(super::load_book(&f.c, &f.book_id, false).unwrap().scene_break_size, Some(40));
 }
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+#[test]
+fn ornament_extent_without_a_size_fits_the_fallback_box_like_before() {
+    // 400 x 400 picture into a 914400 x 365760 box: scaled down to the height, never enlarged
+    let (w, h) = ornament_extent(None, 1_000_000.0, 1_000_000.0, 5_943_600.0, 7_315_200.0, (914_400.0, 365_760.0));
+    assert!(near(w, 365_760.0) && near(h, 365_760.0), "{w} {h}");
+    // a small picture is not enlarged
+    let (w, h) = ornament_extent(None, 100.0, 50.0, 5_943_600.0, 7_315_200.0, (914_400.0, 365_760.0));
+    assert!(near(w, 100.0) && near(h, 50.0));
+}
+
+#[test]
+fn ornament_extent_with_a_size_mirrors_the_editor_box() {
+    let ext = |s: u32, aw: f64, ah: f64| ornament_extent(Some(s), aw, ah, 400.0, 600.0, (1.0, 1.0));
+    let (w, h) = ext(50, 1.0, 1.0);
+    assert!(near(w, 200.0) && near(h, 200.0));
+    let (w, h) = ext(100, 7.0, 7.0); // 400 wide would be 400 tall: capped at a third of 600
+    assert!(near(w, 200.0) && near(h, 200.0));
+    let (w, h) = ext(10, 1.0, 5.0); // tall 1:5
+    assert!(near(w, 40.0) && near(h, 200.0));
+    let (w, h) = ext(50, 1.0, 5.0);
+    assert!(near(w, 40.0) && near(h, 200.0));
+    let (w, h) = ext(100, 5.0, 1.0); // wide 5:1
+    assert!(near(w, 400.0) && near(h, 80.0));
+    let (w, h) = ext(50, 0.0, 0.0); // unknown proportions count as square
+    assert!(near(w, 200.0) && near(h, 200.0));
+    // enlarging is allowed: the size is a share of the text width, not of the picture
+    let (w, _) = ornament_extent(Some(50), 10.0, 10.0, 400.0, 600.0, (1.0, 1.0));
+    assert!(near(w, 200.0));
+}
+
+#[test]
+fn ornament_size_prefers_a_valid_own_size_then_the_book_default() {
+    assert_eq!(ornament_size(Some(&json!(60)), Some(30)), Some(60));
+    assert_eq!(ornament_size(None, Some(30)), Some(30));
+    assert_eq!(ornament_size(Some(&json!(null)), Some(30)), Some(30));
+    for bad in [json!("big"), json!(500), json!(12.5), json!(0), json!(9), json!(-20)] {
+        assert_eq!(ornament_size(Some(&bad), Some(30)), Some(30), "{bad}");
+        assert_eq!(ornament_size(Some(&bad), None), None, "{bad}");
+    }
+    assert_eq!(ornament_size(Some(&json!(10)), None), Some(10));
+    assert_eq!(ornament_size(Some(&json!(100)), None), Some(100));
+}
+
+/// The first `cx` of a `wp:extent` in word/document.xml.
+fn docx_cx(d: &str) -> i64 {
+    let at = d.find("<wp:extent cx=\"").expect("a drawing") + "<wp:extent cx=\"".len();
+    d[at..].split('"').next().unwrap().parse().unwrap()
+}
+
+/// A book whose only content is one scene break with the given node attrs, exported with an optional book default.
+fn docx_break(node: Value, default_size: Option<u32>) -> String {
+    let f = fx();
+    let orn = f.image("orn.png", "");
+    let mut sb = json!({"style":"asset","asset_id":orn});
+    if let Some(s) = default_size {
+        sb["size"] = json!(s);
+    }
+    update_book_style(&f.c, &f.book_id, &json!({"scene_break": sb})).unwrap();
+    let mut attrs = json!({"style":"default"});
+    for (k, v) in node.as_object().unwrap() {
+        attrs[k] = v.clone();
+    }
+    f.add("chapter", Some("1"), "B", doc(vec![json!({"type":"sceneBreak","attrs":attrs})]));
+    part(&f.export(&bare()), "word/document.xml").unwrap()
+}
+
+// The fixture picture is 40 x 40 px; the bare layout's text box is 5 943 600 x 7 315 200 EMU (a third of it: 2 438 400).
+#[test]
+fn docx_ornament_without_a_size_keeps_the_fixed_box() {
+    let d = docx_break(json!({}), None);
+    assert!(d.contains(r#"<wp:extent cx="365760" cy="365760"/>"#), "{d}");
+    // a corrupt own size and no default behave the same
+    for bad in [json!("big"), json!(500), json!(12.5)] {
+        assert!(docx_break(json!({"size": bad}), None).contains(r#"<wp:extent cx="365760" cy="365760"/>"#));
+    }
+}
+
+#[test]
+fn docx_ornament_size_comes_from_the_node_then_the_book_default() {
+    let w = |pct: i64| 5_943_600 * pct / 100;
+    assert_eq!(docx_cx(&docx_break(json!({"size": 20}), None)), w(20));
+    assert_eq!(docx_cx(&docx_break(json!({}), Some(30))), w(30), "default applies");
+    assert_eq!(docx_cx(&docx_break(json!({"size": 20}), Some(30))), w(20), "own beats default");
+    for bad in [json!("big"), json!(500), json!(12.5)] {
+        assert_eq!(docx_cx(&docx_break(json!({"size": bad}), Some(30))), w(30), "corrupt own falls to the default: {bad}");
+    }
+    // a big size is capped at a third of the text height, aspect kept
+    let d = docx_break(json!({"size": 60}), Some(30));
+    assert!(d.contains(r#"<wp:extent cx="2438400" cy="2438400"/>"#), "{d}");
+}
+
+#[test]
+fn docx_glyph_and_fleuron_breaks_ignore_the_size() {
+    let f = fx();
+    f.add("chapter", Some("1"), "B", doc(vec![
+        json!({"type":"sceneBreak","attrs":{"style":"fleuron","size":50}}),
+        json!({"type":"sceneBreak","attrs":{"style":"***","size":50}}),
+    ]));
+    update_book_style(&f.c, &f.book_id, &json!({"scene_break":{"style":"fleuron","size":50}})).unwrap();
+    let d = part(&f.export(&bare()), "word/document.xml").unwrap();
+    assert!(!d.contains("<w:drawing>"));
+    assert_eq!(d.matches("❦").count(), 1);
+    assert_eq!(d.matches("* * *").count(), 1, "an own *** style is not flipped by the book default");
+}

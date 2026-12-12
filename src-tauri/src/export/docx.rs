@@ -6,7 +6,7 @@
 use super::style::{self, MatterKind, MatterPage};
 use crate::import::ParaFormat;
 use super::styles::{self, Layout};
-use super::{ExportBook, ExportChapter, ExportOptions, ImageData, ImageSource};
+use super::{ornament_extent, ornament_size, ExportBook, ExportChapter, ExportOptions, ImageData, ImageSource};
 use crate::commands::chapters::extract_plain_text;
 use crate::db::{DbError, DbResult};
 use serde_json::Value;
@@ -311,11 +311,12 @@ impl<'a> Builder<'a> {
                     self.body.push_str(&para(PPr { style: Some("CodeBlock"), ..Default::default() }, &run(line, Marks::default())));
                 }
             }
-            Some("horizontalRule") => self.scene_break("default", None),
+            Some("horizontalRule") => self.scene_break("default", None, None),
             Some("sceneBreak") => {
                 let style = n.pointer("/attrs/style").and_then(Value::as_str).unwrap_or("default").to_string();
                 let asset = n.pointer("/attrs/assetId").and_then(Value::as_str).map(str::to_string);
-                self.scene_break(&style, asset.as_deref());
+                let size = n.pointer("/attrs/size");
+                self.scene_break(&style, asset.as_deref(), size);
             }
             Some("image") => self.image(n),
             Some(_) | None => {
@@ -376,13 +377,13 @@ impl<'a> Builder<'a> {
         effective_scene_break(self.book, style, asset)
     }
 
-    fn scene_break(&mut self, style: &str, asset: Option<&str>) {
+    fn scene_break(&mut self, style: &str, asset: Option<&str>, own_size: Option<&Value>) {
         let (s, a) = self.effective(style, asset);
         let choice = Choice { style: &s, asset_id: a.as_deref() };
         if choice.style == "asset" {
             if let Some(img) = choice.asset_id.and_then(|id| self.images.image(id)) {
                 let alt = if img.alt.trim().is_empty() { "Scene break ornament".to_string() } else { img.alt.trim().to_string() };
-                let drawing = self.drawing(choice.asset_id.unwrap(), &img, &alt, 914_400, 365_760);
+                let drawing = self.drawing(choice.asset_id.unwrap(), &img, &alt, ornament_size(own_size, self.book.scene_break_size), (914_400.0, 365_760.0));
                 self.body.push_str(&para(PPr { style: Some("SceneBreak"), jc: Some("center"), ..Default::default() }, &format!("<w:r>{drawing}</w:r>")));
                 return;
             }
@@ -400,7 +401,7 @@ impl<'a> Builder<'a> {
         match img {
             Some(img) => {
                 let alt = if own_alt.is_empty() { img.alt.trim().to_string() } else { own_alt };
-                let drawing = self.drawing(&id, &img, &alt, self.max_img_w, self.max_img_h);
+                let drawing = self.drawing(&id, &img, &alt, None, (self.max_img_w as f64, self.max_img_h as f64));
                 self.body.push_str(&para(
                     PPr { style: Some("BodyText"), jc: Some("center"), keep_next: !caption.is_empty(), ..Default::default() },
                     &format!("<w:r>{drawing}</w:r>"),
@@ -418,7 +419,8 @@ impl<'a> Builder<'a> {
     }
 
     /// An inline picture scaled to fit `max_w` x `max_h` (EMU), never enlarged.
-    fn drawing(&mut self, asset_id: &str, img: &Rc<ImageData>, alt: &str, max_w: i64, max_h: i64) -> String {
+    /// `size` is only set for scene-break ornaments; `fit` is the box the picture is fitted into when there is no size.
+    fn drawing(&mut self, asset_id: &str, img: &Rc<ImageData>, alt: &str, size: Option<u32>, fit: (f64, f64)) -> String {
         let (rid, file) = match self.media_rel.get(asset_id) {
             Some(r) => r.clone(),
             None => {
@@ -437,8 +439,8 @@ impl<'a> Builder<'a> {
             (Some(w), Some(h)) if w > 0 && h > 0 => (w as i64 * EMU_PER_PX, h as i64 * EMU_PER_PX),
             _ => (4 * 914_400, 3 * 914_400),
         };
-        let scale = (max_w as f64 / w as f64).min(max_h as f64 / h as f64).min(1.0);
-        let (cx, cy) = (((w as f64 * scale) as i64).max(1), ((h as f64 * scale) as i64).max(1));
+        let (ew, eh) = ornament_extent(size, w as f64, h as f64, self.max_img_w as f64, self.max_img_h as f64, fit);
+        let (cx, cy) = ((ew as i64).max(1), (eh as i64).max(1));
         self.next_docpr += 1;
         let id = self.next_docpr;
         let descr = xml_escape(alt);
