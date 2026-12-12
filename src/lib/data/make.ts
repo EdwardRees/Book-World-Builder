@@ -59,6 +59,7 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     updateChapterMeta: (id, meta) => invoke('update_chapter_meta_cmd', { id, meta }),
     updateChapterBreakdown: (id, update) => invoke('update_chapter_breakdown_cmd', { id, update }),
     saveChapterContent: (id, content) => invoke('save_chapter_content_cmd', { id, content }),
+    replaceInChapters: (bookId, edits) => invoke('replace_in_chapters_cmd', { bookId, edits }),
     reorderChapters: (bookId, orderedIds) => invoke('reorder_chapters_cmd', { bookId, orderedIds }),
     deleteChapter: (id) => invoke('delete_chapter_cmd', { id }),
     createManualRevision: (id) => invoke('create_manual_revision_cmd', { id }),

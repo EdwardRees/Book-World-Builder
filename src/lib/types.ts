@@ -63,6 +63,8 @@ export interface BreakdownUpdate {
   notes?: string;
 }
 
+export interface ReplaceEdit { chapter_id: string; content: string; expected_updated_at: string }
+export interface ReplaceResult { chapter_id: string; word_count: number; updated_at: string }
 export interface SaveResult { word_count: number; updated_at: string; revision_created: boolean }
 export interface Revision { id: string; word_count: number; reason: string; created_at: string }
 export interface ChapterMeta {

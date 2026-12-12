@@ -17,7 +17,7 @@ import type {
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
   AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
-  Asset, AssetUsage, ThemeList, UserTheme, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, LegacyFound, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterOverview, ChapterSummary, ImportChapterInput, ImportPreview, ParaFormat, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, UserTheme, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, LegacyFound, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterOverview, ChapterSummary, ImportChapterInput, ImportPreview, ParaFormat, ReplaceEdit, ReplaceResult, Revision, SaveResult
 } from '$lib/types';
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -64,6 +64,8 @@ export interface DataAdapter {
   /** POV must be a character and location a place in the book's world; rejects otherwise. */
   updateChapterBreakdown(id: string, update: BreakdownUpdate): Promise<Chapter>;
   saveChapterContent(id: string, contentJson: string): Promise<SaveResult>;
+  /** Whole-book replace: every edit applies or none does (each chapter must still have its `expected_updated_at`); each changed chapter is snapshotted first. */
+  replaceInChapters(bookId: string, edits: ReplaceEdit[]): Promise<ReplaceResult[]>;
   reorderChapters(bookId: string, orderedIds: string[]): Promise<ChapterSummary[]>;
   deleteChapter(id: string): Promise<ChapterSummary[]>;
   createManualRevision(id: string): Promise<void>;

@@ -418,6 +418,64 @@ pub fn save_chapter_content(
     Ok(SaveResult { word_count: words, updated_at: ts, revision_created })
 }
 
+#[derive(Debug, Deserialize, Clone)]
+pub struct ReplaceEdit {
+    pub chapter_id: String,
+    pub content: String,
+    pub expected_updated_at: String,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct ReplaceResult {
+    pub chapter_id: String,
+    pub word_count: i64,
+    pub updated_at: String,
+}
+
+/// Whole-book replace: applies every edit in one transaction or none. Each chapter must belong to `book_id` and
+/// still have the `updated_at` the caller saw; the previous content is snapshotted as a 'manual' revision.
+/// An edit whose content equals the stored content changes nothing.
+pub fn replace_in_chapters(conn: &Connection, book_id: &str, edits: &[ReplaceEdit]) -> DbResult<Vec<ReplaceResult>> {
+    let tx = conn.unchecked_transaction()?;
+    let mut out = Vec::with_capacity(edits.len());
+    for e in edits {
+        let doc: Value = serde_json::from_str(&e.content)?;
+        if doc.get("type").and_then(Value::as_str) != Some("doc") {
+            return Err(DbError::Invalid("content must be a TipTap 'doc' node".into()));
+        }
+        let (ch_book, prev_content, prev_words, prev_updated): (String, String, i64, String) = tx
+            .query_row(
+                "SELECT book_id, content, word_count, updated_at FROM chapters WHERE id = ?1",
+                [&e.chapter_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?
+            .ok_or_else(|| DbError::NotFound(format!("chapter {}", e.chapter_id)))?;
+        if ch_book != book_id {
+            return Err(DbError::Invalid(format!("chapter {} is not in this book", e.chapter_id)));
+        }
+        if prev_updated != e.expected_updated_at {
+            return Err(DbError::Invalid(format!("chapter {} changed since it was searched; search again", e.chapter_id)));
+        }
+        if prev_content == e.content {
+            out.push(ReplaceResult { chapter_id: e.chapter_id.clone(), word_count: prev_words, updated_at: prev_updated });
+            continue;
+        }
+        let plain = extract_plain_text(&doc);
+        let words = count_words(&plain);
+        insert_revision(&tx, &e.chapter_id, &prev_content, prev_words, "manual")?;
+        let ts = now();
+        tx.execute(
+            "UPDATE chapters SET content=?1, plain_text=?2, word_count=?3, updated_at=?4 WHERE id=?5",
+            params![e.content, plain, words, ts, e.chapter_id],
+        )?;
+        crate::mentions::rescan_chapter(&tx, &e.chapter_id)?;
+        out.push(ReplaceResult { chapter_id: e.chapter_id.clone(), word_count: words, updated_at: ts });
+    }
+    tx.commit()?;
+    Ok(out)
+}
+
 fn insert_revision(conn: &Connection, chapter_id: &str, content: &str, words: i64, reason: &str) -> DbResult<()> {
     conn.execute(
         "INSERT INTO chapter_revisions (id, chapter_id, content, word_count, reason, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
@@ -508,6 +566,107 @@ mod tests {
         let conn = open_in_memory().unwrap();
         let book = ensure_default_book(&conn).unwrap();
         (conn, book)
+    }
+
+    // ---- replace_in_chapters ----
+
+    fn edit(ch: &Chapter, content: String) -> ReplaceEdit {
+        ReplaceEdit { chapter_id: ch.summary.id.clone(), content, expected_updated_at: ch.updated_at.clone() }
+    }
+
+    fn two_chapters(conn: &Connection, b: &BookInfo) -> (Chapter, Chapter) {
+        let a = create_chapter(conn, &b.book_id, "chapter", None, "A", None).unwrap();
+        let c = create_chapter(conn, &b.book_id, "chapter", None, "B", None).unwrap();
+        save_chapter_content(conn, &a.id, &doc(&["alpha old"]), 300).unwrap();
+        save_chapter_content(conn, &c.id, &doc(&["beta old"]), 300).unwrap();
+        (get_chapter(conn, &a.id).unwrap(), get_chapter(conn, &c.id).unwrap())
+    }
+
+    #[test]
+    fn replace_in_chapters_replaces_in_one_transaction_and_snapshots() {
+        let (conn, b) = setup();
+        let (a, c) = two_chapters(&conn, &b);
+        let (na, nc) = (doc(&["alpha new"]), doc(&["beta new now"]));
+        let out = replace_in_chapters(&conn, &b.book_id, &[edit(&a, na.clone()), edit(&c, nc.clone())]).unwrap();
+        assert_eq!(out.len(), 2);
+        for (ch, new, res) in [(&a, &na, &out[0]), (&c, &nc, &out[1])] {
+            let id = &ch.summary.id;
+            assert_eq!(&res.chapter_id, id);
+            let (content, ts): (String, String) =
+                conn.query_row("SELECT content, updated_at FROM chapters WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            assert_eq!(&content, new);
+            assert_eq!(ts, res.updated_at);
+            let revs = list_revisions(&conn, id).unwrap();
+            assert_eq!(revs.len(), 1);
+            assert_eq!(revs[0].reason, "manual");
+            let old: String = conn.query_row("SELECT content FROM chapter_revisions WHERE id=?1", [&revs[0].id], |r| r.get(0)).unwrap();
+            assert_eq!(old, ch.content);
+        }
+    }
+
+    #[test]
+    fn replace_in_chapters_rejects_the_whole_batch_on_a_stale_updated_at() {
+        let (conn, b) = setup();
+        let (a, c) = two_chapters(&conn, &b);
+        let mut bad = edit(&c, doc(&["x"]));
+        bad.expected_updated_at = "1999-01-01T00:00:00Z".into();
+        let r = replace_in_chapters(&conn, &b.book_id, &[edit(&a, doc(&["changed"])), bad]);
+        assert!(matches!(r, Err(DbError::Invalid(_))), "{r:?}");
+        let after = get_chapter(&conn, &a.summary.id).unwrap();
+        assert_eq!(after.content, a.content);
+        assert_eq!(after.updated_at, a.updated_at);
+        assert!(list_revisions(&conn, &a.summary.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn replace_in_chapters_rejects_a_chapter_of_another_book() {
+        let (conn, b) = setup();
+        let (a, _) = two_chapters(&conn, &b);
+        let b2 = crate::commands::books::create_book(&conn, &b.world_id, "Other", None, None).unwrap();
+        let foreign = create_chapter(&conn, &b2.book_id, "chapter", None, "F", None).unwrap();
+        save_chapter_content(&conn, &foreign.id, &doc(&["foreign"]), 300).unwrap();
+        let foreign = get_chapter(&conn, &foreign.id).unwrap();
+        let r = replace_in_chapters(&conn, &b.book_id, &[edit(&a, doc(&["changed"])), edit(&foreign, doc(&["hijack"]))]);
+        assert!(r.is_err());
+        assert_eq!(get_chapter(&conn, &a.summary.id).unwrap().content, a.content);
+        assert_eq!(get_chapter(&conn, &foreign.summary.id).unwrap().content, foreign.content);
+        assert!(list_revisions(&conn, &a.summary.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn replace_in_chapters_rejects_content_that_is_not_a_doc() {
+        let (conn, b) = setup();
+        let (a, _) = two_chapters(&conn, &b);
+        assert!(replace_in_chapters(&conn, &b.book_id, &[edit(&a, "not json".into())]).is_err());
+        assert!(replace_in_chapters(&conn, &b.book_id, &[edit(&a, "{\"type\":\"paragraph\"}".into())]).is_err());
+        assert_eq!(get_chapter(&conn, &a.summary.id).unwrap().content, a.content);
+    }
+
+    #[test]
+    fn replace_in_chapters_with_identical_content_creates_no_revision() {
+        let (conn, b) = setup();
+        let (a, _) = two_chapters(&conn, &b);
+        let out = replace_in_chapters(&conn, &b.book_id, &[edit(&a, a.content.clone())]).unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].updated_at, a.updated_at);
+        assert!(list_revisions(&conn, &a.summary.id).unwrap().is_empty());
+        assert_eq!(get_chapter(&conn, &a.summary.id).unwrap().updated_at, a.updated_at);
+    }
+
+    #[test]
+    fn replace_in_chapters_recomputes_derived_fields_and_mentions() {
+        let (conn, b) = setup();
+        let (a, _) = two_chapters(&conn, &b);
+        let mira = crate::commands::entries::create_entry(&conn, &b.world_id, "character", "Mira").unwrap().summary.id;
+        let out = replace_in_chapters(&conn, &b.book_id, &[edit(&a, doc(&["Mira walked home alone"]))]).unwrap();
+        assert_eq!(out[0].word_count, 4);
+        let (plain, words): (String, i64) =
+            conn.query_row("SELECT plain_text, word_count FROM chapters WHERE id=?1", [&a.summary.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((plain.as_str(), words), ("Mira walked home alone", 4));
+        let n: i64 = conn
+            .query_row("SELECT mention_count FROM mentions WHERE chapter_id=?1 AND entry_id=?2", [&a.summary.id, &mira], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
     }
 
     #[test]

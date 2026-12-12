@@ -154,6 +154,10 @@ pub fn save_chapter_content_cmd(db: State<Db>, id: String, content: String) -> D
     db.with(|c| save_chapter_content(c, &id, &content, AUTO_REVISION_INTERVAL_SECS))
 }
 
+pub fn replace_in_chapters_cmd(db: State<Db>, book_id: String, edits: Vec<ReplaceEdit>) -> DbResult<Vec<ReplaceResult>> {
+    db.with(|c| replace_in_chapters(c, &book_id, &edits))
+}
+
 pub fn reorder_chapters_cmd(db: State<Db>, book_id: String, ordered_ids: Vec<String>) -> DbResult<Vec<ChapterSummary>> {
     db.with(|c| reorder_chapters(c, &book_id, &ordered_ids))
 }

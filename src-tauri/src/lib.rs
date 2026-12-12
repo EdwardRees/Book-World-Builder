@@ -74,6 +74,7 @@ pub fn run() {
             update_chapter_meta_cmd,
             update_chapter_breakdown_cmd,
             save_chapter_content_cmd,
+            replace_in_chapters_cmd,
             reorder_chapters_cmd,
             delete_chapter_cmd,
             create_manual_revision_cmd,

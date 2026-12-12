@@ -196,6 +196,22 @@ mod tests {
     }
 
     #[test]
+    fn replace_in_chapters_dispatches_with_camel_case_args_and_snake_case_edits() {
+        let c = ctx();
+        let (_, book) = ids(&c);
+        let ch = add_chapter(&c, &book, "R", "old words");
+        let cur = dispatch(&c, "get_chapter_cmd", &json!({ "id": ch })).unwrap();
+        let doc = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "new words here" }] }] });
+        let r = dispatch(&c, "replace_in_chapters_cmd", &json!({ "bookId": book, "edits": [
+            { "chapter_id": ch, "content": doc.to_string(), "expected_updated_at": cur["updated_at"] } ] })).unwrap();
+        assert_eq!(r[0]["chapter_id"], json!(ch));
+        assert_eq!(r[0]["word_count"], 3);
+        let stale = dispatch(&c, "replace_in_chapters_cmd", &json!({ "bookId": book, "edits": [
+            { "chapter_id": ch, "content": doc.to_string(), "expected_updated_at": "nope" } ] }));
+        assert!(stale.is_err());
+    }
+
+    #[test]
     fn images_are_stored_in_the_database_displayed_exported_and_deleted() {
         let c = ctx();
         let (world, book) = ids(&c);
