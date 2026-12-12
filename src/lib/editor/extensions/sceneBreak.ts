@@ -1,5 +1,6 @@
 import { Node, mergeAttributes } from '@tiptap/core';
-import { cleanSize, effectiveSize } from '$lib/ornament';
+import { cleanSize, effectiveSize, ORNAMENT_MAX, ORNAMENT_MIN } from '$lib/ornament';
+import { createOrnamentDrag, ornamentKey } from '$lib/ornamentResize';
 
 export type SceneBreakKind = '***' | 'fleuron' | 'asset';
 /** A node's `style` is one of the kinds, or 'default' to follow the book's default. */
@@ -23,6 +24,8 @@ export interface SceneBreakOptions {
   /** The book-level default (book_styles.config). */
   getDefault: () => SceneBreakChoice;
   resolveSrc: (assetId: string) => Promise<string>;
+  /** Called with the new size after a committed resize (a live-region announcement). */
+  announce: (size: number) => void;
 }
 
 export const FLEURON = '❦';
@@ -50,7 +53,8 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
   addOptions() {
     return {
       getDefault: () => ({ style: '***', assetId: null }),
-      resolveSrc: () => Promise.reject(new Error('no image resolver configured'))
+      resolveSrc: () => Promise.reject(new Error('no image resolver configured')),
+      announce: () => {}
     };
   },
   addStorage() {
@@ -89,9 +93,9 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
     return ['div', mergeAttributes(HTMLAttributes, { 'data-scene-break': '', class: 'scene-break', role: 'separator' }), glyph];
   },
   addNodeView() {
-    const { getDefault, resolveSrc } = this.options;
+    const { getDefault, resolveSrc, announce } = this.options;
     const views = this.storage.views;
-    return ({ node }) => {
+    return ({ node, editor, getPos }) => {
       let current = node;
       const dom = document.createElement('div');
       dom.className = 'scene-break';
@@ -103,14 +107,84 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
         const s = document.createElement('span');
         s.setAttribute('aria-hidden', 'true');
         s.textContent = glyph;
-        dom.replaceChildren(s);
+        put(s);
       };
+      // The resize handle: only while the node is selected and shows an image. It is part of the node's content, so
+      // every re-render goes through `put`.
+      let selected = false;
+      const handle = document.createElement('div');
+      handle.className = 'scene-break-handle';
+      handle.setAttribute('role', 'slider');
+      handle.tabIndex = 0;
+      handle.setAttribute('aria-label', 'Ornament size, percent of text width');
+      handle.setAttribute('aria-valuemin', String(ORNAMENT_MIN));
+      handle.setAttribute('aria-valuemax', String(ORNAMENT_MAX));
+      const image = () => dom.querySelector('img');
+      const put = (...nodes: HTMLElement[]) => {
+        dom.replaceChildren(...nodes);
+        if (selected && nodes[0] instanceof HTMLImageElement) { dom.append(handle); syncHandle(); }
+      };
+      /** The size now: the effective one, else (the standard size) the rendered picture over the text column, 10 to 100. */
+      const currentSize = (): number | null => {
+        const n = effectiveSize(current.attrs.size, getDefault().size);
+        if (n !== null) return n;
+        const img = image();
+        const w = dom.clientWidth;
+        return img && w > 0 && img.offsetWidth > 0 ? Math.min(ORNAMENT_MAX, Math.max(ORNAMENT_MIN, Math.round((img.offsetWidth / w) * 100))) : null;
+      };
+      const syncHandle = (live?: number) => {
+        const n = live ?? currentSize();
+        if (n === null) handle.removeAttribute('aria-valuenow'); else handle.setAttribute('aria-valuenow', String(n));
+        handle.style.left = `calc(50% + ${(n ?? 100) / 2}%)`;
+      };
+      const preview = (n: number) => {
+        const img = image();
+        if (img) { img.classList.add('sized'); img.style.width = `${n}%`; }
+        syncHandle(n);
+      };
+      /** One transaction: one undo step. */
+      const commit = (n: number) => {
+        const pos = getPos();
+        if (typeof pos !== 'number') return;
+        if (cleanSize(current.attrs.size) !== n) {
+          editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, size: n }));
+        } else render(); // a drag that ended where it began: drop the preview
+        announce(n);
+      };
+      const drag = createOrnamentDrag({
+        size: () => currentSize() ?? 50,
+        textWidth: () => dom.clientWidth,
+        set: (n, c) => (c ? commit(n) : preview(n))
+      });
+      const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape' && drag.active()) { e.preventDefault(); e.stopPropagation(); drag.cancel(); document.removeEventListener('keydown', onEsc, true); } };
+      handle.addEventListener('pointerdown', (e) => { drag.down(e); if (drag.active()) document.addEventListener('keydown', onEsc, true); });
+      handle.addEventListener('pointermove', (e) => drag.move(e));
+      const end = (e: PointerEvent) => { drag.up(e); document.removeEventListener('keydown', onEsc, true); };
+      handle.addEventListener('pointerup', end);
+      handle.addEventListener('pointercancel', () => { drag.cancel(); document.removeEventListener('keydown', onEsc, true); });
+      handle.addEventListener('keydown', (e) => {
+        const n = ornamentKey(e.key, e.shiftKey, currentSize() ?? 50);
+        if (n === null) return;
+        e.preventDefault();
+        commit(n);
+        // the node view is updated by the transaction; keep keyboard focus on the handle
+        handle.focus();
+      });
       const render = () => {
         const def = getDefault();
         const c = effectiveChoice(current.attrs, def);
         const size = effectiveSize(current.attrs.size, def.size);
         dom.dataset.style = c.style;
         const mine = ++seq;
+        const shown = image();
+        if (c.style === 'asset' && c.assetId && shown && dom.dataset.asset === c.assetId) {
+          // Same picture: only the size can have changed. Keeping the element keeps focus on the handle.
+          if (size !== null) { shown.classList.add('sized'); shown.style.width = `${size}%`; }
+          else { shown.classList.remove('sized'); shown.style.removeProperty('width'); if (!shown.getAttribute('style')) shown.removeAttribute('style'); }
+          if (selected) syncHandle();
+          return;
+        }
+        delete dom.dataset.asset;
         if (c.style === 'asset' && c.assetId) {
           text('* * *'); // shown until (or instead of, on failure) the ornament loads
           resolveSrc(c.assetId).then((src) => {
@@ -125,7 +199,8 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
               img.style.width = `${size}%`;
             }
             img.src = src;
-            dom.replaceChildren(img);
+            dom.dataset.asset = c.assetId!;
+            put(img);
           }, () => {});
         } else {
           text(c.style === 'fleuron' ? FLEURON : '* * *');
@@ -141,6 +216,9 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
           render();
           return true;
         },
+        selectNode() { selected = true; dom.classList.add('ProseMirror-selectednode'); if (image()) { dom.append(handle); syncHandle(); } },
+        deselectNode() { selected = false; dom.classList.remove('ProseMirror-selectednode'); handle.remove(); },
+        stopEvent: (e) => e.target instanceof globalThis.Node && handle.contains(e.target),
         destroy() { views.delete(render); },
         ignoreMutation: () => true
       };

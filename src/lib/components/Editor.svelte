@@ -52,6 +52,8 @@
   let suggest = $state<SuggestUi | null>(null);
   const listId = `wikilink-${Math.random().toString(36).slice(2, 8)}`;
   let notice = $state<string | null>(null);
+  /** Polite live-region text (ornament resize). */
+  let announcement = $state('');
   let altInput = $state<HTMLInputElement>();
   /** The image or scene break currently selected as a node, for the options bar. */
   const selected = $derived.by(() => {
@@ -88,7 +90,7 @@
         ParagraphFormat,
         // always in the schema (a body must never lose its links when loaded); the `[[` behaviour needs `wikiLinks`
         WikiLink.configure({ enabled: () => !!wikiLinks, getTargets: () => wikiLinks?.targets() ?? [], onSuggest: (ui) => (suggest = ui), listId }),
-        SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl }),
+        SceneBreak.configure({ getDefault: () => bookStyle.sceneBreak, resolveSrc: assetUrl, announce: (n) => { announcement = `Ornament size ${n} percent of text width`; } }),
         Image.configure({ resolveSrc: assetUrl, resolveAlt: assetAlt }),
         Letter,
         ...TextThreadBlock,
@@ -330,6 +332,7 @@
   </div>
 {/if}
 {#if notice}<div class="notice" role="alert">{notice}</div>{/if}
+<p class="sr-only" role="status" aria-live="polite">{announcement}</p>
 <!-- the book's paragraph default (CSS variables) applies to chapter text only, not notes or entry bodies -->
 <div class="editor" class:compact bind:this={el} style={compact ? undefined : bookStyle.paraDefaultsCss || undefined}></div>
 <WikiSuggest ui={suggest} />
@@ -364,6 +367,10 @@
   .editor :global(.scene-break) { text-align: center; margin: 1.5em 0; color: var(--muted); letter-spacing: 0.4em; }
   .editor :global(.scene-break-img) { max-height: 2.5em; max-width: 60%; vertical-align: middle; }
   /* A sized ornament: width is set inline (percent of the text width); height is capped at a third of the text height. */
+  .editor :global(.scene-break) { position: relative; }
+  .editor :global(.scene-break-handle) { position: absolute; bottom: 0; width: 0.9rem; height: 0.9rem; margin-left: -0.45rem; background: var(--accent, #2563eb); border: 2px solid var(--bg, #fff); border-radius: 2px; cursor: ew-resize; touch-action: none; }
+  .editor :global(.scene-break-handle:focus-visible) { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .editor :global(.scene-break-img.sized) { max-width: 100%; max-height: calc(var(--page-text-h, 100vh) / 3); height: auto; object-fit: contain; }
   .editor :global(.wf-image) { margin: 1.2em 0; text-align: center; }
   .editor :global(.wf-image img) { max-width: 100%; height: auto; border-radius: 2px; }

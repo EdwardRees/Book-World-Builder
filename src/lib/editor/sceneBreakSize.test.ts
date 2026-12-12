@@ -95,3 +95,67 @@ describe('setSceneBreakSize command', () => {
     expect(size(ed)).toBeNull();
   });
 });
+
+describe('ornament drag handle', () => {
+  function select(ed: Editor) {
+    let pos = -1;
+    ed.state.doc.descendants((n, p) => { if (n.type.name === 'sceneBreak') pos = p; });
+    ed.view.dispatch(ed.state.tr.setSelection(NodeSelection.create(ed.state.doc, pos)));
+  }
+  const size = (ed: Editor) => ed.getJSON().content!.find((n) => n.type === 'sceneBreak')!.attrs!.size;
+  const handle = (ed: Editor) => ed.view.dom.querySelector('.scene-break-handle') as HTMLElement | null;
+  const key = (el: HTMLElement, k: string, shiftKey = false) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true, cancelable: true }));
+
+  it('shows only while selected, with aria attributes', async () => {
+    const ed = make(brk({ size: 40 }));
+    ed.commands.insertContentAt(0, { type: 'paragraph', content: [{ type: 'text', text: 'hi' }] });
+    await flush();
+    expect(handle(ed)).toBeNull();
+    select(ed);
+    const h = handle(ed)!;
+    expect(h.getAttribute('role')).toBe('slider');
+    expect(h.tabIndex).toBe(0);
+    expect(h.getAttribute('aria-label')).toBe('Ornament size, percent of text width');
+    expect(h.getAttribute('aria-valuemin')).toBe('10');
+    expect(h.getAttribute('aria-valuemax')).toBe('100');
+    expect(h.getAttribute('aria-valuenow')).toBe('40');
+    ed.commands.setTextSelection(1);
+    expect(handle(ed)).toBeNull();
+  });
+  it('is absent for glyph breaks', async () => {
+    const ed = make(brk({ style: 'fleuron' }));
+    await flush();
+    select(ed);
+    expect(handle(ed)).toBeNull();
+  });
+  it('ArrowRight raises the size by 1; each committed key is a document change', async () => {
+    const ed = make(brk({ size: 40 }));
+    await flush();
+    select(ed);
+    let docTr = 0;
+    ed.on('transaction', ({ transaction }) => { if (transaction.docChanged) docTr++; });
+    key(handle(ed)!, 'ArrowRight');
+    expect(size(ed)).toBe(41);
+    expect(docTr).toBe(1);
+    expect(handle(ed)!.getAttribute('aria-valuenow')).toBe('41');
+    key(handle(ed)!, 'End');
+    expect(size(ed)).toBe(100);
+    expect(docTr).toBe(2); // one transaction per committed key
+    ed.commands.undo(); // history joins edits made within its group delay, so both fast keys undo together
+    expect(size(ed)).toBe(40);
+  });
+  it('uses the default size when none is set, and announces on commit', async () => {
+    const said: number[] = [];
+    editor = new Editor({
+      element: document.createElement('div'),
+      content: { type: 'doc', content: [brk({})] },
+      extensions: [StarterKit, SceneBreak.configure({ getDefault: () => ({ ...IMG, size: 30 }), resolveSrc, announce: (n: number) => said.push(n) })]
+    });
+    await flush();
+    select(editor);
+    expect(handle(editor)!.getAttribute('aria-valuenow')).toBe('30');
+    key(handle(editor)!, 'ArrowRight', true);
+    expect(size(editor)).toBe(40);
+    expect(said).toEqual([40]);
+  });
+});
