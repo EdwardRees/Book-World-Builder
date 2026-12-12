@@ -4,7 +4,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { FindReplace } from '$lib/editor/extensions/findReplace';
-import { findBar, resetFindBar } from '$lib/findBarState.svelte';
+import { findBar, resetFindBar, lockEditor, lockOf, unlockEditor } from '$lib/findBarState.svelte';
 import type { BookScan } from '$lib/findBook';
 
 const m = vi.hoisted(() => ({
@@ -407,6 +407,66 @@ describe('FindBar', () => {
       expect(editor!.isEditable).toBe(true);
     });
 
+    it('a bar reopened while the replace is in flight refuses Replace all, Replace and chapter hops until it settles', async () => {
+      m.scanBook.mockResolvedValue(scan([2]));
+      let finish!: (r: { replaced: number; chapters: number }) => void;
+      m.replaceInBook.mockImplementation(() => new Promise((r) => { finish = r; }));
+      let reload!: () => void;
+      m.ms.reloadAfterReplace.mockImplementationOnce(() => new Promise<void>((r) => { reload = r; }));
+      render();
+      await type(input('Find'), 'cat');
+      await chooseBook();
+      button('Replace all').click(); await settle(0);
+      confirmBtn('Replace').click(); await settle(0);
+      expect(m.replaceInBook).toHaveBeenCalledTimes(1);
+      reopen(); await settle();
+      m.scanBook.mockClear();
+      const before = text();
+      button('Replace all').click(); await settle(0);
+      expect(document.querySelector('[role="alert"]')!.textContent).toContain('still running');
+      expect(m.scanBook).not.toHaveBeenCalled();
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(editor!.isEditable).toBe(false);
+      button('Replace').click(); await settle(0);
+      expect(text()).toBe(before);
+      button('Chapter 1. T1, 2 matches').click(); await settle(0);
+      expect(m.ms.open).not.toHaveBeenCalled();
+      const sel = document.querySelector<HTMLSelectElement>('select[aria-label="Search in"]')!;
+      sel.value = 'chapter'; sel.dispatchEvent(new Event('change', { bubbles: true })); flushSync();
+      button('Replace all').click(); await settle(0);
+      expect(text()).toBe(before);
+      unmount(app!); app = undefined; // closing the second bar must not release the first run's lock
+      expect(editor!.isEditable).toBe(false);
+      expect(m.replaceInBook).toHaveBeenCalledTimes(1);
+      finish({ replaced: 2, chapters: 1 }); await settle(0);
+      expect(editor!.isEditable).toBe(false); // reload still running
+      reload(); await settle(0);
+      expect(editor!.isEditable).toBe(true);
+    });
+
+    it('a late scan from a closed bar does not release the lock a reopened bar took', async () => {
+      m.scanBook.mockResolvedValue(scan([2]));
+      render();
+      await type(input('Find'), 'cat');
+      await chooseBook();
+      let release1!: (s: BookScan) => void;
+      m.scanBook.mockImplementationOnce(() => new Promise<BookScan>((r) => { release1 = r; }));
+      button('Replace all').click(); await settle(0);
+      reopen(); await settle();
+      expect(editor!.isEditable).toBe(true);
+      let release2!: (s: BookScan) => void;
+      m.scanBook.mockImplementationOnce(() => new Promise<BookScan>((r) => { release2 = r; }));
+      button('Replace all').click(); await settle(0);
+      expect(editor!.isEditable).toBe(false);
+      release1(scan([2])); await settle(0);
+      expect(editor!.isEditable).toBe(false); // still the second bar's scan
+      release2(scan([2])); await settle(0);
+      expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+      expect(editor!.isEditable).toBe(false);
+      confirmBtn('Cancel').click(); flushSync();
+      expect(editor!.isEditable).toBe(true);
+    });
+
     it('does not replace when the save before it fails', async () => {
       m.scanBook.mockResolvedValue(scan([2]));
       render();
@@ -418,6 +478,39 @@ describe('FindBar', () => {
       expect(m.replaceInBook).not.toHaveBeenCalled();
       expect(document.querySelector('[role="alert"]')!.textContent).toContain('disk full');
       expect(editor!.isEditable).toBe(true);
+    });
+  });
+
+  describe('editor locks', () => {
+    const fresh = () => new Editor({ element: document.createElement('div'), content: doc, extensions: [StarterKit] });
+
+    it('never moves a lock down: replacing and stale refuse scanning, stale refuses replacing', () => {
+      const ed = fresh();
+      expect(lockEditor(ed, 'replacing')).toBe(true);
+      expect(lockEditor(ed, 'scanning')).toBe(false);
+      expect(lockOf(ed)).toBe('replacing');
+      unlockEditor(ed, 'scanning');
+      expect(ed.isEditable).toBe(false);
+      expect(lockEditor(ed, 'stale')).toBe(true);
+      expect(lockEditor(ed, 'scanning')).toBe(false);
+      expect(lockEditor(ed, 'replacing')).toBe(false);
+      unlockEditor(ed);
+      expect(lockOf(ed)).toBe('stale');
+      expect(ed.isEditable).toBe(false);
+      ed.destroy();
+    });
+
+    it('only the owner releases a lock when an owner is given', () => {
+      const ed = fresh();
+      const a = {}, b = {};
+      lockEditor(ed, 'scanning', a);
+      unlockEditor(ed, 'scanning', b);
+      expect(ed.isEditable).toBe(false);
+      expect(lockEditor(ed, 'replacing', a)).toBe(true);
+      unlockEditor(ed, 'replacing', a);
+      expect(lockOf(ed)).toBeUndefined();
+      expect(ed.isEditable).toBe(true);
+      ed.destroy();
     });
   });
 });

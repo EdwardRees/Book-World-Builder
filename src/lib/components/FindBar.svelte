@@ -25,6 +25,10 @@
   let replaceAllBtn = $state<HTMLButtonElement>();
   let cancelBtn = $state<HTMLButtonElement>();
   let scanned = false;
+  /** This bar's identity for the editor locks: a lock is only released by the bar (and run) that took it. */
+  const me = {};
+  /** The editor this bar's pre-replace scan or open question locked (`scanning`), if any. */
+  let held: Editor | undefined;
 
   export function focusFind() {
     findInput?.focus();
@@ -124,6 +128,7 @@
   });
 
   async function hop(id: string, which: 'first' | 'last') {
+    if (lockRefused()) return; // switching chapters mid-replace would race its reload
     findBar.pending = which;
     try { await manuscript.open(id); }
     catch (e) { findBar.pending = null; err = `Could not open the chapter: ${msg(e)}`; }
@@ -153,38 +158,46 @@
     if (dir === 1) a.next(editor.view); else a.prev(editor.view);
   }
 
-  /** After a failed reload this editor holds the old text; changing it would be saved over the replaced chapter. */
-  function staleRefused() {
-    if (lockOf(editor) !== 'stale') return false;
-    err = 'This chapter was replaced but could not be reloaded here. Reopen the chapter before searching and replacing again.';
+  /**
+   * Refuses to change an editor that a replace is writing to (possibly started from a bar that has since closed),
+   * or that holds old text after a failed reload (changing it would be saved over the replaced chapter).
+   */
+  function lockRefused(ed = editor) {
+    const l = lockOf(ed);
+    if (l === 'stale') err = 'This chapter was replaced but could not be reloaded here. Reopen the chapter before searching and replacing again.';
+    else if (l === 'replacing') err = 'A replace is still running. Wait for it to finish, then try again.';
+    else return false;
     return true;
   }
 
   function replaceOne() {
     const a = api();
-    if (!a || !editor || confirm || busy || staleRefused()) return;
+    if (!a || !editor || confirm || busy || lockRefused()) return;
     a.replaceCurrent(editor.view);
     if (findBar.scope === 'book' && findBar.query) { clearTimeout(docTimer); immediate = true; rescan++; }
   }
 
   async function replaceAll() {
     const a = api();
-    if (!a || !editor || !findBar.query) return;
-    if (staleRefused()) return;
+    const ed = editor; // this run's editor: the prop may point at another one by the time the scan returns
+    if (!a || !ed || !findBar.query) return;
+    if (lockRefused(ed)) return;
     err = null; findBar.message = '';
     if (findBar.scope === 'chapter') {
-      const n = a.replaceAll(editor.view);
+      const n = a.replaceAll(ed.view);
       findBar.message = n ? `Replaced ${plural(n, 'match', 'matches')}.` : 'No matches';
       return;
     }
-    if (busy || confirm || staleRefused()) return;
+    if (busy || confirm) return;
+    // before the scan, so typing during it cannot make the replace stale; refused if a stronger lock appeared
+    if (!lockEditor(ed, 'scanning', me)) { lockRefused(ed); return; }
+    held = ed;
     busy = true;
     seq++;
     let keep = false;
     try {
-      lockEditor(editor, 'scanning'); // before the scan, so typing during it cannot make the replace stale
       const s = await freshScan();
-      if (destroyed || !s) return;
+      if (destroyed || !s || editor !== ed) return;
       scan = s;
       if (s.total === 0) { findBar.message = 'No matches'; return; }
       confirm = s;
@@ -193,25 +206,28 @@
       err = `Could not search the whole book: ${msg(e)}`;
     } finally {
       busy = false;
-      if (!keep && editor) unlockEditor(editor, 'scanning');
+      if (!keep) { unlockEditor(ed, 'scanning', me); if (held === ed) held = undefined; }
     }
     if (keep && !destroyed) { await tick_(); cancelBtn?.focus(); }
   }
 
   function cancelConfirm() {
     confirm = null;
-    if (editor) unlockEditor(editor, 'scanning');
+    if (held) unlockEditor(held, 'scanning', me);
+    held = undefined;
     replaceAllBtn?.focus();
   }
 
   async function confirmReplace() {
     const s = confirm;
     const bookId = manuscript.book?.book_id;
-    if (!s || !bookId) return;
+    const ed = held ?? editor;
+    if (!s || !bookId || !ed) return;
+    // only this run releases it, even if the bar is closed meanwhile
+    if (!lockEditor(ed, 'replacing', me)) { lockRefused(ed); return; }
+    held = undefined;
     busy = true; err = null;
-    const ed = editor;
     let reloadFailed = false;
-    if (ed) lockEditor(ed, 'replacing'); // only this run releases it, even if the bar is closed meanwhile
     try {
       await manuscript.flush();
       if (manuscript.saveState === 'error') {
@@ -235,13 +251,13 @@
     } finally {
       confirm = null;
       busy = false;
-      if (ed) { if (reloadFailed) lockEditor(ed, 'stale'); else unlockEditor(ed, 'replacing'); }
+      if (reloadFailed) lockEditor(ed, 'stale', me); else unlockEditor(ed, 'replacing', me);
     }
     if (!reloadFailed && !destroyed) replaceAllBtn?.focus();
   }
   onDestroy(() => {
     destroyed = true;
-    if (editor) unlockEditor(editor, 'scanning');
+    if (held) unlockEditor(held, 'scanning', me);
   });
 
   function onkeydown(e: KeyboardEvent) {
