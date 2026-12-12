@@ -188,3 +188,16 @@ describe('commitBreakdown', () => {
   });
 });
 
+
+describe('reloadAfterReplace', () => {
+  it('relists chapters and re-shows the current chapter, bumping version', async () => {
+    await manuscript.init();
+    const v = manuscript.version;
+    api.listChapters.mockImplementation(async (b: string) => chaptersOf[b].map((id) => ({ ...sum(id), word_count: 42 })));
+    api.getChapter.mockImplementation(async (id: string) => ({ ...chapter(id, bookOf(id)), content: '{"fresh":1}' }));
+    await manuscript.reloadAfterReplace();
+    expect(manuscript.version).toBe(v + 1);
+    expect(manuscript.chapters.map((c) => c.word_count)).toEqual([42, 42]);
+    expect(manuscript.current?.content).toBe('{"fresh":1}');
+  });
+});

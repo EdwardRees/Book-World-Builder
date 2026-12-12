@@ -260,6 +260,14 @@ class Manuscript {
     }
   }
 
+  /** After a whole-book replace changed chapters in the database: relists them and re-opens the current one so the editor remounts with the new text. */
+  async reloadAfterReplace() {
+    if (!this.book || !this.current) return;
+    const id = this.current.id;
+    this.chapters = await data.listChapters(this.book.book_id);
+    await this.#show(await data.getChapter(id));
+  }
+
   async restore(revisionId: string) {
     await this.flush();
     this.current = await data.restoreRevision(revisionId);
