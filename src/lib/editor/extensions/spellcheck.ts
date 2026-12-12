@@ -76,7 +76,7 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
 
   const wordAtCursor = (view: EditorView): SpellWord | null => {
     const { selection, doc } = view.state;
-    if (!selection.empty) return null;
+    if (!selection.empty || !opts.enabled() || !supported) return null;
     const w = docWords(doc).find((x) => selection.from >= x.from && selection.from <= x.to);
     return w && cache.get(w.word) && !ignored.has(w.word.toLowerCase()) ? w : null;
   };

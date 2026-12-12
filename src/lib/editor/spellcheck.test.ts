@@ -137,5 +137,41 @@ describe('spell-check plugin', () => {
       expect(onMenu).toHaveBeenCalledTimes(1);
       expect(onMenu.mock.calls[0][0]).toMatchObject({ word: 'wrold' });
     });
+
+    const modDot = () => editor!.view.someProp('handleKeyDown', (f) => f(editor!.view, new KeyboardEvent('keydown', { key: '.', metaKey: true })));
+
+    it('Mod-. does nothing once spell-check is turned off', async () => {
+      const onMenu = vi.fn();
+      let on = true;
+      vi.useFakeTimers();
+      const check = async (words: string[]) => ({ supported: true, misspelled: words.filter((w) => w === 'wrold') });
+      editor = new Editor({
+        element: document.createElement('div'),
+        content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'The wrold' }] }] },
+        extensions: [StarterKit, Spellcheck.configure({ check, enabled: () => on, onMenu })]
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      editor.commands.setTextSelection(editor.state.doc.content.size - 2);
+      on = false;
+      modDot();
+      expect(onMenu).not.toHaveBeenCalled();
+    });
+
+    it('Mod-. does nothing on an ignored word', async () => {
+      const onMenu = vi.fn();
+      await mk(onMenu);
+      editor!.storage.spellcheck.api!.ignore(editor!.view, 'wrold');
+      editor!.commands.setTextSelection(editor!.state.doc.content.size - 2);
+      modDot();
+      expect(onMenu).not.toHaveBeenCalled();
+    });
+
+    it('Mod-. does nothing on a correctly spelled word', async () => {
+      const onMenu = vi.fn();
+      await mk(onMenu);
+      editor!.commands.setTextSelection(2); // inside "The"
+      modDot();
+      expect(onMenu).not.toHaveBeenCalled();
+    });
   });
 });
