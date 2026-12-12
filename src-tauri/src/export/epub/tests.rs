@@ -38,7 +38,7 @@ fn book(style: Option<StyleSettings>) -> ExportBook {
         author: Some("A. Writer".into()),
         language: "en".into(),
         scene_break_style: "***".into(),
-        scene_break_asset: None,
+        scene_break_asset: None, scene_break_size: None,
         cover_asset: None,
         para_default: style.as_ref().and_then(|s| s.body.para_defaults.clone()),
         style: Some(style::resolve(&style.unwrap_or_default())),

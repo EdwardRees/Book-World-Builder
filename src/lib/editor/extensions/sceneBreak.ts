@@ -1,4 +1,5 @@
 import { Node, mergeAttributes } from '@tiptap/core';
+import { cleanSize } from '$lib/ornament';
 
 export type SceneBreakKind = '***' | 'fleuron' | 'asset';
 /** A node's `style` is one of the kinds, or 'default' to follow the book's default. */
@@ -65,6 +66,15 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
         default: null,
         parseHTML: (el) => el.getAttribute('data-asset-id'),
         renderHTML: (a) => (a.assetId ? { 'data-asset-id': a.assetId } : {})
+      },
+      /** The image ornament's size, percent of the text width (10 to 100); null follows the book default. */
+      size: {
+        default: null,
+        parseHTML: (el) => cleanSize(Number(el.getAttribute('data-size') ?? NaN)),
+        renderHTML: (a) => {
+          const n = cleanSize(a.size);
+          return n === null ? {} : { 'data-size': String(n) };
+        }
       }
     };
   },

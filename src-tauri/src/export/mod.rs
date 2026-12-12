@@ -53,6 +53,8 @@ pub struct ExportBook {
     /// The book default for scene breaks: '***' | 'fleuron' | 'asset'.
     pub scene_break_style: String,
     pub scene_break_asset: Option<String>,
+    /// The book default image-ornament size, percent of the text width (10 to 100); None when unset or invalid.
+    pub scene_break_size: Option<u32>,
     /// The cover image (an asset id). Used by the EPUB export and its preview only.
     pub cover_asset: Option<String>,
     /// The book's resolved style settings; set only for the 'book' layout.
@@ -141,6 +143,12 @@ fn parse_doc(s: &str) -> Value {
     serde_json::from_str(s).unwrap_or(Value::Null)
 }
 
+/// `scene_break.size` from the book style config, when it is a whole number from 10 to 100.
+fn scene_break_size(sb: Option<&Value>) -> Option<u32> {
+    let n = sb?.get("size")?.as_u64()?;
+    (10..=100).contains(&n).then_some(n as u32)
+}
+
 fn load_book(conn: &Connection, book_id: &str, use_style: bool) -> DbResult<ExportBook> {
     let (title, subtitle, author, language, cover_asset): (String, Option<String>, Option<String>, String, Option<String>) = conn
         .query_row("SELECT title, subtitle, author, language, cover_asset_id FROM books WHERE id=?1", [book_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
@@ -157,6 +165,7 @@ fn load_book(conn: &Connection, book_id: &str, use_style: bool) -> DbResult<Expo
         language,
         scene_break_style: sb.and_then(|s| s.get("style")).and_then(Value::as_str).unwrap_or("***").to_string(),
         scene_break_asset: sb.and_then(|s| s.get("asset_id")).and_then(Value::as_str).map(str::to_string),
+        scene_break_size: scene_break_size(sb),
         cover_asset,
         style: if use_style { Some(style::resolve(&settings)) } else { None },
         para_default,

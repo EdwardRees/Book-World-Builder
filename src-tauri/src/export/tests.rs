@@ -866,7 +866,7 @@ fn paragraph_formats_round_trip_through_docx() {
     assert_eq!(default.indent_first, Some(18.0), "the common format becomes the book default");
     let built = doc::build(&src.paras, &doc::BuildCtx { images: &[], notes: &[], comments: &[], heading_base: 1, blank_breaks: false, default: &default }, vec![]);
     let book = ExportBook {
-        title: "T".into(), subtitle: None, author: None, language: "en".into(), scene_break_style: "***".into(), scene_break_asset: None,
+        title: "T".into(), subtitle: None, author: None, language: "en".into(), scene_break_style: "***".into(), scene_break_asset: None, scene_break_size: None,
         cover_asset: None, style: None, para_default: Some(default.clone()),
     };
     let chapter = ExportChapter { id: "c".into(), kind: "chapter".into(), number_label: Some("1".into()), title: "One".into(), content: built.doc, notes: Value::Null };
@@ -879,4 +879,23 @@ fn paragraph_formats_round_trip_through_docx() {
         assert_eq!(fmt_of(&back.paras, t), fmt_of(&src.paras, t), "{t}");
     }
     assert_eq!(fmt_of(&back.paras, "Hanging list-like.").indent_first, Some(-18.0));
+}
+
+#[test]
+fn scene_break_size_comes_from_config_when_valid() {
+    let size = |v: serde_json::Value| super::scene_break_size(Some(&json!({"style": "asset", "size": v})));
+    assert_eq!(size(json!(40)), Some(40));
+    assert_eq!(size(json!(500)), None);
+    assert_eq!(size(json!("x")), None);
+    assert_eq!(size(json!(12.5)), None);
+    assert_eq!(size(json!(9)), None);
+    assert_eq!(super::scene_break_size(Some(&json!({"style": "***"}))), None);
+    assert_eq!(super::scene_break_size(None), None);
+}
+
+#[test]
+fn load_book_reads_scene_break_size() {
+    let f = fx();
+    update_book_style(&f.c, &f.book_id, &json!({"scene_break":{"style":"fleuron","size":40}})).unwrap();
+    assert_eq!(super::load_book(&f.c, &f.book_id, false).unwrap().scene_break_size, Some(40));
 }

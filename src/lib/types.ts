@@ -272,7 +272,7 @@ export interface MissingAlt {
 export type SceneBreakStyle = '***' | 'fleuron' | 'asset';
 /** How the finished book looks (kept apart from app themes). Unknown keys are preserved. */
 export interface BookStyle {
-  scene_break?: { style: SceneBreakStyle; asset_id?: string | null };
+  scene_break?: { style: SceneBreakStyle; asset_id?: string | null; size?: number | null };
   /** Overrides the words-per-page estimate for this book. */
   words_per_page?: number;
   [key: string]: unknown;
