@@ -500,6 +500,17 @@ describe('FindBar', () => {
       expect(m.replaceInBook).not.toHaveBeenCalled();
     });
 
+    it('Enter in the Find field does not move or open chapters while asking', async () => {
+      await ask([1, 0, 2]);
+      const before = cur();
+      key(input('Find'), 'Enter', true);
+      key(input('Find'), 'Enter');
+      await settle(0);
+      expect(m.ms.open).not.toHaveBeenCalled();
+      expect(cur()).toBe(before);
+      expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    });
+
     it('replaces only what was asked, even if the search changes while it runs', async () => {
       await ask();
       let saved!: () => void;

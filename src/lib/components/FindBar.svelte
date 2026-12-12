@@ -176,7 +176,7 @@
 
   function step(dir: 1 | -1) {
     const a = api();
-    if (!a || !editor) return;
+    if (!a || !editor || confirm || busy) return; // as the disabled Previous / Next buttons: Enter must not move either
     const s = a.state(editor.view);
     const atEnd = dir === 1 ? s.current >= s.matches.length - 1 : s.current <= 0;
     if (!s.matches.length || atEnd) {
