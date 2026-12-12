@@ -1,0 +1,181 @@
+import { Extension } from '@tiptap/core';
+import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state';
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
+import type { Node as PMNode } from '@tiptap/pm/model';
+import { DEFAULT_FIND_OPTIONS, findInString, type FindOptions } from '$lib/findReplace';
+
+/**
+ * In-chapter find and replace. Matches are ProseMirror decorations (the document is never
+ * touched until a replace). A match lives inside a single text node, so it never spans a
+ * formatting boundary; a replacement keeps the matched node's marks.
+ */
+export interface FindMatch { from: number; to: number }
+export interface FindState {
+  query: string;
+  replacement: string;
+  options: FindOptions;
+  matches: FindMatch[];
+  current: number;
+}
+export interface FindApi {
+  set(view: EditorView, patch: Partial<Pick<FindState, 'query' | 'replacement' | 'options'>>): void;
+  state(view: EditorView): FindState;
+  next(view: EditorView): void;
+  prev(view: EditorView): void;
+  replaceCurrent(view: EditorView): void;
+  replaceAll(view: EditorView): number;
+  clear(view: EditorView): void;
+}
+
+interface PluginState extends FindState { decos: DecorationSet }
+type Meta =
+  | { patch: Partial<Pick<FindState, 'query' | 'replacement' | 'options'>> }
+  | { current: number }
+  | { afterPos: number };
+
+export const findKey = new PluginKey<PluginState>('findReplace');
+
+function computeMatches(doc: PMNode, query: string, options: FindOptions): FindMatch[] {
+  const out: FindMatch[] = [];
+  if (!query) return out;
+  doc.descendants((node, pos) => {
+    if (!node.isText || !node.text) return true;
+    for (const m of findInString(node.text, query, options)) out.push({ from: pos + m.from, to: pos + m.to });
+    return true;
+  });
+  return out;
+}
+
+function decorate(doc: PMNode, matches: FindMatch[], current: number): DecorationSet {
+  if (!matches.length) return DecorationSet.empty;
+  return DecorationSet.create(doc, matches.map((m, i) =>
+    Decoration.inline(m.from, m.to, { class: i === current ? 'find-match find-current' : 'find-match' })));
+}
+
+function rebuild(doc: PMNode, s: FindState): PluginState {
+  const matches = computeMatches(doc, s.query, s.options);
+  const current = matches.length ? Math.min(Math.max(s.current, 0), matches.length - 1) : 0;
+  return { ...s, matches, current, decos: decorate(doc, matches, current) };
+}
+
+const EMPTY: PluginState = {
+  query: '', replacement: '', options: DEFAULT_FIND_OPTIONS, matches: [], current: 0, decos: DecorationSet.empty
+};
+
+export function createFindPlugin(): { plugin: Plugin<PluginState>; api: FindApi } {
+  const plugin = new Plugin<PluginState>({
+    key: findKey,
+    state: {
+      init: () => EMPTY,
+      apply(tr, prev, _old, state) {
+        const meta = tr.getMeta(findKey) as Meta | undefined;
+        if (meta && 'patch' in meta) {
+          const p = meta.patch;
+          const queryChanged = p.query !== undefined && p.query !== prev.query;
+          const optsChanged = p.options !== undefined;
+          return rebuild(tr.doc, {
+            query: p.query ?? prev.query,
+            replacement: p.replacement ?? prev.replacement,
+            options: p.options ?? prev.options,
+            matches: prev.matches,
+            current: queryChanged || optsChanged ? 0 : prev.current
+          });
+        }
+        if (meta && 'current' in meta) return { ...prev, current: meta.current, decos: decorate(tr.doc, prev.matches, meta.current) };
+        if (meta && 'afterPos' in meta) {
+          const next = rebuild(tr.doc, prev);
+          const i = next.matches.findIndex((m) => m.from >= meta.afterPos);
+          const current = next.matches.length ? (i < 0 ? 0 : i) : 0;
+          return { ...next, current, decos: decorate(tr.doc, next.matches, current) };
+        }
+        void state;
+        return tr.docChanged ? rebuild(tr.doc, prev) : prev;
+      }
+    },
+    props: { decorations: (state) => findKey.getState(state)?.decos ?? DecorationSet.empty }
+  });
+
+  const get = (view: EditorView) => findKey.getState(view.state) ?? EMPTY;
+  const noHistory = (view: EditorView) => view.state.tr.setMeta('addToHistory', false);
+
+  function goTo(view: EditorView, index: number) {
+    const s = get(view);
+    const m = s.matches[index];
+    if (!m) return;
+    const tr = noHistory(view).setMeta(findKey, { current: index } satisfies Meta);
+    tr.setSelection(TextSelection.create(tr.doc, m.from, m.to)).scrollIntoView();
+    view.dispatch(tr);
+  }
+
+  const textAt = (state: EditorState, m: FindMatch) => state.doc.textBetween(m.from, m.to);
+
+  return {
+    plugin,
+    api: {
+      set(view, patch) {
+        view.dispatch(noHistory(view).setMeta(findKey, { patch } satisfies Meta));
+      },
+      state(view) {
+        const { query, replacement, options, matches, current } = get(view);
+        return { query, replacement, options, matches, current };
+      },
+      next(view) {
+        const s = get(view);
+        if (s.matches.length) goTo(view, (s.current + 1) % s.matches.length);
+      },
+      prev(view) {
+        const s = get(view);
+        if (s.matches.length) goTo(view, (s.current - 1 + s.matches.length) % s.matches.length);
+      },
+      replaceCurrent(view) {
+        const s = get(view);
+        const m = s.matches[s.current];
+        if (!m) return;
+        if (textAt(view.state, m) === s.replacement) {
+          goTo(view, (s.current + 1) % s.matches.length); // identical: nothing to change, just move on
+          return;
+        }
+        const tr = view.state.tr;
+        if (s.replacement === '') tr.delete(m.from, m.to);
+        else tr.replaceWith(m.from, m.to, view.state.schema.text(s.replacement, view.state.doc.resolve(m.from).nodeAfter?.marks));
+        tr.setMeta(findKey, { afterPos: m.from + s.replacement.length } satisfies Meta);
+        view.dispatch(tr.scrollIntoView());
+        const n = get(view);
+        if (n.matches[n.current]) goTo(view, n.current);
+      },
+      replaceAll(view) {
+        const s = get(view);
+        const tr = view.state.tr;
+        let count = 0;
+        for (let i = s.matches.length - 1; i >= 0; i--) {
+          const m = s.matches[i];
+          if (textAt(view.state, m) === s.replacement) continue;
+          if (s.replacement === '') tr.delete(m.from, m.to);
+          else tr.replaceWith(m.from, m.to, view.state.schema.text(s.replacement, view.state.doc.resolve(m.from).nodeAfter?.marks));
+          count++;
+        }
+        if (count) view.dispatch(tr);
+        return count;
+      },
+      clear(view) {
+        view.dispatch(noHistory(view).setMeta(findKey, { patch: { query: '' } } satisfies Meta));
+      }
+    }
+  };
+}
+
+declare module '@tiptap/core' {
+  interface Storage { findReplace: { api: FindApi | null } }
+}
+
+export const FindReplace = Extension.create<Record<string, never>, { api: FindApi | null }>({
+  name: 'findReplace',
+  addStorage() {
+    return { api: null };
+  },
+  addProseMirrorPlugins() {
+    const { plugin, api } = createFindPlugin();
+    this.storage.api = api;
+    return [plugin];
+  }
+});
