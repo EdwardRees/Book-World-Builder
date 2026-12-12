@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { Spellcheck, docWords, findWords, spellKey } from './extensions/spellcheck';
+import { Spellcheck, TYPING_PAUSE_MS, docWords, findWords, spellKey } from './extensions/spellcheck';
 
 describe('findWords', () => {
   it('finds words, keeps inner apostrophes (straight or curly), splits hyphens', () => {
@@ -89,5 +89,53 @@ describe('spell-check plugin', () => {
     editor.storage.spellcheck.api!.ignore(editor.view, 'Wrold');
     await vi.advanceTimersByTimeAsync(500);
     expect(spellKey.getState(editor.state)!.decos.find()).toHaveLength(0);
+  });
+
+  describe('the word being typed', () => {
+    const mk = async (onMenu: (i: unknown) => void = () => {}) => {
+      vi.useFakeTimers();
+      const check = async (words: string[]) => ({ supported: true, misspelled: words.filter((w) => w === 'wrold') });
+      editor = new Editor({
+        element: document.createElement('div'),
+        content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'The wrold' }] }] },
+        extensions: [StarterKit, Spellcheck.configure({ check, enabled: () => true, onMenu })]
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      return editor;
+    };
+    const count = () => spellKey.getState(editor!.state)!.decos.find().length;
+    const edit = () => {
+      const e = editor!;
+      e.commands.setTextSelection(e.state.doc.content.size - 1);
+      e.commands.insertContent('x');
+      const end = e.state.doc.content.size - 1;
+      e.commands.deleteRange({ from: end - 1, to: end });
+    };
+
+    it('does not flag the word being typed, then flags it after TYPING_PAUSE_MS', async () => {
+      await mk();
+      edit();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(count()).toBe(0);
+      await vi.advanceTimersByTimeAsync(TYPING_PAUSE_MS);
+      expect(count()).toBe(1);
+    });
+
+    it('flags the word under the caret straight away when the caret merely moves into it', async () => {
+      await mk();
+      editor!.commands.setTextSelection(editor!.state.doc.content.size - 2);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(count()).toBe(1);
+    });
+
+    it('Mod-. finds a misspelled word under the caret even inside the pause', async () => {
+      const onMenu = vi.fn();
+      await mk(onMenu);
+      edit();
+      await vi.advanceTimersByTimeAsync(500);
+      editor!.view.someProp('handleKeyDown', (f) => f(editor!.view, new KeyboardEvent('keydown', { key: '.', metaKey: true })));
+      expect(onMenu).toHaveBeenCalledTimes(1);
+      expect(onMenu.mock.calls[0][0]).toMatchObject({ word: 'wrold' });
+    });
   });
 });

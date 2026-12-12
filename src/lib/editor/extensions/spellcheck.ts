@@ -61,30 +61,34 @@ export function docWords(doc: PMNode): SpellWord[] {
 }
 
 const CACHE_LIMIT = 30000;
+/** A word the caret is in is not flagged until this long after the last edit. */
+export const TYPING_PAUSE_MS = 1000;
 export const spellKey = new PluginKey<{ decos: DecorationSet }>('spellcheck');
 
 export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: SpellApi } {
   const cache = new Map<string, boolean>(); // word -> misspelled
   const ignored = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let pauseTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastEdit = 0;
   let destroyed = false;
   let supported = true;
 
   const wordAtCursor = (view: EditorView): SpellWord | null => {
     const { selection, doc } = view.state;
     if (!selection.empty) return null;
-    const found = spellKey.getState(view.state)?.decos.find(selection.from, selection.from);
-    const d = found?.[0];
-    return d ? { from: d.from, to: d.to, word: doc.textBetween(d.from, d.to) } : null;
+    const w = docWords(doc).find((x) => selection.from >= x.from && selection.from <= x.to);
+    return w && cache.get(w.word) && !ignored.has(w.word.toLowerCase()) ? w : null;
   };
 
   function build(view: EditorView): DecorationSet {
     const { doc, selection } = view.state;
+    const typing = Date.now() - lastEdit < TYPING_PAUSE_MS;
     const decos: Decoration[] = [];
     for (const w of docWords(doc)) {
       if (!cache.get(w.word) || ignored.has(w.word.toLowerCase())) continue;
       // Do not flag the word still being typed.
-      if (selection.empty && view.hasFocus() && selection.from >= w.from && selection.from <= w.to) continue;
+      if (typing && selection.empty && selection.from >= w.from && selection.from <= w.to) continue;
       decos.push(Decoration.inline(w.from, w.to, { class: 'spell-error' }));
     }
     return DecorationSet.create(doc, decos);
@@ -133,7 +137,7 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
     props: {
       decorations: (state) => spellKey.getState(state)?.decos ?? DecorationSet.empty,
       handleDOMEvents: {
-        // The word under the cursor is only flagged while the editor is unfocused.
+        // Re-scan on focus changes.
         focus(view) { schedule(view, 100); return false; },
         blur(view) { schedule(view, 100); return false; },
         contextmenu(view, event) {
@@ -163,11 +167,18 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
       schedule(view, 50);
       return {
         update(v, prev) {
-          if (prev.doc !== v.state.doc || !prev.selection.eq(v.state.selection)) schedule(v);
+          if (prev.doc !== v.state.doc) {
+            lastEdit = Date.now();
+            clearTimeout(pauseTimer);
+            // Once typing pauses, re-run so the word under the caret gets flagged (cache hits make it cheap).
+            pauseTimer = setTimeout(() => void run(v), TYPING_PAUSE_MS + 50);
+            schedule(v);
+          } else if (!prev.selection.eq(v.state.selection)) schedule(v);
         },
         destroy() {
           destroyed = true;
           clearTimeout(timer);
+          clearTimeout(pauseTimer);
         }
       };
     }
