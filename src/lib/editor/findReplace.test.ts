@@ -183,4 +183,24 @@ describe('find/replace extension', () => {
     const current = (findKey.getState(ed.state)!.decos.find() as unknown as { from: number; type: { attrs: { class: string } } }[]).filter((d) => d.type.attrs.class.includes('find-current'));
     expect(current.map((d) => d.from)).toEqual([api.state(view).matches[n - 1].from]);
   });
+
+  it('undo after typing then Replace all undoes only the replace, keeping the typing', () => {
+    const { ed, api, view } = make();
+    api.set(view, { query: 'cat', replacement: 'dog' });
+    ed.commands.insertContentAt(ed.state.doc.content.size - 1, ' cat'); // right next to a match, within the grouping delay
+    expect(api.replaceAll(view)).toBe(4);
+    ed.commands.undo();
+    expect(ed.getText({ blockSeparator: '|' })).toBe('The cat sat. Cat!|A cat. cat');
+  });
+
+  it('undo after typing then Replace undoes only that replace', () => {
+    const { ed, api, view } = make();
+    api.set(view, { query: 'cat', replacement: 'dog' });
+    ed.commands.insertContentAt(ed.state.doc.content.size - 1, ' cat');
+    api.goTo(view, 3);
+    api.replaceCurrent(view);
+    expect(ed.getText({ blockSeparator: '|' })).toBe('The cat sat. Cat!|A cat. dog');
+    ed.commands.undo();
+    expect(ed.getText({ blockSeparator: '|' })).toBe('The cat sat. Cat!|A cat. cat');
+  });
 });

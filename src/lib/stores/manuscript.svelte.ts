@@ -280,6 +280,12 @@ class Manuscript {
     }
     if (fresh) await this.#show(fresh);
     else this.current = null;
+    // the book's word count changed too; a failure here must not make the reload look failed
+    try {
+      await this.refreshBooks();
+    } catch {
+      // the totals catch up on the next refresh
+    }
   }
 
   async restore(revisionId: string) {

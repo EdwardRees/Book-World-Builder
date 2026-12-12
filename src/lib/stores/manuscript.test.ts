@@ -227,6 +227,17 @@ describe('reloadAfterReplace', () => {
     await manuscript.open('c2');
     expect(manuscript.current?.id).toBe('c2');
   });
+  it('refreshes the book totals, and a failure there does not fail the reload', async () => {
+    await manuscript.init();
+    books = [{ ...summary(1), word_count: 99 }, summary(2), summary(3)];
+    api.listBooks.mockClear();
+    await manuscript.reloadAfterReplace();
+    expect(api.listBooks).toHaveBeenCalledOnce();
+    expect(manuscript.books[0].word_count).toBe(99);
+    api.listBooks.mockRejectedValueOnce(new Error('offline'));
+    await expect(manuscript.reloadAfterReplace()).resolves.toBeUndefined();
+    expect(manuscript.current?.id).toBe('c1');
+  });
   it('falls back to the first chapter when the current one vanished', async () => {
     await manuscript.init();
     await manuscript.open('c2');

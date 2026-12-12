@@ -280,7 +280,8 @@
     const t = e.target as HTMLElement | null;
     // a text field elsewhere on the page (e.g. the chapter breakdown) keeps the browser's own find
     if (t?.closest?.('input, textarea, select, [contenteditable="true"]') && !el?.contains(t) && !t.closest('[role="search"]')) return;
-    if (find && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+    // `code` too, so the shortcut works on keyboard layouts where that key does not type an 'f'
+    if (find && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.code === 'KeyF' || e.key.toLowerCase() === 'f')) {
       e.preventDefault();
       void openFind();
     }

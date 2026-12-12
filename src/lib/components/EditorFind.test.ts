@@ -90,4 +90,12 @@ describe('Editor find', () => {
     unlockEditor(ed); await settle();
     expect(btn('Bold').disabled).toBe(false);
   });
+
+  it('Ctrl+F works on a layout where the F key types another letter', async () => {
+    await render({ find: true });
+    const e = new KeyboardEvent('keydown', { key: 'а', code: 'KeyF', ctrlKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(e); await settle();
+    expect(e.defaultPrevented).toBe(true);
+    expect(document.querySelector('[role="search"]')).not.toBeNull();
+  });
 });

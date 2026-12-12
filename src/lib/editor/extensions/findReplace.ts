@@ -2,6 +2,7 @@ import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
+import { closeHistory } from '@tiptap/pm/history';
 import { DEFAULT_FIND_OPTIONS, findInString, type FindOptions } from '$lib/findReplace';
 import { lockOf } from '$lib/findBarState.svelte';
 
@@ -159,7 +160,8 @@ export function createFindPlugin(isLocked: () => boolean = () => false): { plugi
           goTo(view, (s.current + 1) % s.matches.length); // identical: nothing to change, just move on
           return;
         }
-        const tr = view.state.tr;
+        // its own undo step: Ctrl/Cmd+Z undoes the replace, not the typing just before it
+        const tr = closeHistory(view.state.tr);
         if (s.replacement === '') tr.delete(m.from, m.to);
         else tr.replaceWith(m.from, m.to, view.state.schema.text(s.replacement, view.state.doc.resolve(m.from).nodeAfter?.marks));
         tr.setMeta(findKey, { afterPos: m.from + s.replacement.length } satisfies Meta);
@@ -169,7 +171,7 @@ export function createFindPlugin(isLocked: () => boolean = () => false): { plugi
       },
       replaceAll(view) {
         const s = get(view);
-        const tr = view.state.tr;
+        const tr = closeHistory(view.state.tr); // one undo step of its own
         let count = 0;
         for (let i = s.matches.length - 1; i >= 0; i--) {
           const m = s.matches[i];
