@@ -43,7 +43,7 @@ export function lockEditor(ed: Editor, state: EditorLock, owner?: object): boole
   const cur = locks.get(ed);
   if (cur && rank[cur.state] > rank[state]) return false;
   locks.set(ed, { state, owner });
-  ed.setEditable(false);
+  ed.setEditable(false, false); // no `update` event: it would autosave the editor's (possibly old) text
   return true;
 }
 /**
@@ -54,5 +54,5 @@ export function unlockEditor(ed: Editor, only?: EditorLock, owner?: object) {
   const cur = locks.get(ed);
   if (!cur || cur.state === 'stale' || (only && cur.state !== only) || (owner && cur.owner !== owner)) return;
   locks.delete(ed);
-  if (!ed.isDestroyed) ed.setEditable(true);
+  if (!ed.isDestroyed) ed.setEditable(true, false);
 }
