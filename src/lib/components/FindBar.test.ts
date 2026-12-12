@@ -338,6 +338,22 @@ describe('FindBar', () => {
       expect(status()).toContain('2 matches in 1 chapter');
     });
 
+    it('closing the bar during the pre-replace scan leaves the editor editable and asks nothing', async () => {
+      m.scanBook.mockResolvedValue(scan([2]));
+      render();
+      await type(input('Find'), 'cat');
+      await chooseBook();
+      let release!: (s: BookScan) => void;
+      m.scanBook.mockImplementationOnce(() => new Promise<BookScan>((r) => { release = r; }));
+      button('Replace all').click(); await settle(0);
+      expect(editor!.isEditable).toBe(false);
+      unmount(app!); app = undefined;
+      expect(editor!.isEditable).toBe(true);
+      release(scan([2])); await settle(0);
+      expect(editor!.isEditable).toBe(true);
+      expect(document.body.textContent).not.toContain('chapters?');
+    });
+
     it('does not replace when the save before it fails', async () => {
       m.scanBook.mockResolvedValue(scan([2]));
       render();

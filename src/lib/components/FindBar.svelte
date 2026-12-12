@@ -16,6 +16,10 @@
   /** Set while the "Replace N matches in M chapters?" row is showing; holds the (fresh) scan it will apply. */
   let confirm = $state.raw<BookScan | null>(null);
   let seq = 0;
+  /** True once the bar is gone: a scan or replace that resumes afterwards must not open the question. */
+  let destroyed = false;
+  /** Set when the replace worked but the reload failed: this editor holds the old text and must stay read-only. */
+  let keepReadOnly = false;
   /** Bumped when the open chapter's text changes, so the whole-book counts are read again. */
   let rescan = $state(0);
   let docTimer: ReturnType<typeof setTimeout> | undefined;
@@ -175,7 +179,7 @@
     try {
       editor.setEditable(false); // before the scan, so typing during it cannot make the replace stale
       const s = await freshScan();
-      if (!s) return;
+      if (destroyed || !s) return;
       scan = s;
       if (s.total === 0) { findBar.message = 'No matches'; return; }
       confirm = s;
@@ -186,7 +190,7 @@
       busy = false;
       if (!keep && editor && !editor.isDestroyed) editor.setEditable(true);
     }
-    if (keep) { await tick_(); cancelBtn?.focus(); }
+    if (keep && !destroyed) { await tick_(); cancelBtn?.focus(); }
   }
 
   function cancelConfirm() {
@@ -201,7 +205,6 @@
     if (!s || !bookId) return;
     busy = true; err = null;
     const ed = editor;
-    let keepReadOnly = false;
     try {
       await manuscript.flush();
       if (manuscript.saveState === 'error') {
@@ -227,9 +230,12 @@
       busy = false;
       if (!keepReadOnly && ed && !ed.isDestroyed) ed.setEditable(true);
     }
-    if (!keepReadOnly) replaceAllBtn?.focus();
+    if (!keepReadOnly && !destroyed) replaceAllBtn?.focus();
   }
-  onDestroy(() => { if (confirm && editor && !editor.isDestroyed) editor.setEditable(true); });
+  onDestroy(() => {
+    destroyed = true;
+    if (!keepReadOnly && editor && !editor.isDestroyed) editor.setEditable(true);
+  });
 
   function onkeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') { e.preventDefault(); onclose(); }
