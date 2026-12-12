@@ -23,9 +23,9 @@ afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTM
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await tick(); await new Promise((r) => setTimeout(r, 0)); } flushSync(); };
 
-async function render(attrs: Record<string, unknown>, config: Record<string, unknown> = {}) {
+async function render(attrs: Record<string, unknown>, config: Record<string, unknown> = {}, more: Record<string, unknown>[] = []) {
   bookStyle.config = config as never;
-  const content = JSON.stringify({ type: 'doc', content: [{ type: 'sceneBreak', attrs: { style: 'default', ...attrs } }] });
+  const content = JSON.stringify({ type: 'doc', content: [{ type: 'sceneBreak', attrs: { style: 'default', ...attrs } }, ...more.map((m) => ({ type: 'sceneBreak', attrs: { style: 'default', ...m } }))] });
   const onchange = vi.fn();
   app = mount(Editor, { target: document.body, props: { content, onchange, spell: false } as never });
   await settle();
@@ -102,5 +102,70 @@ describe('Editor ornament size fields', () => {
     bookStyle.config = { scene_break: { style: 'asset', asset_id: 'orn', size: 70 } } as never;
     await settle();
     expect(img().style.width).toBe('70%');
+  });
+  it('a size field with unparsable text (badInput) shows the range error and saves nothing', async () => {
+    const spy = vi.spyOn(bookStyle, 'setSceneBreakSize').mockResolvedValue(undefined as never);
+    try {
+      const { ed } = await render({ size: 35 }, { scene_break: { style: 'asset', asset_id: 'orn', size: 20 } });
+      const bad = async (input: HTMLInputElement) => {
+        Object.defineProperty(input, 'validity', { value: { badInput: true }, configurable: true });
+        await type(input, ''); // what <input type=number> reports for text it cannot parse
+      };
+      await bad(field('Default size (%)')!);
+      expect(spy).not.toHaveBeenCalled();
+      expect(document.querySelector('.options [role="alert"]')!.textContent).toMatch(/10 to 100/);
+      await bad(field('Size (% of text width)')!);
+      expect(ownSize(ed)).toBe(35);
+      expect(document.querySelectorAll('.options [role="alert"]').length).toBe(2);
+    } finally { spy.mockRestore(); }
+  });
+  it('a rejected value does not outlive moving to another break with the same size', async () => {
+    const { ed } = await render({ size: 35 }, ASSET, [{ size: 35 }]);
+    const f = field('Size (% of text width)')!;
+    await type(f, '500');
+    await type(field('Default size (%)')!, '5');
+    expect(document.querySelectorAll('.options [role="alert"]').length).toBe(2);
+    expect(f.value).toBe('35'); // put back to the stored value
+    const second = ed.state.doc.child(0).nodeSize;
+    ed.view.dispatch(ed.state.tr.setSelection(NodeSelection.create(ed.state.doc, second)));
+    await settle();
+    expect(document.querySelectorAll('.options [role="alert"]').length).toBe(0);
+    expect(field('Size (% of text width)')!.value).toBe('35');
+  });
+  it('a rejected default size is cleared when the default style changes', async () => {
+    await render({}, ASSET);
+    await type(field('Default size (%)')!, '5');
+    expect(document.querySelector('.options [role="alert"]')).not.toBeNull();
+    bookStyle.config = { scene_break: { style: 'asset', asset_id: 'other' } } as never;
+    await settle();
+    expect(document.querySelector('.options [role="alert"]')).toBeNull();
+  });
+});
+
+describe('Editor ornament handle keys through the real editor', () => {
+  const handle = () => document.querySelector('.ProseMirror .scene-break-handle') as HTMLElement;
+  const key = (init: KeyboardEventInit) => { const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }); handle().dispatchEvent(e); return e; };
+  const hasBreak = (ed: { getJSON: () => { content?: { type?: string }[] } }) => !!ed.getJSON().content?.some((n) => n.type === 'sceneBreak');
+  it('Tab and Shift+Tab on the handle are left to the browser: no indent, no delete, not prevented', async () => {
+    const { ed } = await render({ size: 35 }, ASSET);
+    expect(handle()).not.toBeNull();
+    for (const shiftKey of [false, true]) {
+      const e = key({ key: 'Tab', shiftKey });
+      expect(e.defaultPrevented).toBe(false);
+      expect(hasBreak(ed)).toBe(true);
+    }
+  });
+  it('Backspace on the handle reaches the editor and deletes the selected break', async () => {
+    const { ed } = await render({ size: 35 }, ASSET);
+    key({ key: 'Backspace' });
+    expect(hasBreak(ed)).toBe(false);
+  });
+  it('Ctrl+Z after a keyboard resize undoes it', async () => {
+    const { ed } = await render({ size: 35 }, ASSET);
+    key({ key: 'ArrowRight' });
+    expect(ownSize(ed)).toBe(36);
+    key({ key: 'z', ctrlKey: true });
+    key({ key: 'z', metaKey: true });
+    expect(ownSize(ed)).toBe(35);
   });
 });

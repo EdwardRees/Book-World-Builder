@@ -175,22 +175,26 @@
     selected?.type === 'sceneBreak' && effectiveChoice(selected.attrs as { style?: string; assetId?: string | null }, bookStyle.sceneBreak).style === 'asset'
   );
   const selFrom = $derived.by(() => { void tick; return editor?.state.selection.from ?? -1; });
-  $effect(() => { void selFrom; ownSizeError = null; });
+  $effect(() => { void selFrom; ownSizeError = null; defaultSizeError = null; });
+  $effect(() => { void bookStyle.sceneBreak.style; void bookStyle.sceneBreak.assetId; defaultSizeError = null; });
 
   /** A typed size: blank clears (null); a whole number 10 to 100 is valid; anything else is undefined (rejected). */
   function typedSize(raw: string): number | null | undefined {
     if (raw.trim() === '') return null;
     return cleanSize(Number(raw)) ?? undefined;
   }
-  function setOwnSize(raw: string) {
-    const n = typedSize(raw);
-    if (n === undefined) { ownSizeError = sizeRange; return; }
+  /** Unparsable text: <input type=number> reports '' for it, which must not be read as "clear". */
+  const unparsable = (el: HTMLInputElement) => el.validity.badInput;
+  function setOwnSize(el: HTMLInputElement) {
+    const n = unparsable(el) ? undefined : typedSize(el.value);
+    // Rejected: show the stored value again, so a rejected number does not linger in the field.
+    if (n === undefined) { ownSizeError = sizeRange; el.value = String(cleanSize(selected?.attrs.size) ?? ''); return; }
     ownSizeError = null;
     editor?.chain().focus().setSceneBreakSize(n).run();
   }
-  async function setDefaultSize(raw: string | null) {
-    const n = raw === null ? null : typedSize(raw);
-    if (n === undefined) { defaultSizeError = sizeRange; return; }
+  async function setDefaultSize(el: HTMLInputElement | null) {
+    const n = el === null ? null : unparsable(el) ? undefined : typedSize(el.value);
+    if (n === undefined) { defaultSizeError = sizeRange; if (el) el.value = String(bookStyle.sceneBreak.size ?? ''); return; }
     defaultSizeError = null;
     notice = null;
     try { await bookStyle.setSceneBreakSize(n); }
@@ -306,7 +310,7 @@
         <input type="number" min={ORNAMENT_MIN} max={ORNAMENT_MAX} step="1" value={cleanSize(selected.attrs.size) ?? ''}
                placeholder={bookStyle.sceneBreak.size === null ? '' : String(bookStyle.sceneBreak.size)}
                aria-invalid={ownSizeError ? 'true' : undefined} aria-describedby={ownSizeError ? 'sb-own-size-err' : undefined}
-               onchange={(e) => setOwnSize(e.currentTarget.value)} />
+               onchange={(e) => setOwnSize(e.currentTarget)} />
       </label>
       <button type="button" onclick={() => { ownSizeError = null; editor?.chain().focus().setSceneBreakSize(null).run(); }}>Use default size</button>
       {#if ownSizeError}<span class="field-error" id="sb-own-size-err" role="alert">{ownSizeError}</span>{/if}
@@ -324,7 +328,7 @@
       <label>Default size (%)
         <input type="number" min={ORNAMENT_MIN} max={ORNAMENT_MAX} step="1" value={bookStyle.sceneBreak.size ?? ''}
                aria-invalid={defaultSizeError ? 'true' : undefined} aria-describedby={defaultSizeError ? 'sb-def-size-err' : undefined}
-               onchange={(e) => setDefaultSize(e.currentTarget.value)} />
+               onchange={(e) => setDefaultSize(e.currentTarget)} />
       </label>
       <button type="button" onclick={() => setDefaultSize(null)}>Standard size</button>
       {#if defaultSizeError}<span class="field-error" id="sb-def-size-err" role="alert">{defaultSizeError}</span>{/if}
@@ -371,7 +375,7 @@
   .editor :global(.scene-break-handle) { position: absolute; bottom: 0; width: 0.9rem; height: 0.9rem; margin-left: -0.45rem; background: var(--accent, #2563eb); border: 2px solid var(--bg, #fff); border-radius: 2px; cursor: ew-resize; touch-action: none; }
   .editor :global(.scene-break-handle:focus-visible) { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-  .editor :global(.scene-break-img.sized) { max-width: 100%; max-height: calc(var(--page-text-h, 100vh) / 3); height: auto; object-fit: contain; }
+  .editor :global(.scene-break-img.sized) { max-width: 100%; max-height: calc(var(--page-text-h, 100vh) / 3); height: auto; }
   .editor :global(.wf-image) { margin: 1.2em 0; text-align: center; }
   .editor :global(.wf-image img) { max-width: 100%; height: auto; border-radius: 2px; }
   .editor :global(.wf-image img:not([src])) { display: none; }

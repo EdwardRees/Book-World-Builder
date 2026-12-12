@@ -152,7 +152,9 @@ pub(super) fn ornament_size(own: Option<&Value>, book_default: Option<u32>) -> O
 /// The width and height of an image scene break, in the caller's units (EMU for Word, inches for ODT).
 /// `img_w`/`img_h` are the picture's natural size in those units (only the proportions matter with a size).
 /// No size: the picture fitted into the `fallback` box, never enlarged (the fixed rendering). A size: that percent of
-/// `text_w`, proportions kept, with the height capped at a third of `text_h` (the editor's `ornamentBox`).
+/// `text_w`, proportions kept, with the height capped at a third of `text_h`. Callers pass their maximum image height
+/// as `text_h`: the text height minus 0.1 in with a book layout, a fixed 8 in otherwise (so not exactly a third of
+/// the text height). The editor and Read page use CSS with the same idea but their own base (see the changelog).
 pub(super) fn ornament_extent(size: Option<u32>, img_w: f64, img_h: f64, text_w: f64, text_h: f64, fallback: (f64, f64)) -> (f64, f64) {
     match size {
         None => {

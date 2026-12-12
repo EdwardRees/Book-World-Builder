@@ -209,7 +209,7 @@ describe('ornament drag handle', () => {
     expect(c.n).toBe(1);
     expect(size(ed)).toBe(60);
   });
-  it('stopEvent keeps editor keys (undo, delete, Esc) for ProseMirror but takes the handle keys and pointers', async () => {
+  it('stopEvent keeps editor keys (undo, delete, Esc) for ProseMirror but takes the handle keys, Tab and pointers', async () => {
     const ed = make(brk({ size: 40 }));
     await flush();
     select(ed);
@@ -223,8 +223,9 @@ describe('ornament drag handle', () => {
     const pd = ptr('pointerdown', 0);
     handle(ed)!.dispatchEvent(pd);
     expect(stop(pd)).toBe(true);
-    // last: it really deletes the selected break, proving the key reaches ProseMirror
-    expect(stop(k('keydown', { key: 'Backspace' }))).toBe(false);
+    expect(stop(k('keydown', { key: 'Tab' }))).toBe(true); // focus moves; ProseMirror's keymap must not see it
+    expect(stop(k('keydown', { key: 'Tab', shiftKey: true }))).toBe(true);
+    expect(stop(k('keydown', { key: 'Backspace' }))).toBe(false); // (that it then deletes is checked through the real editor)
   });
   it('re-measures the standard size when the picture loads', async () => {
     const ed = make(brk({}), () => ({ ...IMG, size: null }));
@@ -234,5 +235,62 @@ describe('ornament drag handle', () => {
     measure(ed);
     img(ed)!.dispatchEvent(new Event('load'));
     expect(handle(ed)!.getAttribute('aria-valuenow')).toBe('23');
+  });
+});
+
+describe('data-size attribute', () => {
+  const parsed = (html: string) => {
+    const ed = make({ type: 'paragraph' });
+    ed.commands.setContent(html);
+    return ed.getJSON().content!.find((n) => n.type === 'sceneBreak')!.attrs!.size;
+  };
+  it.each([['x'], ['500'], ['12.5'], ['']])('parses data-size=%j as no size', (v) => {
+    expect(parsed(`<div data-scene-break data-size="${v}"></div>`)).toBeNull();
+  });
+  it('parses a valid one and renders it back', () => {
+    expect(parsed('<div data-scene-break data-size="40"></div>')).toBe(40);
+    expect(editor!.getHTML()).toContain('data-size="40"');
+    editor!.commands.setContent('<div data-scene-break></div>');
+    expect(editor!.getHTML()).not.toContain('data-size');
+  });
+});
+
+describe('ornament picture cap and handle position', () => {
+  const natural = (ed: Editor, w: number, h: number) => {
+    Object.defineProperty(img(ed)!, 'naturalWidth', { value: w, configurable: true });
+    Object.defineProperty(img(ed)!, 'naturalHeight', { value: h, configurable: true });
+    img(ed)!.dispatchEvent(new Event('load'));
+  };
+  it('once the picture loads, a sized one is capped to a third of the text height times its aspect', async () => {
+    const ed = make(brk({ size: 100 }));
+    await flush();
+    natural(ed, 100, 400);
+    expect(img(ed)!.style.maxWidth).toBe('calc(var(--page-text-h, 100vh) / 3 * 0.25)');
+  });
+  it('an unsized picture gets no max-width, and clearing the size removes it', async () => {
+    const ed = make(brk({}), () => ({ ...IMG, size: null }));
+    await flush();
+    natural(ed, 100, 400);
+    expect(img(ed)!.style.maxWidth).toBe('');
+    ed.destroy();
+    const sized = make(brk({ size: 50 }));
+    await flush();
+    natural(sized, 100, 400);
+    expect(img(sized)!.style.maxWidth).not.toBe('');
+    let pos = -1;
+    sized.state.doc.descendants((n, p) => { if (n.type.name === 'sceneBreak') pos = p; });
+    sized.view.dispatch(sized.state.tr.setSelection(NodeSelection.create(sized.state.doc, pos)));
+    sized.chain().setSceneBreakSize(null).run();
+    expect(img(sized)!.style.maxWidth).toBe('');
+  });
+  it('the handle sits at the picture edge as rendered, not at the stored percent', async () => {
+    const ed = make(brk({ size: 100 }));
+    await flush();
+    let pos = -1;
+    ed.state.doc.descendants((n, p) => { if (n.type.name === 'sceneBreak') pos = p; });
+    ed.view.dispatch(ed.state.tr.setSelection(NodeSelection.create(ed.state.doc, pos)));
+    Object.defineProperty(img(ed)!, 'offsetWidth', { value: 40, configurable: true });
+    img(ed)!.dispatchEvent(new Event('load'));
+    expect((ed.view.dom.querySelector('.scene-break-handle') as HTMLElement).style.left).toBe('calc(50% + 20px)');
   });
 });

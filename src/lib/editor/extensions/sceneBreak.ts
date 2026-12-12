@@ -132,21 +132,30 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
         const w = dom.clientWidth;
         return img && w > 0 && img.offsetWidth > 0 ? Math.min(ORNAMENT_MAX, Math.max(ORNAMENT_MIN, Math.round((img.offsetWidth / w) * 100))) : null;
       };
+      /** The handle follows the picture as drawn (the height cap can make it narrower than the size says). */
       const syncHandle = (live?: number) => {
         const n = live ?? currentSize();
         if (n === null) handle.removeAttribute('aria-valuenow'); else handle.setAttribute('aria-valuenow', String(n));
-        handle.style.left = `calc(50% + ${(n ?? 100) / 2}%)`;
+        const w = image()?.offsetWidth ?? 0;
+        handle.style.left = w > 0 ? `calc(50% + ${w / 2}px)` : `calc(50% + ${(n ?? 100) / 2}%)`;
+      };
+      /** A sized picture is at most a third of the text height tall: cap its width by its proportions (the EPUB rule),
+       *  so the box is the picture and the handle can sit on its edge. Needs the natural size, so it runs on load. */
+      const cap = (img: HTMLImageElement) => {
+        if (img.classList.contains('sized') && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          img.style.maxWidth = `calc(var(--page-text-h, 100vh) / 3 * ${img.naturalWidth / img.naturalHeight})`;
+        } else img.style.removeProperty('max-width');
       };
       const preview = (n: number) => {
         const img = image();
-        if (img) { img.classList.add('sized'); img.style.width = `${n}%`; }
+        if (img) { img.classList.add('sized'); img.style.width = `${n}%`; cap(img); }
         syncHandle(n);
       };
       /** One transaction: one undo step. */
       let dead = false;
       const commit = (n: number) => {
         const pos = getPos();
-        if (dead || typeof pos !== 'number') return;
+        if (dead || !editor.isEditable || typeof pos !== 'number') return;
         if (cleanSize(current.attrs.size) !== n) {
           editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, size: n }));
         } else render();
@@ -195,7 +204,9 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
         if (c.style === 'asset' && c.assetId && shown && dom.dataset.asset === c.assetId) {
           // Same picture: only the size can have changed. Keeping the element keeps focus on the handle.
           if (size !== null) { shown.classList.add('sized'); shown.style.width = `${size}%`; }
-          else { shown.classList.remove('sized'); shown.style.removeProperty('width'); if (!shown.getAttribute('style')) shown.removeAttribute('style'); }
+          else { shown.classList.remove('sized'); shown.style.removeProperty('width'); }
+          cap(shown);
+          if (size === null && !shown.getAttribute('style')) shown.removeAttribute('style');
           if (selected) syncHandle();
           return;
         }
@@ -213,7 +224,7 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
               img.classList.add('sized');
               img.style.width = `${size}%`;
             }
-            img.addEventListener('load', () => { if (selected) syncHandle(); });
+            img.addEventListener('load', () => { cap(img); if (selected) syncHandle(); });
             img.src = src;
             dom.dataset.asset = c.assetId!;
             put(img);
@@ -232,9 +243,11 @@ export const SceneBreak = Node.create<SceneBreakOptions, { views: Set<() => void
           render();
           return true;
         },
-        selectNode() { selected = true; dom.classList.add('ProseMirror-selectednode'); if (image()) { dom.append(handle); syncHandle(); } },
+        selectNode() { if (!editor.isEditable) return; selected = true; dom.classList.add('ProseMirror-selectednode'); if (image()) { dom.append(handle); syncHandle(); } },
         deselectNode() { selected = false; dom.classList.remove('ProseMirror-selectednode'); handle.remove(); },
-        stopEvent: (e) => e.target instanceof globalThis.Node && handle.contains(e.target) && (!(e instanceof KeyboardEvent) || handled(e)),
+        // Tab and Shift+Tab are ours but not prevented: the browser moves focus, and ProseMirror's keymap (indent,
+        // which would replace the selected break) never sees them.
+        stopEvent: (e) => e.target instanceof globalThis.Node && handle.contains(e.target) && (!(e instanceof KeyboardEvent) || handled(e) || e.key === 'Tab'),
         destroy() { dead = false; stopDrag(true); dead = true; views.delete(render); },
         ignoreMutation: () => true
       };

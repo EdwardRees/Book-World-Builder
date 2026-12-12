@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NodeSelection } from '@tiptap/pm/state';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { Matcher } from '$lib/mentions';
 
@@ -31,5 +32,12 @@ describe('ReadView ornament size', () => {
     const img = await render({});
     expect(img!.getAttribute('style')).toBeNull();
     expect(img!.className).toBe('scene-break-img');
+  });
+  it('a selected break in the read-only page shows no resize handle', async () => {
+    await render({ size: 40 });
+    const ed = (document.querySelector('.reader .ProseMirror') as HTMLElement & { editor: import('@tiptap/core').Editor }).editor;
+    ed.view.dispatch(ed.state.tr.setSelection(NodeSelection.create(ed.state.doc, 0)));
+    await settle();
+    expect(document.querySelector('.scene-break-handle')).toBeNull();
   });
 });

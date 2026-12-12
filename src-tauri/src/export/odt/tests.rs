@@ -662,6 +662,14 @@ fn odt_round_trip_keeps_numbered_lists_scene_breaks_images_and_notes() {
     super::super::tests::assert_rich_round_trip(&prev);
 }
 
+#[test]
+fn odt_with_a_sized_ornament_re_imports_at_the_standard_size() {
+    let f = fx();
+    super::super::tests::sized_ornament_book(&f);
+    let prev = preview_from_bytes("sized.odt", &f.odt(&bare())).unwrap();
+    super::super::tests::assert_sized_ornament_imports_unsized(&prev);
+}
+
 fn fmt_p(t: &str, attrs: serde_json::Value) -> serde_json::Value {
     json!({"type":"paragraph","attrs":attrs,"content":[text(t)]})
 }
@@ -762,7 +770,7 @@ fn odt_break(node: serde_json::Value, default_size: Option<u32>) -> String {
     content(&f.odt(&bare()))
 }
 
-// The fixture picture is 40 x 40 px; the bare layout's text box is 6.5 x 8 in (a third of the height: 2.667 in).
+// The fixture picture is 40 x 40 px; the bare layout's text box is 6.5 x 8 in (the image height limit is 8 in, so the cap is a third of that: 2.667 in).
 #[test]
 fn odt_ornament_without_a_size_keeps_the_fixed_box() {
     let want = r#"svg:width="0.400in" svg:height="0.400in""#;
@@ -781,7 +789,7 @@ fn odt_ornament_size_comes_from_the_node_then_the_book_default() {
     for bad in [json!("big"), json!(500), json!(12.5)] {
         assert!(odt_break(json!({"size": bad}), Some(30)).contains(&sq("1.950")), "{bad}");
     }
-    assert!(odt_break(json!({"size": 60}), Some(30)).contains(&sq("2.667")), "capped at a third of the text height");
+    assert!(odt_break(json!({"size": 60}), Some(30)).contains(&sq("2.667")), "capped at a third of the maximum image height");
 }
 
 #[test]

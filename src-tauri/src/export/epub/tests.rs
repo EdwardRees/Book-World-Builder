@@ -669,8 +669,9 @@ fn epub_ornament_without_a_size_is_unchanged() {
 
 #[test]
 fn epub_ornament_size_is_a_percent_width_with_a_proportional_height_cap() {
-    // the fixture picture is square, so the cap (a third of the screen height) is 33.3vh wide
-    let st = |w: u32| format!("style=\"width:{w}%;max-width:33.3vh;max-height:none\"");
+    // the fixture picture is square, so the cap (a third of the screen height) is 33.3vh wide; an em rule comes first
+    // for readers without vh
+    let st = |w: u32| format!("style=\"width:{w}%;max-width:12.0em;max-width:33.3vh;max-height:none\"");
     assert!(epub_break(json!({"size": 20}), None).contains(&st(20)));
     assert!(epub_break(json!({}), Some(30)).contains(&st(30)), "default applies");
     assert!(epub_break(json!({"size": 60}), Some(30)).contains(&st(60)), "own beats default");

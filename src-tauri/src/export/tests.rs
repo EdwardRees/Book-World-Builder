@@ -696,6 +696,33 @@ pub(super) fn assert_rich_round_trip(prev: &crate::import::ImportPreview) {
     assert_eq!(img["attrs"]["alt"], "A red square");
 }
 
+/// A sized image ornament comes back from an export as an image break at the standard size (no size attr).
+pub(super) fn assert_sized_ornament_imports_unsized(prev: &crate::import::ImportPreview) {
+    let blocks = prev.chapters[0].content["content"].as_array().unwrap();
+    let br: Vec<_> = blocks.iter().filter(|n| n["type"] == "sceneBreak").collect();
+    assert_eq!(br.len(), 1, "{blocks:?}");
+    assert_eq!(br[0]["attrs"]["style"], "asset");
+    assert!(br[0]["attrs"]["importKey"].is_string());
+    assert!(br[0]["attrs"].get("size").map_or(true, |v| v.is_null()), "{}", br[0]);
+}
+
+pub(super) fn sized_ornament_book(f: &Fx) {
+    let orn = f.image("orn.png", "");
+    f.add("chapter", Some("1"), "Sized", doc(vec![
+        p(vec![text("Before.")]),
+        json!({"type":"sceneBreak","attrs":{"style":"asset","assetId":orn,"size":60}}),
+        p(vec![text("After.")]),
+    ]));
+}
+
+#[test]
+fn docx_with_a_sized_ornament_re_imports_at_the_standard_size() {
+    let f = fx();
+    sized_ornament_book(&f);
+    let prev = preview_from_bytes("sized.docx", &f.export(&bare())).unwrap();
+    assert_sized_ornament_imports_unsized(&prev);
+}
+
 #[test]
 fn round_trip_keeps_numbered_lists_scene_breaks_images_and_notes() {
     let f = fx();
@@ -970,7 +997,7 @@ fn docx_break(node: Value, default_size: Option<u32>) -> String {
     part(&f.export(&bare()), "word/document.xml").unwrap()
 }
 
-// The fixture picture is 40 x 40 px; the bare layout's text box is 5 943 600 x 7 315 200 EMU (a third of it: 2 438 400).
+// The fixture picture is 40 x 40 px; the bare layout's text box is 5 943 600 x 7 315 200 EMU (its image height limit is 7 315 200, so the cap is a third of that: 2 438 400).
 #[test]
 fn docx_ornament_without_a_size_keeps_the_fixed_box() {
     let d = docx_break(json!({}), None);
@@ -990,7 +1017,7 @@ fn docx_ornament_size_comes_from_the_node_then_the_book_default() {
     for bad in [json!("big"), json!(500), json!(12.5)] {
         assert_eq!(docx_cx(&docx_break(json!({"size": bad}), Some(30))), w(30), "corrupt own falls to the default: {bad}");
     }
-    // a big size is capped at a third of the text height, aspect kept
+    // a big size is capped at a third of the maximum image height (max_img_h, 8 in here), aspect kept
     let d = docx_break(json!({"size": 60}), Some(30));
     assert!(d.contains(r#"<wp:extent cx="2438400" cy="2438400"/>"#), "{d}");
 }

@@ -328,13 +328,15 @@ impl Renderer<'_> {
                     // With a size the width is that percent of the text column. The cap on the height is a third of the
                     // screen/page (33.3vh: an EPUB has no fixed text height), expressed as a max-width of 33.3vh times the
                     // picture's proportions so the picture never distorts; `max-height: none` lifts the 2.5em default.
+                    // An `em` declaration comes first for readers that do not understand `vh` (12em tall, by the same
+                    // proportions); readers that do use the later one. (`max-width: 100%` would not cap the height.)
                     let style_attr = match ornament_size(own_size, self.book.scene_break_size) {
                         Some(p) => {
                             let aspect = match (img.width, img.height) {
                                 (Some(w), Some(h)) if w > 0 && h > 0 => w as f64 / h as f64,
                                 _ => 1.0,
                             };
-                            format!(" style=\"width:{p}%;max-width:{:.1}vh;max-height:none\"", 100.0 / 3.0 * aspect)
+                            format!(" style=\"width:{p}%;max-width:{:.1}em;max-width:{:.1}vh;max-height:none\"", 12.0 * aspect, 100.0 / 3.0 * aspect)
                         }
                         None => String::new(),
                     };
