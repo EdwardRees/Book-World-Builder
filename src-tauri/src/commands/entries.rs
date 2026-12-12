@@ -645,12 +645,23 @@ pub(crate) fn update_entry_impl(conn: &Connection, id: &str, u: EntryUpdate, kee
     };
     let body_changed = body != cur.body;
     let body_text = if body_changed || fields != cur.fields { index_text(&body, &fields, &super::book_states::states_search_text(&tx, id)?) } else { tx.query_row("SELECT body_text FROM entries WHERE id=?1", [id], |r| r.get(0))? };
+    // A type change drops the old position: unplaced in an untouched group, last in an ordered one.
+    let sort_order: Option<i64> = if entry_type != cur.summary.entry_type {
+        let last: Option<i64> = tx.query_row(
+            "SELECT max(sort_order) FROM entries WHERE world_id=?1 AND type=?2 AND id<>?3",
+            params![world_id, entry_type, id],
+            |r| r.get(0),
+        )?;
+        last.map(|m| m + 1)
+    } else {
+        cur.summary.sort_order
+    };
     tx.execute(
         "UPDATE entries SET name=?1, slug=?2, type=?3, subtype=?4, summary=?5, parent_id=?6, fields=?7, body=?8,
-                notes=?9, profile_asset_id=?10, template_id=?11, builtin_template=?12, body_text=?13, updated_at=?14 WHERE id=?15",
+                notes=?9, profile_asset_id=?10, template_id=?11, builtin_template=?12, body_text=?13, updated_at=?14, sort_order=?16 WHERE id=?15",
         params![
             name, slug, entry_type, subtype, summary, parent_id, fields.to_string(), body, notes, profile_asset_id,
-            template_id, builtin_template, body_text, now(), id
+            template_id, builtin_template, body_text, now(), id, sort_order
         ],
     )?;
     if renamed {
@@ -1364,5 +1375,24 @@ mod tests {
         assert!(out.iter().all(|e| e.sort_order.is_none()));
         let places = list_entries(&conn, &b.world_id, Some("place")).unwrap();
         assert_eq!(names(&places), ["Yonder", "Alcove"]);
+    }
+
+    #[test]
+    fn entry_order_changing_type_resets_sort_order() {
+        let (conn, b) = setup();
+        let ids = three(&conn, &b.world_id);
+        let item = create_entry(&conn, &b.world_id, "item", "Orb").unwrap().summary.id;
+        let ty = |id: &str, t: &str| update_entry(&conn, id, EntryUpdate { entry_type: Some(t.into()), ..Default::default() }).unwrap();
+        reorder_entries(&conn, &b.world_id, "character", &ids).unwrap();
+        // same-type update keeps it
+        let kept = update_entry(&conn, &ids[0], EntryUpdate { summary: Some(Some("x".into())), ..Default::default() }).unwrap();
+        assert_eq!(kept.summary.sort_order, Some(1));
+        // into an unordered group -> NULL
+        assert_eq!(ty(&ids[1], "place").summary.sort_order, None);
+        // into an ordered group -> appended
+        let moved = ty(&item, "character");
+        assert_eq!(moved.summary.sort_order, Some(4));
+        // moving the only placed entry of a group elsewhere leaves a group with no placed rows
+        assert_eq!(ty(&ids[1], "character").summary.sort_order, Some(5));
     }
 }
