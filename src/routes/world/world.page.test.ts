@@ -109,4 +109,79 @@ describe('World page ordering', () => {
     expect(document.querySelector('[role="alert"]')!.textContent).toContain('disk full');
     expect(api.listEntries.mock.calls.length).toBeGreaterThan(calls);
   });
+
+  it('ignores a second move while the first is pending', async () => {
+    let release!: (v: unknown) => void;
+    api.reorderEntries.mockImplementationOnce((_w: string, _t: string, ids: string[]) => new Promise((r) => { release = () => r(ordered(ids)); }));
+    await show();
+    alt('c2', 'ArrowUp');
+    alt('c2', 'ArrowUp');
+    await settle();
+    expect(api.reorderEntries).toHaveBeenCalledTimes(1);
+    release(null);
+    await settle();
+    expect(names().slice(0, 3)).toEqual(['Bob', 'Alice', 'Cara']);
+  });
+
+  it('after Sort A-Z announces and focuses the group heading', async () => {
+    api.listEntries.mockImplementation(async () => [
+      { id: 'c1', name: 'Alice', type: 'character', sort_order: 1 },
+      { id: 'c2', name: 'Bob', type: 'character', sort_order: 0 }
+    ]);
+    await show();
+    document.querySelector<HTMLButtonElement>('button.sort')!.click();
+    await settle(); await frame();
+    expect(document.activeElement).toBe(document.getElementById('g-character'));
+    expect(document.querySelector('[role="status"]')!.textContent).toBe('Characters sorted A to Z');
+  });
+
+  it('disables Sort A-Z while filtering', async () => {
+    api.listEntries.mockImplementation(async () => [
+      { id: 'c1', name: 'Alice', type: 'character', sort_order: 1 },
+      { id: 'c2', name: 'Bob', type: 'character', sort_order: 0 }
+    ]);
+    await show();
+    await setFilter('character');
+    expect(document.querySelector<HTMLButtonElement>('button.sort')!.disabled).toBe(true);
+  });
+
+  it('ignores a drop from another type', async () => {
+    await show();
+    li('p1').dispatchEvent(new Event('dragstart', { bubbles: true }));
+    const over = new Event('dragover', { bubbles: true, cancelable: true });
+    li('c1').dispatchEvent(over);
+    expect(over.defaultPrevented).toBe(false);
+    li('c1').dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(api.reorderEntries).not.toHaveBeenCalled();
+  });
+
+  it('blocks dragstart while filtering', async () => {
+    await show();
+    await setFilter('character');
+    li('c3').dispatchEvent(new Event('dragstart', { bubbles: true }));
+    li('c1').dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(api.reorderEntries).not.toHaveBeenCalled();
+  });
+
+  it('shows a failed Sort A-Z', async () => {
+    api.listEntries.mockImplementation(async () => [{ id: 'c1', name: 'Alice', type: 'character', sort_order: 1 }]);
+    api.clearEntryOrder.mockRejectedValue('nope');
+    await show();
+    document.querySelector<HTMLButtonElement>('button.sort')!.click();
+    await settle();
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('nope');
+  });
+
+  it('shows a failed drop and reloads', async () => {
+    api.reorderEntries.mockRejectedValue('bad');
+    await show();
+    const calls = api.listEntries.mock.calls.length;
+    li('c3').dispatchEvent(new Event('dragstart', { bubbles: true }));
+    li('c1').dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('bad');
+    expect(api.listEntries.mock.calls.length).toBeGreaterThan(calls);
+  });
 });

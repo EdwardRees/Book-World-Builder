@@ -40,12 +40,23 @@
     announceTimer = setTimeout(() => (announcement = text), 50);
   }
 
+  let busy = false;
+
+  /** Replaces one type's entries with the returned ones, keeping any the backend did not return. */
+  function mergeType(type: EntryType, updated: EntrySummary[]) {
+    const returned = new Set(updated.map((e) => e.id));
+    entries = [...entries.filter((e) => e.type !== type || !returned.has(e.id)), ...updated];
+  }
+
   /** Saves a new order for one type; the backend returns that type's entries, which replace the old ones. */
   async function applyOrder(type: EntryType, ids: string[], movedId?: string) {
-    if (!worldId) return;
+    const wid = worldId;
+    if (!wid || busy) return;
+    busy = true;
     try {
-      const updated = await data.reorderEntries(worldId, type, ids);
-      entries = [...entries.filter((e) => e.type !== type), ...updated];
+      const updated = await data.reorderEntries(wid, type, ids);
+      if (worldId !== wid) return;
+      mergeType(type, updated);
       if (movedId) {
         const moved = updated.find((e) => e.id === movedId);
         const pos = updated.findIndex((e) => e.id === movedId) + 1;
@@ -55,6 +66,8 @@
     } catch (err) {
       error = String(err);
       await refresh();
+    } finally {
+      busy = false;
     }
   }
 
@@ -80,16 +93,25 @@
     if (next) void applyOrder(g.type, next);
   }
 
-  async function sortAlpha(type: EntryType) {
-    if (!worldId) return;
+  async function sortAlpha(type: EntryType, label: string) {
+    const wid = worldId;
+    if (!wid || busy || !reorderOk) return;
+    busy = true;
     try {
-      const updated = await data.clearEntryOrder(worldId, type);
-      entries = [...entries.filter((e) => e.type !== type), ...updated];
+      const updated = await data.clearEntryOrder(wid, type);
+      if (worldId !== wid) return;
+      mergeType(type, updated);
+      announce(`${label} sorted A to Z`);
+      await tick();
+      requestAnimationFrame(() => document.getElementById(`g-${type}`)?.focus());
     } catch (err) {
       error = String(err);
       await refresh();
+    } finally {
+      busy = false;
     }
   }
+
   const worldId = $derived(manuscript.book?.world_id ?? null);
   const newOptions = $derived(templatesForType(newType, custom));
 
@@ -192,16 +214,16 @@
   {#each groups as g (g.type)}
     <section aria-labelledby="g-{g.type}">
       <div class="ghead">
-        <h3 id="g-{g.type}">{g.label}</h3>
+        <h3 id="g-{g.type}" tabindex="-1">{g.label}</h3>
         {#if g.entries.some((e) => e.sort_order != null)}
-          <button type="button" class="sort" aria-label="Sort {g.label} A to Z" onclick={() => sortAlpha(g.type)}>Sort A–Z</button>
+          <button type="button" class="sort" aria-label="Sort {g.label} A to Z" disabled={!reorderOk} onclick={() => sortAlpha(g.type, g.label)}>Sort A–Z</button>
         {/if}
       </div>
       <ul>
         {#each g.entries as e (e.id)}
           <li class:over={overId === e.id} draggable={reorderOk}
               ondragstart={() => { if (reorderOk) { dragId = e.id; dragType = g.type; } }}
-              ondragover={(ev) => { if (reorderOk && dragId) { ev.preventDefault(); overId = e.id; } }}
+              ondragover={(ev) => { if (reorderOk && dragId && dragType === g.type) { ev.preventDefault(); overId = e.id; } }}
               ondragleave={() => (overId = null)}
               ondrop={(ev) => { ev.preventDefault(); drop(g, e.id); }}
               ondragend={() => (dragId = dragType = overId = null)}>
@@ -245,6 +267,7 @@
   main { flex: 1; min-width: 0; overflow: auto; }
   .head { display: flex; justify-content: space-between; align-items: center; }
   h2 { margin: 0; font-size: 1rem; }
+  h3:focus { outline: none; }
   h3 { margin: 0.5rem 0 0.2rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
   input, select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.4rem; color: var(--fg); }
