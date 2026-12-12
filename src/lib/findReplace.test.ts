@@ -33,6 +33,20 @@ describe('findInString', () => {
     expect(findInString(t, 'cat', ci)).toEqual([{ from: 3, to: 6 }]);
     expect(findInString(t, 'x', ci)).toEqual([{ from: 1, to: 2 }]);
   });
+  it('folds per code point, also on the native lower-casing fast path', () => {
+    const r = (t: string, q: string) => findInString(t, q, ci).map((m) => [m.from, m.to]);
+    // non-ASCII but length-preserving text (curly quotes) takes the fast path with exact offsets
+    expect(r('He said \u201cCat\u201d and CAT', 'cat')).toEqual([[9, 12], [18, 21]]);
+    // capital sigma: whole-string lower-casing would give a final sigma at word ends; per code point it is always σ
+    expect(r('ΟΔΟΣ ΣΑΣ', 'σ')).toEqual([[3, 4], [5, 6], [7, 8]]);
+    // Kelvin sign and astral letters keep their length
+    expect(r('\u212Aelvin', 'kelvin')).toEqual([[0, 6]]);
+    expect(r('\u{10400}\u{10400} cat', '\u{10428}')).toEqual([[0, 2], [2, 4]]);
+    // 'İ' grows when lower-cased: offsets still map back, and a match never splits it
+    expect(r('a İİ cat İ', 'cat')).toEqual([[5, 8]]);
+    expect(r('İ', 'i')).toEqual([]);
+    expect(r('xİy', 'i\u0307')).toEqual([[1, 2]]);
+  });
 });
 
 const bold = { type: 'bold' };
@@ -54,6 +68,13 @@ describe('countInDoc', () => {
       ],
     };
     expect(countInDoc(doc, 'cat', ci)).toBe(5);
+  });
+  it('with a replacement, counts only the matches a replace would change', () => {
+    const doc: TipTapNode = { type: 'doc', content: [para(txt('Cat cat CAT')), para(txt('cat'))] };
+    expect(countInDoc(doc, 'cat', ci)).toBe(4);
+    expect(countInDoc(doc, 'cat', ci, 'cat')).toBe(2);
+    expect(countInDoc(doc, 'cat', ci, 'cat')).toBe(replaceInDoc(doc, 'cat', 'cat', ci).count);
+    expect(countInDoc(doc, 'cat', ci, 'dog')).toBe(4);
   });
 });
 

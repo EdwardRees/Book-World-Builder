@@ -5,6 +5,7 @@
   import { scanBook, replaceInBook, type BookScan } from '$lib/findBook';
   import type { FindOptions } from '$lib/findReplace';
   import { manuscript } from '$lib/stores/manuscript.svelte';
+  import { MAX_HIGHLIGHTS } from '$lib/editor/extensions/findReplace';
 
   let { editor, onclose }: { editor: Editor | undefined; onclose: () => void } = $props();
 
@@ -136,7 +137,8 @@
   const status = $derived.by(() => {
     if (findBar.message) return findBar.message;
     if (!findBar.query) return '';
-    const here = fs && fs.matches.length ? `${fs.current + 1} of ${fs.matches.length}` : '';
+    const capped = fs && fs.matches.length > MAX_HIGHLIGHTS ? ` (the ${MAX_HIGHLIGHTS.toLocaleString('en')} nearest highlighted)` : '';
+    const here = fs && fs.matches.length ? `${fs.current + 1} of ${fs.matches.length}${capped}` : '';
     if (findBar.scope === 'chapter') return here || 'No matches';
     if (!scan) return here ? `${here} in this chapter` : SEARCHING;
     if (scan.total === 0) return 'No matches';

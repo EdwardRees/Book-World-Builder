@@ -37,6 +37,19 @@ function fold(text: string): { folded: string; map: number[] } {
   return { folded, map };
 }
 
+/**
+ * The fast path for `fold`: the whole string lower-cased natively, when that is exactly what `fold` would give
+ * with every offset unchanged (null otherwise, so the caller folds per code point and maps offsets).
+ * Whole-string lower-casing differs from per-code-point lower-casing only for the context-sensitive final sigma
+ * (capital sigma, U+03A3), and no character's lower case is shorter than the character, so an unchanged length
+ * means every character kept its length (only a few, such as 'İ', grow).
+ */
+function lowerSameOffsets(text: string): string | null {
+  if (text.includes('\u03A3')) return null;
+  const lower = text.toLowerCase();
+  return lower.length === text.length ? lower : null;
+}
+
 /** Non-overlapping matches, left to right, as UTF-16 offsets into `text`. */
 export function findInString(text: string, query: string, opts: FindOptions): FindRange[] {
   if (!query || !text) return [];
@@ -44,11 +57,15 @@ export function findInString(text: string, query: string, opts: FindOptions): Fi
   let needle = query;
   let map: number[] | null = null;
   if (!opts.caseSensitive) {
-    const f = fold(text);
-    hay = f.folded;
     needle = query.toLowerCase();
     if (!needle) return [];
-    if (hay.length !== text.length) map = f.map;
+    const fast = lowerSameOffsets(text);
+    if (fast !== null) hay = fast;
+    else {
+      const f = fold(text);
+      hay = f.folded;
+      if (hay.length !== text.length) map = f.map;
+    }
   }
   const out: FindRange[] = [];
   let pos = 0;

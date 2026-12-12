@@ -143,6 +143,12 @@ describe('FindBar', () => {
     expect(status()).toBe('Replaced 2 matches.');
   });
 
+  it('says when only the nearest matches are highlighted', async () => {
+    render({ type: 'doc', content: [para('cat '.repeat(2100))] });
+    await type(input('Find'), 'cat');
+    expect(status()).toBe('1 of 2100 (the 2,000 nearest highlighted)');
+  });
+
   it('Escape calls onclose and Close does too', () => {
     render();
     key(input('Find'), 'Escape');

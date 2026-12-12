@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { FindReplace, findKey } from './extensions/findReplace';
+import { FindReplace, findKey, MAX_HIGHLIGHTS } from './extensions/findReplace';
 import { DEFAULT_FIND_OPTIONS } from '$lib/findReplace';
 import { lockEditor, unlockEditor } from '$lib/findBarState.svelte';
 
@@ -163,5 +163,24 @@ describe('find/replace extension', () => {
     unlockEditor(ed);
     ed.commands.insertContentAt(1, 'x');
     expect(ed.getText({ blockSeparator: '|' })).toBe('xThe cat sat. Cat!|A cat.');
+  });
+
+  it('typing with no query leaves the find state untouched (no rescan)', () => {
+    const { ed } = make();
+    const before = findKey.getState(ed.state);
+    ed.commands.insertContentAt(1, 'cat ');
+    expect(findKey.getState(ed.state)).toBe(before);
+  });
+
+  it(`highlights at most ${MAX_HIGHLIGHTS} matches, always including the current one, but finds them all`, () => {
+    const n = MAX_HIGHLIGHTS + 500;
+    const { ed, api, view } = make({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'cat '.repeat(n) }] }] });
+    api.set(view, { query: 'cat' });
+    expect(api.state(view).matches).toHaveLength(n);
+    expect(decoClasses(ed)).toHaveLength(MAX_HIGHLIGHTS);
+    api.goTo(view, n - 1);
+    expect(decoClasses(ed)).toHaveLength(MAX_HIGHLIGHTS);
+    const current = (findKey.getState(ed.state)!.decos.find() as unknown as { from: number; type: { attrs: { class: string } } }[]).filter((d) => d.type.attrs.class.includes('find-current'));
+    expect(current.map((d) => d.from)).toEqual([api.state(view).matches[n - 1].from]);
   });
 });

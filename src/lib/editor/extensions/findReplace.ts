@@ -49,15 +49,35 @@ function computeMatches(doc: PMNode, query: string, options: FindOptions): FindM
   return out;
 }
 
+/**
+ * At most this many matches are highlighted: the ones around the current match (which always is). Building
+ * decorations is what makes a common word slow (some 115 ms per keystroke for 30,000 matches in a 100,000-word
+ * chapter, about 6 ms for 2,000); every match is still found, counted and reachable with Next / Previous.
+ */
+export const MAX_HIGHLIGHTS = 2000;
+
 function decorate(doc: PMNode, matches: FindMatch[], current: number): DecorationSet {
   if (!matches.length) return DecorationSet.empty;
-  return DecorationSet.create(doc, matches.map((m, i) =>
-    Decoration.inline(m.from, m.to, { class: i === current ? 'find-match find-current' : 'find-match' })));
+  let lo = 0;
+  let hi = matches.length;
+  if (hi > MAX_HIGHLIGHTS) {
+    lo = Math.max(0, Math.min(current - MAX_HIGHLIGHTS / 2, matches.length - MAX_HIGHLIGHTS));
+    hi = lo + MAX_HIGHLIGHTS;
+  }
+  const decos: Decoration[] = [];
+  for (let i = lo; i < hi; i++)
+    decos.push(Decoration.inline(matches[i].from, matches[i].to, { class: i === current ? 'find-match find-current' : 'find-match' }));
+  return DecorationSet.create(doc, decos);
 }
 
-function rebuild(doc: PMNode, s: FindState): PluginState {
+/** Recomputes the matches; `current` (clamped) or, given `afterPos`, the first match from there on. */
+function rebuild(doc: PMNode, s: FindState, afterPos?: number): PluginState {
   const matches = computeMatches(doc, s.query, s.options);
-  const current = matches.length ? Math.min(Math.max(s.current, 0), matches.length - 1) : 0;
+  let current = matches.length ? Math.min(Math.max(s.current, 0), matches.length - 1) : 0;
+  if (afterPos !== undefined && matches.length) {
+    const i = matches.findIndex((m) => m.from >= afterPos);
+    current = i < 0 ? 0 : i;
+  }
   return { ...s, matches, current, decos: decorate(doc, matches, current) };
 }
 
@@ -88,14 +108,11 @@ export function createFindPlugin(isLocked: () => boolean = () => false): { plugi
           });
         }
         if (meta && 'current' in meta) return { ...prev, current: meta.current, decos: decorate(tr.doc, prev.matches, meta.current) };
-        if (meta && 'afterPos' in meta) {
-          const next = rebuild(tr.doc, prev);
-          const i = next.matches.findIndex((m) => m.from >= meta.afterPos);
-          const current = next.matches.length ? (i < 0 ? 0 : i) : 0;
-          return { ...next, current, decos: decorate(tr.doc, next.matches, current) };
-        }
+        if (meta && 'afterPos' in meta) return rebuild(tr.doc, prev, meta.afterPos);
         void state;
-        return tr.docChanged ? rebuild(tr.doc, prev) : prev;
+        // nothing to find (the bar is closed or its Find field is empty): typing costs nothing here
+        if (!tr.docChanged || !prev.query) return prev;
+        return rebuild(tr.doc, prev);
       }
     },
     props: { decorations: (state) => findKey.getState(state)?.decos ?? DecorationSet.empty }
