@@ -266,13 +266,18 @@
     await nextTick();
     findComp?.focusFind();
   }
-  function closeFind() {
+  async function closeFind() {
     findBar.open = false;
     if (!editor || editor.isDestroyed) return;
     editor.storage.findReplace.api?.clear(editor.view);
-    editor.commands.focus();
+    await nextTick(); // after the bar (which had focus) is removed
+    if (!editor.isDestroyed) editor.commands.focus();
   }
   function onWindowKey(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
+    const t = e.target as HTMLElement | null;
+    // a text field elsewhere on the page (e.g. the chapter breakdown) keeps the browser's own find
+    if (t?.closest?.('input, textarea, select, [contenteditable="true"]') && !el?.contains(t) && !t.closest('[role="search"]')) return;
     if (find && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       void openFind();

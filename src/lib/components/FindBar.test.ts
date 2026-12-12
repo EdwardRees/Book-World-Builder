@@ -255,6 +255,89 @@ describe('FindBar', () => {
       expect(text()).toBe('The cat sat. Cat!A cat.');
     });
 
+    it('Replace all rescans just before replacing, so a stale scan is never applied', async () => {
+      m.scanBook.mockResolvedValue(scan([2]));
+      m.replaceInBook.mockResolvedValue({ replaced: 2, chapters: 1 });
+      render();
+      await type(input('Find'), 'cat');
+      await chooseBook();
+      m.scanBook.mockClear();
+      button('Replace all').click(); await settle(0);
+      expect(m.scanBook).toHaveBeenCalledTimes(1);
+      confirmBtn('Replace').click(); await settle(0);
+      expect(m.scanBook.mock.invocationCallOrder[0]).toBeLessThan(m.replaceInBook.mock.invocationCallOrder[0]);
+    });
+
+    it('if the reload fails after the replace, says so, and keeps the editor read-only', async () => {
+      m.scanBook.mockResolvedValue(scan([2]));
+      m.replaceInBook.mockResolvedValue({ replaced: 2, chapters: 1 });
+      m.ms.reloadAfterReplace.mockRejectedValueOnce(new Error('boom'));
+      render();
+      await type(input('Find'), 'cat');
+      await chooseBook();
+      button('Replace all').click(); await settle(0);
+      confirmBtn('Replace').click(); await settle(0);
+      const alert = document.querySelector('[role="alert"]')!.textContent!;
+      expect(alert).toContain('The text was replaced, but the chapter could not be reloaded. Reopen the chapter to see the changes.');
+      expect(document.body.textContent).not.toContain('Nothing was replaced');
+      expect(editor!.isEditable).toBe(false);
+      unmount(app!); app = undefined;
+      expect(editor!.isEditable).toBe(false);
+    });
+
+    it('moves focus to Cancel when the question opens and back to Replace all on Cancel', async () => {
+      m.scanBook.mockResolvedValue(scan([2]));
+      render();
+      await type(input('Find'), 'cat');
+      await chooseBook();
+      button('Replace all').focus();
+      button('Replace all').click(); await settle(0);
+      expect(document.activeElement).toBe(confirmBtn('Cancel'));
+      expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+      confirmBtn('Cancel').click(); await settle(0);
+      expect(document.activeElement).toBe(button('Replace all'));
+    });
+
+    it('locks the editor before the scan and disables Next and the chapter list while asking', async () => {
+      m.scanBook.mockResolvedValue(scan([2]));
+      render();
+      await type(input('Find'), 'cat');
+      await chooseBook();
+      let editableDuringScan: boolean | undefined;
+      m.scanBook.mockImplementationOnce(async () => { editableDuringScan = editor!.isEditable; return scan([2]); });
+      button('Replace all').click(); await settle(0);
+      expect(editableDuringScan).toBe(false);
+      expect(button('Next').disabled).toBe(true);
+      expect(document.querySelector<HTMLButtonElement>('[aria-label="Matches by chapter"] button')!.disabled).toBe(true);
+    });
+
+    it('rescans when the open chapter changes, so counts do not go stale', async () => {
+      m.scanBook.mockResolvedValue(scan([3, 1]));
+      render();
+      await type(input('Find'), 'cat');
+      await chooseBook();
+      expect(status()).toContain('4 matches in 2 chapters');
+      m.scanBook.mockClear();
+      m.scanBook.mockResolvedValue(scan([0, 1]));
+      editor!.commands.setContent({ type: 'doc', content: [para('nothing')] });
+      await settle(300); await settle(300);
+      expect(m.scanBook).toHaveBeenCalledTimes(1);
+      expect(status()).toContain('1 match in 1 chapter');
+    });
+
+    it('rescans straight after a single Replace in whole-book scope', async () => {
+      m.scanBook.mockResolvedValue(scan([3]));
+      render();
+      await type(input('Find'), 'cat');
+      await type(input('Replace with'), 'dog');
+      await chooseBook();
+      m.scanBook.mockClear();
+      m.scanBook.mockResolvedValue(scan([2]));
+      button('Replace').click(); await settle(0);
+      expect(m.scanBook).toHaveBeenCalledTimes(1);
+      expect(status()).toContain('2 matches in 1 chapter');
+    });
+
     it('does not replace when the save before it fails', async () => {
       m.scanBook.mockResolvedValue(scan([2]));
       render();

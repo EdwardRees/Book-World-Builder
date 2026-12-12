@@ -56,7 +56,7 @@ describe('Editor find', () => {
     expect(findBar.open).toBe(false);
     expect(document.querySelector('[role="search"]')).toBeNull();
     expect(document.querySelectorAll('.find-match')).toHaveLength(0);
-    expect(document.activeElement).toBe(document.querySelector('.ProseMirror'));
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector('.ProseMirror'))); // TipTap focuses on the next frame
   });
 
   it('prefills Find from a one-line selection', async () => {
@@ -65,5 +65,17 @@ describe('Editor find', () => {
     ed.commands.setTextSelection({ from: 5, to: 8 });
     ctrlF(); await settle();
     expect(document.querySelector<HTMLInputElement>('input[aria-label="Find"]')!.value).toBe('cat');
+  });
+
+  it('keeps the browser find for Ctrl+F inside another text field, but not from the page body', async () => {
+    await render({ find: true });
+    const other = document.createElement('input');
+    document.body.appendChild(other);
+    const e = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+    other.dispatchEvent(e); await settle();
+    expect(e.defaultPrevented).toBe(false);
+    expect(document.querySelector('[role="search"]')).toBeNull();
+    ctrlF(); await settle();
+    expect(document.querySelector('[role="search"]')).not.toBeNull();
   });
 });

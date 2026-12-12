@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, untrack, tick as tick_ } from 'svelte';
   import type { Editor } from '@tiptap/core';
   import { findBar, findOptions } from '$lib/findBarState.svelte';
   import { scanBook, replaceInBook, type BookScan } from '$lib/findBook';
@@ -16,6 +16,12 @@
   /** Set while the "Replace N matches in M chapters?" row is showing; holds the (fresh) scan it will apply. */
   let confirm = $state.raw<BookScan | null>(null);
   let seq = 0;
+  /** Bumped when the open chapter's text changes, so the whole-book counts are read again. */
+  let rescan = $state(0);
+  let docTimer: ReturnType<typeof setTimeout> | undefined;
+  let immediate = false;
+  let replaceAllBtn = $state<HTMLButtonElement>();
+  let cancelBtn = $state<HTMLButtonElement>();
   let scanned = false;
 
   export function focusFind() {
@@ -37,10 +43,16 @@
   $effect(() => {
     const ed = editor;
     if (!ed) return;
-    const bump = () => { tick = ++ticks; };
+    const bump = ({ transaction }: { transaction?: { docChanged: boolean } } = {}) => {
+      tick = ++ticks;
+      if (transaction?.docChanged && findBar.scope === 'book' && findBar.query && !confirm) {
+        clearTimeout(docTimer);
+        docTimer = setTimeout(() => { rescan++; }, 300);
+      }
+    };
     ed.on('transaction', bump);
     bump();
-    return () => ed.off('transaction', bump);
+    return () => { ed.off('transaction', bump); clearTimeout(docTimer); };
   });
 
   // Apply the query to the editor (and again whenever the editor remounts), selecting the first match without taking focus.
@@ -79,7 +91,7 @@
   }
 
   $effect(() => {
-    void findBar.query; void findBar.caseSensitive; void findBar.wholeWord;
+    void findBar.query; void findBar.caseSensitive; void findBar.wholeWord; void rescan;
     const book = findBar.scope === 'book' && findBar.query && manuscript.book?.book_id;
     seq++;
     if (!book) { scan = null; return; }
@@ -92,8 +104,8 @@
       } catch (e) {
         if (my === seq) { scan = null; err = `Could not search the whole book: ${msg(e)}`; }
       }
-    }, scanned ? 250 : 0);
-    scanned = true;
+    }, immediate ? 0 : scanned ? 250 : 0);
+    scanned = true; immediate = false;
     return () => clearTimeout(t);
   });
 
@@ -142,7 +154,9 @@
 
   function replaceOne() {
     const a = api();
-    if (a && editor) a.replaceCurrent(editor.view);
+    if (!a || !editor || confirm || busy) return;
+    a.replaceCurrent(editor.view);
+    if (findBar.scope === 'book' && findBar.query) { clearTimeout(docTimer); immediate = true; rescan++; }
   }
 
   async function replaceAll() {
@@ -154,25 +168,31 @@
       findBar.message = n ? `Replaced ${plural(n, 'match', 'matches')}.` : 'No matches';
       return;
     }
+    if (busy || confirm) return;
     busy = true;
     seq++;
+    let keep = false;
     try {
+      editor.setEditable(false); // before the scan, so typing during it cannot make the replace stale
       const s = await freshScan();
       if (!s) return;
       scan = s;
       if (s.total === 0) { findBar.message = 'No matches'; return; }
-      editor.setEditable(false); // so the scan cannot go stale while the question is open
       confirm = s;
+      keep = true;
     } catch (e) {
       err = `Could not search the whole book: ${msg(e)}`;
     } finally {
       busy = false;
+      if (!keep && editor && !editor.isDestroyed) editor.setEditable(true);
     }
+    if (keep) { await tick_(); cancelBtn?.focus(); }
   }
 
   function cancelConfirm() {
     confirm = null;
     if (editor && !editor.isDestroyed) editor.setEditable(true);
+    replaceAllBtn?.focus();
   }
 
   async function confirmReplace() {
@@ -181,6 +201,7 @@
     if (!s || !bookId) return;
     busy = true; err = null;
     const ed = editor;
+    let keepReadOnly = false;
     try {
       await manuscript.flush();
       if (manuscript.saveState === 'error') {
@@ -191,14 +212,22 @@
       findBar.message = r.replaced
         ? `Replaced ${plural(r.replaced, 'match', 'matches')} in ${plural(r.chapters, 'chapter', 'chapters')}. Each chapter's earlier text is in History.`
         : 'No matches';
-      await manuscript.reloadAfterReplace();
+      try {
+        await manuscript.reloadAfterReplace();
+      } catch {
+        // The database changed but this editor still holds the old text: keep it read-only so a keystroke cannot save the old text back.
+        keepReadOnly = true;
+        findBar.message = '';
+        err = 'The text was replaced, but the chapter could not be reloaded. Reopen the chapter to see the changes.';
+      }
     } catch (e) {
       err = `Nothing was replaced: ${msg(e)}`;
     } finally {
       confirm = null;
       busy = false;
-      if (ed && !ed.isDestroyed) ed.setEditable(true);
+      if (!keepReadOnly && ed && !ed.isDestroyed) ed.setEditable(true);
     }
+    if (!keepReadOnly) replaceAllBtn?.focus();
   }
   onDestroy(() => { if (confirm && editor && !editor.isDestroyed) editor.setEditable(true); });
 
@@ -237,19 +266,19 @@
     </label>
   </div>
   <div class="row">
-    <button type="button" onclick={() => step(-1)} disabled={!findBar.query}>Previous</button>
-    <button type="button" onclick={() => step(1)} disabled={!findBar.query}>Next</button>
+    <button type="button" onclick={() => step(-1)} disabled={!findBar.query || !!confirm || busy}>Previous</button>
+    <button type="button" onclick={() => step(1)} disabled={!findBar.query || !!confirm || busy}>Next</button>
     <button type="button" onclick={replaceOne} disabled={!fs?.matches.length || !!confirm || busy}
             title={findBar.scope === 'book' ? 'Replaces in the open chapter only' : undefined}>Replace</button>
-    <button type="button" onclick={replaceAll} disabled={!findBar.query || !!confirm || busy}>Replace all</button>
+    <button type="button" bind:this={replaceAllBtn} onclick={replaceAll} aria-disabled={!findBar.query || undefined}>Replace all</button>
     <button type="button" onclick={onclose}>Close</button>
     <span class="status" role="status" aria-live="polite">{status}</span>
   </div>
   {#if confirm}
-    <div class="row confirm" role="group" aria-label="Confirm replace all">
+    <div class="row confirm" role="alertdialog" aria-label="Confirm replace all">
       <span>Replace {plural(confirm.total, 'match', 'matches')} in {plural(confirm.chapters.filter((c) => c.count > 0).length, 'chapter', 'chapters')}?</span>
       <button type="button" onclick={confirmReplace} disabled={busy}>Replace</button>
-      <button type="button" onclick={cancelConfirm} disabled={busy}>Cancel</button>
+      <button type="button" bind:this={cancelBtn} onclick={cancelConfirm} disabled={busy}>Cancel</button>
     </div>
   {/if}
   {#if err}<div class="err" role="alert">{err}</div>{/if}
@@ -258,7 +287,7 @@
       {#each chaptersWithMatches as c (c.id)}
         <li>
           <button type="button" aria-label="{c.label}, {plural(c.count, 'match', 'matches')}" aria-current={c.id === manuscript.current?.id ? 'true' : undefined}
-                  onclick={() => hop(c.id, 'first')}><span>{c.label}</span> <span class="count">{c.count}</span></button>
+                  disabled={!!confirm || busy} onclick={() => hop(c.id, 'first')}><span>{c.label}</span> <span class="count">{c.count}</span></button>
         </li>
       {/each}
     </ul>
