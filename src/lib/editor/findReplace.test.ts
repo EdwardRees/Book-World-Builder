@@ -46,6 +46,16 @@ describe('find/replace extension', () => {
     expect(ranges(ed)).toEqual([[1, 4], [16, 19]]);
   });
 
+  it('goTo selects a given match', () => {
+    const { ed, api, view } = make();
+    api.set(view, { query: 'cat' });
+    api.goTo(view, 2);
+    expect(api.state(view).current).toBe(2);
+    expect([ed.state.selection.from, ed.state.selection.to]).toEqual([22, 25]);
+    api.goTo(view, 9);
+    expect(api.state(view).current).toBe(2);
+  });
+
   it('next and prev wrap, update current and select the match', () => {
     const { ed, api, view } = make();
     api.set(view, { query: 'cat' });

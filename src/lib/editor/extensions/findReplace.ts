@@ -20,6 +20,8 @@ export interface FindState {
 export interface FindApi {
   set(view: EditorView, patch: Partial<Pick<FindState, 'query' | 'replacement' | 'options'>>): void;
   state(view: EditorView): FindState;
+  /** Makes match `index` the current one: selects it and scrolls it into view (does not move focus). */
+  goTo(view: EditorView, index: number): void;
   next(view: EditorView): void;
   prev(view: EditorView): void;
   replaceCurrent(view: EditorView): void;
@@ -119,6 +121,7 @@ export function createFindPlugin(): { plugin: Plugin<PluginState>; api: FindApi 
         const { query, replacement, options, matches, current } = get(view);
         return { query, replacement, options, matches, current };
       },
+      goTo,
       next(view) {
         const s = get(view);
         if (s.matches.length) goTo(view, (s.current + 1) % s.matches.length);

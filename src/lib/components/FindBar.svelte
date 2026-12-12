@@ -1,0 +1,284 @@
+<script lang="ts">
+  import { onDestroy, untrack } from 'svelte';
+  import type { Editor } from '@tiptap/core';
+  import { findBar, findOptions } from '$lib/findBarState.svelte';
+  import { scanBook, replaceInBook, type BookScan } from '$lib/findBook';
+  import { manuscript } from '$lib/stores/manuscript.svelte';
+
+  let { editor, onclose }: { editor: Editor | undefined; onclose: () => void } = $props();
+
+  let findInput = $state<HTMLInputElement>();
+  let tick = $state(0);
+  let ticks = 0;
+  let scan = $state.raw<BookScan | null>(null);
+  let err = $state<string | null>(null);
+  let busy = $state(false);
+  /** Set while the "Replace N matches in M chapters?" row is showing; holds the (fresh) scan it will apply. */
+  let confirm = $state.raw<BookScan | null>(null);
+  let seq = 0;
+  let scanned = false;
+
+  export function focusFind() {
+    findInput?.focus();
+    findInput?.select();
+  }
+
+  const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const api = () => (editor && !editor.isDestroyed ? editor.storage.findReplace.api : null);
+
+  // The editor's own match state, re-read after every transaction.
+  const fs = $derived.by(() => {
+    void tick;
+    const a = api();
+    return a && editor ? a.state(editor.view) : null;
+  });
+
+  $effect(() => {
+    const ed = editor;
+    if (!ed) return;
+    const bump = () => { tick = ++ticks; };
+    ed.on('transaction', bump);
+    bump();
+    return () => ed.off('transaction', bump);
+  });
+
+  // Apply the query to the editor (and again whenever the editor remounts), selecting the first match without taking focus.
+  $effect(() => {
+    const ed = editor;
+    void findBar.query; void findBar.caseSensitive; void findBar.wholeWord;
+    if (!ed || ed.isDestroyed) return;
+    untrack(() => {
+      const a = ed.storage.findReplace.api;
+      if (!a) return;
+      a.set(ed.view, { query: findBar.query, options: findOptions(), replacement: findBar.replacement });
+      const n = a.state(ed.view).matches.length;
+      if (n) a.goTo(ed.view, findBar.pending === 'last' ? n - 1 : 0);
+      // after a hop to another chapter the button that had focus is gone; keep the keyboard in the bar
+      if (findBar.pending && (!document.activeElement || document.activeElement === document.body)) findInput?.focus();
+      findBar.pending = null;
+    });
+  });
+  $effect(() => {
+    const ed = editor;
+    const r = findBar.replacement;
+    if (!ed || ed.isDestroyed) return;
+    untrack(() => ed.storage.findReplace.api?.set(ed.view, { replacement: r }));
+  });
+
+  /** Saves pending typing, then reads every chapter from the database. Null (with `err` set) when it cannot be trusted. */
+  async function freshScan(): Promise<BookScan | null> {
+    const bookId = manuscript.book?.book_id;
+    if (!bookId) return null;
+    await manuscript.flush();
+    if (manuscript.saveState === 'error') {
+      err = `Your latest changes could not be saved${manuscript.error ? ` (${manuscript.error})` : ''}, so the whole book was not searched.`;
+      return null;
+    }
+    return scanBook(bookId, manuscript.chapters.map((c) => c.id), findBar.query, findOptions());
+  }
+
+  $effect(() => {
+    void findBar.query; void findBar.caseSensitive; void findBar.wholeWord;
+    const book = findBar.scope === 'book' && findBar.query && manuscript.book?.book_id;
+    seq++;
+    if (!book) { scan = null; return; }
+    const my = seq;
+    const t = setTimeout(async () => {
+      err = null;
+      try {
+        const s = await freshScan();
+        if (my === seq && !confirm) scan = s;
+      } catch (e) {
+        if (my === seq) { scan = null; err = `Could not search the whole book: ${msg(e)}`; }
+      }
+    }, scanned ? 250 : 0);
+    scanned = true;
+    return () => clearTimeout(t);
+  });
+
+  const changed = () => { findBar.message = ''; err = null; };
+
+  const chaptersWithMatches = $derived((scan?.chapters ?? []).filter((c) => c.count > 0));
+  const status = $derived.by(() => {
+    if (findBar.message) return findBar.message;
+    if (!findBar.query) return '';
+    const here = fs && fs.matches.length ? `${fs.current + 1} of ${fs.matches.length}` : '';
+    if (findBar.scope === 'chapter') return here || 'No matches';
+    if (!scan) return here ? `${here} in this chapter` : 'Searching…';
+    if (scan.total === 0) return 'No matches';
+    return `${plural(scan.total, 'match', 'matches')} in ${plural(chaptersWithMatches.length, 'chapter', 'chapters')}${here ? ` · ${here} in this chapter` : ''}`;
+  });
+
+  async function hop(id: string, which: 'first' | 'last') {
+    findBar.pending = which;
+    try { await manuscript.open(id); }
+    catch (e) { findBar.pending = null; err = `Could not open the chapter: ${msg(e)}`; }
+  }
+
+  /** The chapter to move to when the open one has no further match in this direction (null: stay in it). */
+  function neighbour(dir: 1 | -1): string | null {
+    const list = scan?.chapters;
+    if (findBar.scope !== 'book' || !list?.length) return null;
+    const at = list.findIndex((c) => c.id === manuscript.current?.id);
+    for (let k = 1; k <= list.length; k++) {
+      const c = list[(((at + dir * k) % list.length) + list.length) % list.length];
+      if (c.count > 0 && c.id !== manuscript.current?.id) return c.id;
+    }
+    return null;
+  }
+
+  function step(dir: 1 | -1) {
+    const a = api();
+    if (!a || !editor) return;
+    const s = a.state(editor.view);
+    const atEnd = dir === 1 ? s.current >= s.matches.length - 1 : s.current <= 0;
+    if (!s.matches.length || atEnd) {
+      const id = neighbour(dir);
+      if (id) { void hop(id, dir === 1 ? 'first' : 'last'); return; }
+    }
+    if (dir === 1) a.next(editor.view); else a.prev(editor.view);
+  }
+
+  function replaceOne() {
+    const a = api();
+    if (a && editor) a.replaceCurrent(editor.view);
+  }
+
+  async function replaceAll() {
+    const a = api();
+    if (!a || !editor || !findBar.query) return;
+    err = null; findBar.message = '';
+    if (findBar.scope === 'chapter') {
+      const n = a.replaceAll(editor.view);
+      findBar.message = n ? `Replaced ${plural(n, 'match', 'matches')}.` : 'No matches';
+      return;
+    }
+    busy = true;
+    seq++;
+    try {
+      const s = await freshScan();
+      if (!s) return;
+      scan = s;
+      if (s.total === 0) { findBar.message = 'No matches'; return; }
+      editor.setEditable(false); // so the scan cannot go stale while the question is open
+      confirm = s;
+    } catch (e) {
+      err = `Could not search the whole book: ${msg(e)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function cancelConfirm() {
+    confirm = null;
+    if (editor && !editor.isDestroyed) editor.setEditable(true);
+  }
+
+  async function confirmReplace() {
+    const s = confirm;
+    const bookId = manuscript.book?.book_id;
+    if (!s || !bookId) return;
+    busy = true; err = null;
+    const ed = editor;
+    try {
+      await manuscript.flush();
+      if (manuscript.saveState === 'error') {
+        err = `Your latest changes could not be saved${manuscript.error ? ` (${manuscript.error})` : ''}, so nothing was replaced.`;
+        return;
+      }
+      const r = await replaceInBook(bookId, s, findBar.query, findBar.replacement, findOptions());
+      findBar.message = r.replaced
+        ? `Replaced ${plural(r.replaced, 'match', 'matches')} in ${plural(r.chapters, 'chapter', 'chapters')}. Each chapter's earlier text is in History.`
+        : 'No matches';
+      await manuscript.reloadAfterReplace();
+    } catch (e) {
+      err = `Nothing was replaced: ${msg(e)}`;
+    } finally {
+      confirm = null;
+      busy = false;
+      if (ed && !ed.isDestroyed) ed.setEditable(true);
+    }
+  }
+  onDestroy(() => { if (confirm && editor && !editor.isDestroyed) editor.setEditable(true); });
+
+  function onkeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') { e.preventDefault(); onclose(); }
+  }
+  function findKeys(e: KeyboardEvent) {
+    if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
+  }
+  function replaceKeys(e: KeyboardEvent) {
+    if (e.key === 'Enter') { e.preventDefault(); replaceOne(); }
+  }
+</script>
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div class="find" role="search" aria-label="Find and replace" {onkeydown}>
+  <div class="row">
+    <label>Find
+      <input bind:this={findInput} aria-label="Find" value={findBar.query} onkeydown={findKeys} autocomplete="off"
+             oninput={(e) => { findBar.query = e.currentTarget.value; changed(); }} />
+    </label>
+    <label>Replace with
+      <input aria-label="Replace with" value={findBar.replacement} onkeydown={replaceKeys} autocomplete="off"
+             oninput={(e) => { findBar.replacement = e.currentTarget.value; }} />
+    </label>
+    <label class="inline"><input type="checkbox" aria-label="Match case" checked={findBar.caseSensitive}
+        onchange={(e) => { findBar.caseSensitive = e.currentTarget.checked; changed(); }} /> Match case</label>
+    <label class="inline"><input type="checkbox" aria-label="Whole word" checked={findBar.wholeWord}
+        onchange={(e) => { findBar.wholeWord = e.currentTarget.checked; changed(); }} /> Whole word</label>
+    <label>Search in
+      <select aria-label="Search in" value={findBar.scope}
+              onchange={(e) => { findBar.scope = e.currentTarget.value as 'chapter' | 'book'; changed(); }}>
+        <option value="chapter">This chapter</option>
+        <option value="book">Whole book</option>
+      </select>
+    </label>
+  </div>
+  <div class="row">
+    <button type="button" onclick={() => step(-1)} disabled={!findBar.query}>Previous</button>
+    <button type="button" onclick={() => step(1)} disabled={!findBar.query}>Next</button>
+    <button type="button" onclick={replaceOne} disabled={!fs?.matches.length || !!confirm || busy}
+            title={findBar.scope === 'book' ? 'Replaces in the open chapter only' : undefined}>Replace</button>
+    <button type="button" onclick={replaceAll} disabled={!findBar.query || !!confirm || busy}>Replace all</button>
+    <button type="button" onclick={onclose}>Close</button>
+    <span class="status" role="status" aria-live="polite">{status}</span>
+  </div>
+  {#if confirm}
+    <div class="row confirm" role="group" aria-label="Confirm replace all">
+      <span>Replace {plural(confirm.total, 'match', 'matches')} in {plural(confirm.chapters.filter((c) => c.count > 0).length, 'chapter', 'chapters')}?</span>
+      <button type="button" onclick={confirmReplace} disabled={busy}>Replace</button>
+      <button type="button" onclick={cancelConfirm} disabled={busy}>Cancel</button>
+    </div>
+  {/if}
+  {#if err}<div class="err" role="alert">{err}</div>{/if}
+  {#if findBar.scope === 'book' && chaptersWithMatches.length}
+    <ul class="list" aria-label="Matches by chapter">
+      {#each chaptersWithMatches as c (c.id)}
+        <li>
+          <button type="button" aria-label="{c.label}, {plural(c.count, 'match', 'matches')}" aria-current={c.id === manuscript.current?.id ? 'true' : undefined}
+                  onclick={() => hop(c.id, 'first')}><span>{c.label}</span> <span class="count">{c.count}</span></button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</div>
+
+<style>
+  .find { padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--divider); background: var(--accent-soft); font-size: 0.8rem; display: flex; flex-direction: column; gap: 0.4rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; }
+  label { display: flex; flex-direction: column; gap: 0.15rem; }
+  label.inline { flex-direction: row; align-items: center; gap: 0.3rem; }
+  input:not([type='checkbox']), select { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.25rem 0.4rem; min-width: 11rem; }
+  select { min-width: 0; }
+  button { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.6rem; cursor: pointer; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .status { margin-left: auto; color: var(--muted); }
+  .confirm { align-items: center; font-weight: 600; }
+  .err { color: var(--danger, #b00020); }
+  .list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.3rem; max-height: 7rem; overflow: auto; }
+  .list button { display: flex; gap: 0.5rem; }
+  .list button[aria-current='true'] { border-color: var(--accent); }
+  .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+</style>

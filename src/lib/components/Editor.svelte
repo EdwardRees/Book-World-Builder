@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy, untrack } from 'svelte';
+  import { onMount, onDestroy, untrack, tick as nextTick } from 'svelte';
   import { Editor } from '@tiptap/core';
   import StarterKit from '@tiptap/starter-kit';
   import { SmallCaps } from '$lib/editor/extensions/smallCaps';
@@ -18,6 +18,9 @@
   import { BlockHandles } from '$lib/editor/extensions/blockHandles';
   import { Spellcheck, type SpellMenuInfo } from '$lib/editor/extensions/spellcheck';
   import SpellMenu from '$lib/components/SpellMenu.svelte';
+  import { FindReplace } from '$lib/editor/extensions/findReplace';
+  import FindBar from '$lib/components/FindBar.svelte';
+  import { findBar } from '$lib/findBarState.svelte';
   import ParagraphFormatControl from '$lib/components/ParagraphFormat.svelte';
   import WikiSuggest from '$lib/components/WikiSuggest.svelte';
   import { WikiLink, refreshWikiLinks, type SuggestUi } from '$lib/editor/extensions/wikilink';
@@ -34,6 +37,7 @@
     label = 'Chapter text',
     compact = false,
     spell = true,
+    find = false,
     wikiLinks
   }: {
     content: string; onchange: (json: string) => void;
@@ -41,12 +45,17 @@
     tabIndent?: boolean; label?: string; compact?: boolean;
     /** Dictionary spell-check (also needs the app setting on). */
     spell?: boolean;
+    /** Find and replace: the toolbar button, Ctrl/Cmd+F and the bar (the main chapter editor only; elsewhere the browser's own find stays). */
+    find?: boolean;
     /** Turns on `[[` wiki links (entry bodies). The `targets` are the names and aliases a link can point at. */
     wikiLinks?: { targets: () => WikiTarget[] };
   } = $props();
 
   let el: HTMLDivElement;
   let editor: Editor | undefined;
+  /** The editor as a stable (non-reactive-per-transaction) value for the Find bar. */
+  let barEditor = $state.raw<Editor>();
+  let findComp = $state<FindBar>();
   let tick = $state(0);
   let menu = $state<SpellMenuInfo | null>(null);
   let spellMenu = $state<SpellMenu>();
@@ -100,6 +109,7 @@
         ...TextThreadBlock,
         Indent.configure({ enabled: () => tabIndent ?? settings.tabIndent }),
         ...(compact ? [] : [BlockHandles]),
+        ...(find ? [FindReplace] : []),
         Spellcheck.configure({
           enabled: () => spell && settings.spellcheck,
           check: async (words) => {
@@ -129,6 +139,7 @@
       onUpdate: ({ editor }) => onchange(JSON.stringify(stripNullFormat(editor.getJSON()))),
       onTransaction: () => tick++
     });
+    barEditor = editor;
   });
   onDestroy(() => { clearTimeout(spellHintTimer); editor?.destroy(); });
 
@@ -242,6 +253,32 @@
     editor?.storage.sceneBreak.refresh();
   });
 
+  /** Opens the Find bar and puts the cursor in its Find field; selected text (one line, at most 100 characters) becomes the query. */
+  async function openFind() {
+    if (!find || !editor || editor.isDestroyed) return;
+    const { from, to } = editor.state.selection;
+    const sel = from === to ? '' : editor.state.doc.textBetween(from, to, '\n').trim();
+    if (sel && sel.length <= 100 && !sel.includes('\n') && sel.toLowerCase() !== findBar.query.toLowerCase()) {
+      findBar.query = sel;
+      findBar.message = '';
+    }
+    findBar.open = true;
+    await nextTick();
+    findComp?.focusFind();
+  }
+  function closeFind() {
+    findBar.open = false;
+    if (!editor || editor.isDestroyed) return;
+    editor.storage.findReplace.api?.clear(editor.view);
+    editor.commands.focus();
+  }
+  function onWindowKey(e: KeyboardEvent) {
+    if (find && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      void openFind();
+    }
+  }
+
   function closeMenu(restoreFocus: boolean) {
     menu = null;
     if (restoreFocus) editor?.commands.focus();
@@ -264,6 +301,7 @@
   }
 </script>
 
+<svelte:window onkeydown={onWindowKey} />
 <div class="toolbar" role="toolbar" aria-label="Formatting">
   <button class:on={active('bold')} onclick={() => editor?.chain().focus().toggleBold().run()} aria-label="Bold"><b>B</b></button>
   <button class:on={active('italic')} onclick={() => editor?.chain().focus().toggleItalic().run()} aria-label="Italic"><i>I</i></button>
@@ -286,9 +324,16 @@
     <!-- `editor` is not reactive (set on mount); reading `tick` re-reads it after each transaction -->
     <ParagraphFormatControl editor={liveEditor()} {tick} defaults={bookStyle.paraDefaults} />
   {/if}
+  {#if find}
+    <span class="sep"></span>
+    <button class:on={findBar.open} onclick={openFind} aria-label="Find and replace" title="Find and replace (Ctrl/Cmd+F)" aria-expanded={findBar.open}>Find</button>
+  {/if}
   {#if spellHint}<span class="hint" role="status">Click an underlined word for spelling suggestions</span>{/if}
   <span class="hint">Esc, then Tab to leave the editor{compact ? '' : ' · Alt+↑/↓ moves a block, or drag its handle'}{spell && settings.spellcheck ? ' · click a word or Ctrl/Cmd+. for spelling' : ''}</span>
 </div>
+{#if find && findBar.open}
+  <FindBar bind:this={findComp} editor={barEditor} onclose={closeFind} />
+{/if}
 {#if inThread}
   <div class="options" role="group" aria-label="Text thread options">
     <span>Enter: next line or message · Enter on an empty message leaves the thread</span>
@@ -419,6 +464,9 @@
   .editor :global(.prose blockquote) { border-left: 3px solid var(--divider); margin-left: 0; padding-left: 1rem; color: var(--muted); }
   /* Spelling: wavy underline (shape, not just colour). */
   .editor :global(.spell-error) { text-decoration: underline wavy var(--spell, #c0392b); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+  /* Find: background plus underline, so the current match is not shown by colour alone. */
+  .editor :global(.find-match) { background: var(--accent-soft); border-radius: 2px; }
+  .editor :global(.find-current) { background: var(--accent); color: var(--bg); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
   /* Block drag handle: a gutter glyph drawn by CSS (see blockHandles.ts). */
   .editor:not(.compact) :global(.prose > *:not(.ProseMirror-gapcursor)) { position: relative; }
   .editor:not(.compact) :global(.prose > *:not(.ProseMirror-gapcursor)::before) {
