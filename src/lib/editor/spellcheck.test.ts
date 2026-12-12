@@ -91,6 +91,25 @@ describe('spell-check plugin', () => {
     expect(spellKey.getState(editor.state)!.decos.find()).toHaveLength(0);
   });
 
+  it('onFirstFlag fires once, the first time a word is underlined, and not when nothing is misspelled', async () => {
+    vi.useFakeTimers();
+    const onFirstFlag = vi.fn();
+    const check = async (words: string[]) => ({ supported: true, misspelled: words.filter((w) => w === 'wrold') });
+    editor = new Editor({
+      element: document.createElement('div'),
+      content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'All fine here' }] }] },
+      extensions: [StarterKit, Spellcheck.configure({ check, enabled: () => true, onMenu: () => {}, onFirstFlag })]
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(onFirstFlag).toHaveBeenCalledTimes(0);
+    editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'The wrold' }] }] });
+    await vi.advanceTimersByTimeAsync(TYPING_PAUSE_MS + 500);
+    expect(onFirstFlag).toHaveBeenCalledTimes(1);
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, ' wrold');
+    await vi.advanceTimersByTimeAsync(TYPING_PAUSE_MS + 500);
+    expect(onFirstFlag).toHaveBeenCalledTimes(1);
+  });
+
   describe('the word being typed', () => {
     const mk = async (onMenu: (i: unknown) => void = () => {}) => {
       vi.useFakeTimers();

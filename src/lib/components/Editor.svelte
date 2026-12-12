@@ -49,6 +49,9 @@
   let editor: Editor | undefined;
   let tick = $state(0);
   let menu = $state<SpellMenuInfo | null>(null);
+  let spellHint = $state(false);
+  let spellHintTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => { if (menu) spellHint = false; });
   let suggest = $state<SuggestUi | null>(null);
   const listId = `wikilink-${Math.random().toString(36).slice(2, 8)}`;
   let notice = $state<string | null>(null);
@@ -105,7 +108,14 @@
           },
           // Our dictionary replaces the webview's (which differs per OS); fall back if there is none.
           onSupport: (ok) => editor?.view.dom.setAttribute('spellcheck', String(ok && settings.spellcheck)),
-          onMenu: (info) => (menu = info)
+          onMenu: (info) => (menu = info),
+          onFirstFlag: () => {
+            if (settings.spellHintSeen) return;
+            spellHint = true;
+            void settings.markSpellHintSeen();
+            clearTimeout(spellHintTimer);
+            spellHintTimer = setTimeout(() => (spellHint = false), 10000);
+          }
         })
       ],
       editorProps: {
@@ -115,7 +125,7 @@
       onTransaction: () => tick++
     });
   });
-  onDestroy(() => editor?.destroy());
+  onDestroy(() => { clearTimeout(spellHintTimer); editor?.destroy(); });
 
   // Broken-link marks follow the list of entries (it loads after the editor mounts).
   $effect(() => {
@@ -271,7 +281,8 @@
     <!-- `editor` is not reactive (set on mount); reading `tick` re-reads it after each transaction -->
     <ParagraphFormatControl editor={liveEditor()} {tick} defaults={bookStyle.paraDefaults} />
   {/if}
-  <span class="hint">Esc, then Tab to leave the editor{compact ? '' : ' · Alt+↑/↓ moves a block, or drag its handle'}{spell && settings.spellcheck ? ' · Ctrl/Cmd+. for spelling' : ''}</span>
+  {#if spellHint}<span class="hint" role="status">Click an underlined word for spelling suggestions</span>{/if}
+  <span class="hint">Esc, then Tab to leave the editor{compact ? '' : ' · Alt+↑/↓ moves a block, or drag its handle'}{spell && settings.spellcheck ? ' · click a word or Ctrl/Cmd+. for spelling' : ''}</span>
 </div>
 {#if inThread}
   <div class="options" role="group" aria-label="Text thread options">

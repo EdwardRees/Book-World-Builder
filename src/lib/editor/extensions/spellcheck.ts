@@ -22,6 +22,8 @@ export interface SpellOptions {
   onMenu: (info: SpellMenuInfo) => void;
   /** Called with false when no dictionary exists for the language (the app can fall back). */
   onSupport?: (supported: boolean) => void;
+  /** Called at most once per editor, the first time any word is underlined. */
+  onFirstFlag?: () => void;
   debounceMs?: number;
 }
 
@@ -73,6 +75,7 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
   let lastEdit = 0;
   let destroyed = false;
   let supported = true;
+  let firstFlagged = false;
 
   const wordAtCursor = (view: EditorView): SpellWord | null => {
     const { selection, doc } = view.state;
@@ -114,7 +117,13 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
           return; // dictionary unavailable: leave the document unmarked, retry on the next edit
         }
       }
-      if (supported) decos = build(view);
+      if (supported) {
+        decos = build(view);
+        if (!firstFlagged && decos.find().length > 0) {
+          firstFlagged = true;
+          opts.onFirstFlag?.();
+        }
+      }
     }
     if (!destroyed) view.dispatch(view.state.tr.setMeta(spellKey, { decos }).setMeta('addToHistory', false));
   }
