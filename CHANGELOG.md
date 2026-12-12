@@ -2,7 +2,7 @@
 
 ## 3.0.2
 
-Spelling suggestions are easier to reach. Click an underlined word to open its suggestions (the caret still lands in the word, and a click does not move your keyboard focus: keep typing and the menu closes, or press the Down arrow to move into it); right-click and Ctrl/Cmd+. open the same popover. A word you are still typing is no longer left unflagged: it is underlined about a second after you stop typing, and Ctrl/Cmd+. works inside it. The first time a word is underlined, a short note says "Click an underlined word for spelling suggestions"; it goes away after ten seconds or when you open the menu, and is not shown again. Checked by automated tests only, not yet in a real window.
+Spelling suggestions are easier to reach. Click an underlined word to open its suggestions (the caret still lands in the word, and a click does not move your keyboard focus: keep typing and the menu closes, or press the Down arrow to move into it); right-click and Ctrl/Cmd+. open the same popover. A word you are still typing is no longer left unflagged: it is underlined about a second after you stop typing, and Ctrl/Cmd+. works inside it. The first time a word is underlined, a short note says "Click an underlined word for spelling suggestions"; it goes away after ten seconds or when you open the menu, and is not shown again. Checked by automated tests and by hand in the browser build (Chromium): click, right-click, Ctrl+., typing after a click and picking a suggestion with Enter. Not yet tried in the desktop app window or on macOS.
 
 ## 3.0.1
 

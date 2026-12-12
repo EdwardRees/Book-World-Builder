@@ -357,8 +357,11 @@
 <div class="editor" class:compact bind:this={el} style={compact ? undefined : bookStyle.paraDefaultsCss || undefined}></div>
 <WikiSuggest ui={suggest} />
 {#if menu}
+  <!-- keyed on the info object: a new menu (e.g. Mod-. over a click-opened one) remounts, so it refetches suggestions and takes focus -->
+  {#key menu}
   <SpellMenu bind:this={spellMenu} info={menu} bookId={manuscript.book?.book_id ?? null} onreplace={replaceWord}
              onaddglossary={addToGlossary} onignore={ignoreWord} onclose={closeMenu} />
+  {/key}
 {/if}
 
 <style>
