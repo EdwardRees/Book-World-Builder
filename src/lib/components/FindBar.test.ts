@@ -347,11 +347,64 @@ describe('FindBar', () => {
       m.scanBook.mockImplementationOnce(() => new Promise<BookScan>((r) => { release = r; }));
       button('Replace all').click(); await settle(0);
       expect(editor!.isEditable).toBe(false);
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull(); // still scanning: no question yet
       unmount(app!); app = undefined;
       expect(editor!.isEditable).toBe(true);
       release(scan([2])); await settle(0);
       expect(editor!.isEditable).toBe(true);
-      expect(document.body.textContent).not.toContain('chapters?');
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(m.replaceInBook).not.toHaveBeenCalled();
+    });
+
+    const failedReload = async () => {
+      m.scanBook.mockResolvedValue(scan([2]));
+      m.replaceInBook.mockResolvedValue({ replaced: 2, chapters: 1 });
+      m.ms.reloadAfterReplace.mockRejectedValueOnce(new Error('boom'));
+      render();
+      await type(input('Find'), 'cat');
+      await chooseBook();
+      button('Replace all').click(); await settle(0);
+      confirmBtn('Replace').click(); await settle(0);
+      expect(editor!.isEditable).toBe(false);
+    };
+    const reopen = () => { unmount(app!); app = mount(FindBar, { target: document.body, props: { editor, onclose } }); flushSync(); };
+
+    it('a stale editor stays read-only when the bar is closed, reopened and closed again', async () => {
+      await failedReload();
+      reopen();
+      expect(editor!.isEditable).toBe(false);
+      unmount(app!); app = undefined;
+      expect(editor!.isEditable).toBe(false);
+    });
+
+    it('refuses a second Replace all on a stale editor with a clear alert', async () => {
+      await failedReload();
+      reopen(); await settle();
+      m.scanBook.mockClear(); m.replaceInBook.mockClear();
+      button('Replace all').click(); await settle(0);
+      expect(document.querySelector('[role="alert"]')!.textContent).toContain('Reopen the chapter');
+      expect(m.scanBook).not.toHaveBeenCalled();
+      expect(m.replaceInBook).not.toHaveBeenCalled();
+      expect(editor!.isEditable).toBe(false);
+    });
+
+    it('closing the bar while the replace is in flight keeps the editor read-only until it settles', async () => {
+      m.scanBook.mockResolvedValue(scan([2]));
+      let finish!: (r: { replaced: number; chapters: number }) => void;
+      m.replaceInBook.mockImplementation(() => new Promise((r) => { finish = r; }));
+      let reload!: () => void;
+      m.ms.reloadAfterReplace.mockImplementationOnce(() => new Promise<void>((r) => { reload = r; }));
+      render();
+      await type(input('Find'), 'cat');
+      await chooseBook();
+      button('Replace all').click(); await settle(0);
+      confirmBtn('Replace').click(); await settle(0);
+      unmount(app!); app = undefined;
+      expect(editor!.isEditable).toBe(false);
+      finish({ replaced: 2, chapters: 1 }); await settle(0);
+      expect(editor!.isEditable).toBe(false); // reload still running
+      reload(); await settle(0);
+      expect(editor!.isEditable).toBe(true);
     });
 
     it('does not replace when the save before it fails', async () => {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack, tick as tick_ } from 'svelte';
   import type { Editor } from '@tiptap/core';
-  import { findBar, findOptions } from '$lib/findBarState.svelte';
+  import { findBar, findOptions, lockOf, lockEditor, unlockEditor } from '$lib/findBarState.svelte';
   import { scanBook, replaceInBook, type BookScan } from '$lib/findBook';
   import { manuscript } from '$lib/stores/manuscript.svelte';
 
@@ -18,8 +18,6 @@
   let seq = 0;
   /** True once the bar is gone: a scan or replace that resumes afterwards must not open the question. */
   let destroyed = false;
-  /** Set when the replace worked but the reload failed: this editor holds the old text and must stay read-only. */
-  let keepReadOnly = false;
   /** Bumped when the open chapter's text changes, so the whole-book counts are read again. */
   let rescan = $state(0);
   let docTimer: ReturnType<typeof setTimeout> | undefined;
@@ -101,10 +99,9 @@
     if (!book) { scan = null; return; }
     const my = seq;
     const t = setTimeout(async () => {
-      err = null;
       try {
         const s = await freshScan();
-        if (my === seq && !confirm) scan = s;
+        if (my === seq && !confirm) { scan = s; if (s) err = null; }
       } catch (e) {
         if (my === seq) { scan = null; err = `Could not search the whole book: ${msg(e)}`; }
       }
@@ -156,9 +153,16 @@
     if (dir === 1) a.next(editor.view); else a.prev(editor.view);
   }
 
+  /** After a failed reload this editor holds the old text; changing it would be saved over the replaced chapter. */
+  function staleRefused() {
+    if (lockOf(editor) !== 'stale') return false;
+    err = 'This chapter was replaced but could not be reloaded here. Reopen the chapter before searching and replacing again.';
+    return true;
+  }
+
   function replaceOne() {
     const a = api();
-    if (!a || !editor || confirm || busy) return;
+    if (!a || !editor || confirm || busy || staleRefused()) return;
     a.replaceCurrent(editor.view);
     if (findBar.scope === 'book' && findBar.query) { clearTimeout(docTimer); immediate = true; rescan++; }
   }
@@ -166,18 +170,19 @@
   async function replaceAll() {
     const a = api();
     if (!a || !editor || !findBar.query) return;
+    if (staleRefused()) return;
     err = null; findBar.message = '';
     if (findBar.scope === 'chapter') {
       const n = a.replaceAll(editor.view);
       findBar.message = n ? `Replaced ${plural(n, 'match', 'matches')}.` : 'No matches';
       return;
     }
-    if (busy || confirm) return;
+    if (busy || confirm || staleRefused()) return;
     busy = true;
     seq++;
     let keep = false;
     try {
-      editor.setEditable(false); // before the scan, so typing during it cannot make the replace stale
+      lockEditor(editor, 'scanning'); // before the scan, so typing during it cannot make the replace stale
       const s = await freshScan();
       if (destroyed || !s) return;
       scan = s;
@@ -188,14 +193,14 @@
       err = `Could not search the whole book: ${msg(e)}`;
     } finally {
       busy = false;
-      if (!keep && editor && !editor.isDestroyed) editor.setEditable(true);
+      if (!keep && editor) unlockEditor(editor, 'scanning');
     }
     if (keep && !destroyed) { await tick_(); cancelBtn?.focus(); }
   }
 
   function cancelConfirm() {
     confirm = null;
-    if (editor && !editor.isDestroyed) editor.setEditable(true);
+    if (editor) unlockEditor(editor, 'scanning');
     replaceAllBtn?.focus();
   }
 
@@ -205,6 +210,8 @@
     if (!s || !bookId) return;
     busy = true; err = null;
     const ed = editor;
+    let reloadFailed = false;
+    if (ed) lockEditor(ed, 'replacing'); // only this run releases it, even if the bar is closed meanwhile
     try {
       await manuscript.flush();
       if (manuscript.saveState === 'error') {
@@ -219,7 +226,7 @@
         await manuscript.reloadAfterReplace();
       } catch {
         // The database changed but this editor still holds the old text: keep it read-only so a keystroke cannot save the old text back.
-        keepReadOnly = true;
+        reloadFailed = true;
         findBar.message = '';
         err = 'The text was replaced, but the chapter could not be reloaded. Reopen the chapter to see the changes.';
       }
@@ -228,13 +235,13 @@
     } finally {
       confirm = null;
       busy = false;
-      if (!keepReadOnly && ed && !ed.isDestroyed) ed.setEditable(true);
+      if (ed) { if (reloadFailed) lockEditor(ed, 'stale'); else unlockEditor(ed, 'replacing'); }
     }
-    if (!keepReadOnly && !destroyed) replaceAllBtn?.focus();
+    if (!reloadFailed && !destroyed) replaceAllBtn?.focus();
   }
   onDestroy(() => {
     destroyed = true;
-    if (!keepReadOnly && editor && !editor.isDestroyed) editor.setEditable(true);
+    if (editor) unlockEditor(editor, 'scanning');
   });
 
   function onkeydown(e: KeyboardEvent) {
