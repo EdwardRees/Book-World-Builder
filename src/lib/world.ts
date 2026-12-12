@@ -16,6 +16,43 @@ export const typeLabel = (t: EntryType) => ENTRY_TYPES.find((x) => x.type === t)
 
 export interface EntryGroup { type: EntryType; label: string; entries: EntrySummary[] }
 
+/** Ordered entries (sort_order set) first by that order, then the rest by name, then id. */
+function compareEntries(a: EntrySummary, b: EntrySummary): number {
+  const ao = a.sort_order ?? null;
+  const bo = b.sort_order ?? null;
+  if (ao !== null && bo !== null && ao !== bo) return ao - bo;
+  if (ao !== null && bo === null) return -1;
+  if (ao === null && bo !== null) return 1;
+  return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/** Moves `id` one place up (-1) or down (1); null when it is absent or already at the edge. */
+export function moveInList(ids: string[], id: string, delta: -1 | 1): string[] | null {
+  const i = ids.indexOf(id);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= ids.length) return null;
+  const out = ids.slice();
+  [out[i], out[j]] = [out[j], out[i]];
+  return out;
+}
+
+/** Moves `dragId` to the position of `targetId`; null when nothing changes. */
+export function dropInList(ids: string[], dragId: string, targetId: string): string[] | null {
+  if (dragId === targetId) return null;
+  const from = ids.indexOf(dragId);
+  const to = ids.indexOf(targetId);
+  if (from < 0 || to < 0) return null;
+  const out = ids.slice();
+  out.splice(from, 1);
+  out.splice(to, 0, dragId);
+  return out;
+}
+
+/** Manual reordering only makes sense on the full, unsearched list. */
+export function canReorder(filter: EntryType | 'all', search: string): boolean {
+  return filter === 'all' && search.trim() === '';
+}
+
 /** Groups entries by type in canonical order, optionally restricted to one type or a name search. Empty groups are dropped. */
 export function groupEntries(entries: EntrySummary[], filterType: EntryType | 'all' = 'all', search = ''): EntryGroup[] {
   const q = search.trim().toLowerCase();
@@ -25,7 +62,7 @@ export function groupEntries(entries: EntrySummary[], filterType: EntryType | 'a
       label: t.plural,
       entries: entries
         .filter((e) => e.type === t.type && (!q || e.name.toLowerCase().includes(q)))
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+        .sort(compareEntries)
     }))
     .filter((g) => g.entries.length > 0);
 }
