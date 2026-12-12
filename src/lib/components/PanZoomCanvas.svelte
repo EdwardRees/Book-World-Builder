@@ -13,6 +13,7 @@
     label,
     fit,
     actions,
+    onbackground,
     children
   }: {
     view: View;
@@ -22,6 +23,8 @@
     fit: (size: Size) => View;
     /** Extra toolbar buttons from the page (Reset layout and so on). */
     actions?: Snippet;
+    /** Called when the background is clicked (pressed and released without panning). */
+    onbackground?: () => void;
     children: Snippet;
   } = $props();
 
@@ -60,13 +63,17 @@
   const pointers = new Map<number, { x: number; y: number }>();
   let pan: { x: number; y: number; start: View } | null = null;
   let lastDist = 0;
+  let panned = false;
+  let multi = false;
   const THRESHOLD = 3;
 
   function down(ev: PointerEvent) {
     if (ev.button !== 0) return;
     viewport!.setPointerCapture?.(ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pointers.size === 1) { panned = false; multi = false; }
     if (pointers.size === 2) {
+      multi = true;
       const [a, b] = [...pointers.values()];
       lastDist = Math.hypot(a.x - b.x, a.y - b.y);
       pan = null;
@@ -86,13 +93,16 @@
       }
       lastDist = d;
     } else if (pan && Math.hypot(ev.clientX - pan.x, ev.clientY - pan.y) >= THRESHOLD) {
+      panned = true;
       view = panByPixels(pan.start, ev.clientX - pan.x, ev.clientY - pan.y);
     }
   }
   function up(ev: PointerEvent) {
+    const click = ev.type === 'pointerup' && !!pan && !panned && !multi && pointers.size === 1 && pointers.has(ev.pointerId);
     pointers.delete(ev.pointerId);
     pan = null;
     lastDist = 0;
+    if (click) onbackground?.();
   }
 
   // ---- keyboard (when the stage itself has focus; keys on a node belong to the node) ----

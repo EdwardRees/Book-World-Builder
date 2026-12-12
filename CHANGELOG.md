@@ -1,5 +1,44 @@
 # Changelog
 
+## 3.0.1
+
+Scene-break image ornaments can now be resized. Select a break and drag the handle at its bottom-right corner, or type a percent of the text width (10 to 100) in its "Size (% of text width)" field; "Use default size" returns the break to the book default. The handle also works from the keyboard as a slider: arrow keys change the size by 1, Shift with an arrow key by 10, and Home and End jump to 10 and 100. The book's own default size is the "Default size (%)" field beside "Choose default image…" (shown when the book default is an image), and "Standard size" clears it. A size keeps the picture's proportions, and a very tall picture is capped in height (the picture shrinks to fit and the handle stays on its edge). The cap is a third of the window height in the editor and in the non-paged Read view, a third of the real page text height only in the paged Read view, a third of the maximum image height in Word and ODT, and a third of the viewport height in EPUB and print (an EPUB has no fixed text height, so EPUB falls back to an em-based cap in readers without `vh`). It applies in the editor, the Read page, print, Word, ODT and EPUB. A book with no size set looks exactly as before, imported ornaments start at the standard size, and ordinary image blocks do not resize. Checked by automated tests only: the Word, ODT and EPUB files were not opened in Word, an ODT editor or an EPUB reader, the EPUB and print height cap uses the viewport height, not a page text height, and has not been seen in real readers, and the drag has not been tried in a real window.
+
+Several small fixes. On the Chapters page a failed save now shows its alert only on the card that failed, not on another card; an edit that could not be saved before you left the page is kept and offered back, with a message, when you return to that book's chapters; keyboard focus moves to the next card, the previous one or the filter bar when an edit removes a card from a filtered view; and switching books clears the old book's chapter cards at once. On Home, the page now waits for the book to finish loading before choosing between Manage and the shelf, a book that never loads leaves you the Manage view instead of a dead end, and picking Manage after the shelf's "+" saves it as your launch view. In the Connections graph, entries added by the slider or filters appear near their neighbours rather than stacked in the corner, and an entry with keyboard focus keeps its labels while the mouse hovers another. Checked by automated tests only.
+
+Reset to defaults on the Book style page now puts the page layout back but keeps the book's paragraph formatting (the indents and spacing taken from an import), so new paragraphs still match your document; the confirmation says so. Checked by automated tests only.
+
+The Connections graph is tidier and easier to read. Entries are spaced so their names fit, the canvas grows for bigger
+worlds, and the layout is chosen from a few starting arrangements (fewer for very large graphs, so it still opens quickly) to cut line crossings. A "Group by type" checkbox
+(on by default, not remembered) loosely groups characters, places, factions and the other types, and pinned entries
+never move. Focus mode: click an entry, or press Space on it, to focus it. The entry and its direct connections stay
+clear, everything else is dimmed, and relationship names show only for the focused entry's connections (hovering or
+keyboard focus on an entry also shows its names). A focus bar below the graph shows "Focused: Name", "Open entry" and
+"Clear focus" buttons and lists the connections as sentences. Click the background or "Clear focus" to clear. Enter or
+double-click opens the entry, and a plain click no longer does. Checked by automated tests only, not yet in a real window.
+
+The launch screen is now a bookshelf: the app opens on Home showing each book of the world standing on a shelf (its
+cover, or a generated one, with chapter and word counts), a "+" book to add another, and the World book at the bottom
+right. Click a book to make it active and start writing. A Shelf / Manage choice at the top switches to the existing
+card manager (reorder, edit, covers, delete) and is remembered. Checked by automated tests only, not yet in a real window.
+
+A new Chapters page lists every chapter of the active book as cards or as a list, with its word count, status, POV
+character and summary. Filter by status and by POV; the filters and the cards/list choice are remembered. Edit status
+and POV in place, and the summary in the cards layout (the list layout shows it read-only): changes are saved as you
+go, and the Write page shows the same values without a reload. Click a chapter's title to open it in the editor. Checked by automated tests only, not yet in a real window.
+
+The Read page now shows the chapter as pages at the book's trim size, with a page strip, Fit and zoom controls and
+left/right arrow keys to turn pages. Two modes: Book view (just the pages) and Reference view (name highlights, legend and
+character panel); switching keeps your page. Paragraphs keep their first-line indent, left/right indent, spacing, line
+height and alignment, and a book's default applies to paragraphs with no formatting of their own. Page breaks are
+approximate: the print engine decides the real ones when you export or print.
+
+Imports from DOCX and ODT now keep each paragraph's first-line indent, left/right indent, spacing before and after,
+line height and alignment, and the most common values become the default of a book with no chapters yet. An import
+into a book that already has chapters keeps that book's default and stores each imported paragraph's layout against
+it, so nothing already written changes. New paragraphs match the one you press Enter in. A "Paragraph" control in the editor toolbar sets these per paragraph. DOCX, ODT, EPUB and print
+export write them back out.
+
 ## 3.0.0
 
 WorldForge is now InkAlly. The bundle identifier is now `com.inkally.app`, so the app data folder is new and

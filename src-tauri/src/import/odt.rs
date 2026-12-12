@@ -19,6 +19,7 @@ struct St {
     fmt: Fmt,
     centered: bool,
     break_before: bool,
+    pfmt: ParaFormat,
     /// From styles.xml: used for paragraph cues only, never as run formatting (the exporter keeps
     /// formatting in named styles, so applying them would mark every run).
     named: bool,
@@ -34,6 +35,7 @@ struct Styles {
 #[derive(Default)]
 struct PRes {
     heading: Option<u8>,
+    fmt: ParaFormat,
     centered: bool,
     break_before: bool,
     bold: bool,
@@ -53,6 +55,40 @@ fn norm(s: &str) -> String {
 fn pt_to_hp(v: &str) -> Option<u32> {
     let n = v.trim().strip_suffix("pt")?.parse::<f64>().ok()?;
     if n.is_finite() && n > 0.0 && n < 1000.0 { Some((n * 2.0).round() as u32) } else { None }
+}
+
+/// An ODF length (`pt`, `in`, `cm`, `mm`, `px` at 96dpi) in points.
+fn length_to_pt(v: &str) -> Option<f64> {
+    let v = v.trim();
+    let (num, k) = [("pt", 1.0), ("in", 72.0), ("cm", 72.0 / 2.54), ("mm", 72.0 / 25.4), ("px", 0.75)]
+        .into_iter()
+        .find_map(|(u, k)| v.strip_suffix(u).map(|n| (n, k)))?;
+    let n = num.trim().parse::<f64>().ok()?;
+    n.is_finite().then_some(n * k)
+}
+
+/// `fo:line-height` as a multiplier: only percentages (`150%`); fixed lengths are ignored.
+fn line_height_mult(v: &str) -> Option<f64> {
+    let n = v.trim().strip_suffix('%')?.trim().parse::<f64>().ok()?;
+    n.is_finite().then_some(n / 100.0)
+}
+
+fn read_pfmt(e: &quick_xml::events::BytesStart) -> ParaFormat {
+    let len = |n: &str| attr(e, n).as_deref().and_then(length_to_pt);
+    ParaFormat {
+        indent_first: len("text-indent"),
+        indent_left: len("margin-left"),
+        indent_right: len("margin-right"),
+        space_before: len("margin-top"),
+        space_after: len("margin-bottom"),
+        line_height: attr(e, "line-height").as_deref().and_then(line_height_mult),
+        align: attr(e, "text-align").and_then(|a| match a.as_str() {
+            "start" | "left" => Some("left".to_string()),
+            "end" | "right" => Some("right".to_string()),
+            "center" | "justify" => Some(a),
+            _ => None,
+        }),
+    }
 }
 
 impl Styles {
@@ -76,6 +112,7 @@ impl Styles {
             }
             let Some(s) = self.map.get(&n) else { break };
             r.centered |= s.centered;
+            r.fmt = r.fmt.merged_over(&s.pfmt);
             r.break_before |= s.break_before;
             r.bold |= s.fmt.bold;
             if r.size_hp.is_none() {
@@ -128,6 +165,7 @@ fn read_styles(xml: &str, named: bool, into: &mut Styles) {
                     "paragraph-properties" => {
                         if let Some(st) = cur.as_ref().and_then(|n| into.map.get_mut(n)) {
                             st.centered = attr(e, "text-align").as_deref() == Some("center");
+                            st.pfmt = read_pfmt(e);
                             if attr(e, "break-before").as_deref() == Some("page") {
                                 st.break_before = true;
                             }
@@ -313,6 +351,7 @@ pub fn parse<R: Read + Seek>(reader: R) -> DbResult<Parsed> {
                         para.style = style_name.clone();
                         para.scene_break_style = pres.scene_break;
                         para.centered = pres.centered;
+                        para.fmt = pres.fmt.clone().normalised();
                         para.page_break_before = pres.break_before;
                         para.style_bold = pres.bold;
                         para.style_size_hp = pres.size_hp;
@@ -648,6 +687,65 @@ pub(crate) mod tests {
         assert!(!l[0].ordered);
         assert!(l[1].ordered && l[1].start == 4 && l[1].level == 0);
         assert!(l[2].ordered && l[2].level == 1, "a nested list inherits its parent's style");
+    }
+
+    fn fmt_of(auto: &str, body: &str, styles_xml: Option<&str>) -> ParaFormat {
+        let extra: Vec<(&str, Vec<u8>)> = match styles_xml {
+            Some(x) => vec![("styles.xml", format!(r#"<?xml version="1.0"?><office:document-styles xmlns:office="o" xmlns:text="t" xmlns:style="s" xmlns:fo="f"><office:styles>{x}</office:styles></office:document-styles>"#).into_bytes())],
+            None => vec![],
+        };
+        parse(std::io::Cursor::new(build_odt_parts(auto, body, &extra))).unwrap().paras[0].fmt.clone()
+    }
+
+    #[test]
+    fn reads_text_indent_margins_and_line_height() {
+        let auto = r#"<style:style style:name="P1"><style:paragraph-properties fo:text-indent="0.5in" fo:margin-left="0.25in" fo:margin-right="6pt" fo:margin-top="6pt" fo:margin-bottom="0.1667in" fo:line-height="150%" fo:text-align="justify"/></style:style>"#;
+        let f = fmt_of(auto, r#"<text:p text:style-name="P1">x</text:p>"#, None);
+        assert_eq!(f.indent_first, Some(36.0));
+        assert_eq!(f.indent_left, Some(18.0));
+        assert_eq!(f.indent_right, Some(6.0));
+        assert_eq!(f.space_before, Some(6.0));
+        assert_eq!(f.space_after, Some(12.0));
+        assert_eq!(f.line_height, Some(1.5));
+        assert_eq!(f.align.as_deref(), Some("justify"));
+    }
+
+    #[test]
+    fn named_style_in_styles_xml_resolves() {
+        let st = r#"<style:style style:name="Body"><style:paragraph-properties fo:margin-bottom="10pt" fo:text-align="end"/></style:style>"#;
+        let f = fmt_of("", r#"<text:p text:style-name="Body">x</text:p>"#, Some(st));
+        assert_eq!(f.space_after, Some(10.0));
+        assert_eq!(f.align.as_deref(), Some("right"));
+        assert_eq!(f.indent_first, None);
+    }
+
+    #[test]
+    fn parent_style_inherited() {
+        let st = r#"<style:style style:name="Base"><style:paragraph-properties fo:text-indent="18pt" fo:margin-bottom="8pt" fo:text-align="start"/></style:style>"#;
+        let auto = r#"<style:style style:name="P1" style:parent-style-name="Base"><style:paragraph-properties fo:margin-bottom="2pt"/></style:style>"#;
+        let f = fmt_of(auto, r#"<text:p text:style-name="P1">x</text:p>"#, Some(st));
+        assert_eq!(f.indent_first, Some(18.0));
+        assert_eq!(f.space_after, Some(2.0));
+        assert_eq!(f.align.as_deref(), Some("left"));
+    }
+
+    #[test]
+    fn lengths_in_cm_mm_pt_in_all_convert() {
+        let auto = r#"<style:style style:name="P1"><style:paragraph-properties fo:margin-left="2.54cm" fo:margin-right="25.4mm" fo:margin-top="12pt" fo:margin-bottom="96px" fo:text-indent="1in"/></style:style>"#;
+        let f = fmt_of(auto, r#"<text:p text:style-name="P1">x</text:p>"#, None);
+        assert_eq!(f.indent_left, Some(72.0));
+        assert_eq!(f.indent_right, Some(72.0));
+        assert_eq!(f.space_before, Some(12.0));
+        assert_eq!(f.space_after, Some(72.0));
+        assert_eq!(f.indent_first, Some(72.0));
+    }
+
+    #[test]
+    fn unspecified_and_bad_values_stay_none() {
+        let auto = r#"<style:style style:name="P1"><style:paragraph-properties fo:margin-left="abc" fo:line-height="0.5in"/></style:style>"#;
+        let f = fmt_of(auto, r#"<text:p text:style-name="P1">x</text:p>"#, None);
+        assert_eq!(f.indent_left, None);
+        assert_eq!(f.align, None);
     }
 
     #[test]

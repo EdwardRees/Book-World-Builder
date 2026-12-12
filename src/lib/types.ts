@@ -36,6 +36,11 @@ export interface ChapterSummary {
   status: ChapterStatus;
 }
 
+export interface ChapterOverview extends ChapterSummary {
+  summary_text: string | null;
+  pov_entry_id: string | null;
+}
+
 export interface Chapter extends ChapterSummary {
   /** The book this chapter belongs to. */
   book_id: string;
@@ -102,7 +107,14 @@ export interface ImportPreview {
   chapters: ProposedChapter[];
   /** One line per picture that could not be imported. */
   skipped_images: string[];
+  /** The paragraph layout most of the body text uses, or null; it becomes the book's default when the import is committed. */
+  para_default: ParaFormat | null;
 }
+/** Paragraph layout, named like the paragraph node attrs: points, except `lineHeight` (a multiplier). Unset fields use the book default. */
+export type ParaFormat = {
+  indentFirst?: number; indentLeft?: number; indentRight?: number; spaceBefore?: number; spaceAfter?: number; lineHeight?: number;
+  align?: 'left' | 'center' | 'right' | 'justify';
+};
 export interface ImportChapterInput {
   kind: ChapterKind; number_label: string | null; title: string; confidence: number | null; content: TipTapDoc;
   notes: TipTapDoc | null;
@@ -260,7 +272,7 @@ export interface MissingAlt {
 export type SceneBreakStyle = '***' | 'fleuron' | 'asset';
 /** How the finished book looks (kept apart from app themes). Unknown keys are preserved. */
 export interface BookStyle {
-  scene_break?: { style: SceneBreakStyle; asset_id?: string | null };
+  scene_break?: { style: SceneBreakStyle; asset_id?: string | null; size?: number | null };
   /** Overrides the words-per-page estimate for this book. */
   words_per_page?: number;
   [key: string]: unknown;
@@ -272,7 +284,11 @@ export interface MatterText { include: boolean; text: string }
 export interface BookLayoutSettings {
   trim: { preset: string; width_mm: number; height_mm: number };
   margins: { inner_mm: number; outer_mm: number; top_mm: number; bottom_mm: number };
-  body: { font_family: string; font_size_pt: number; line_height: number; paragraph_style: 'indent' | 'spaced' };
+  body: {
+    font_family: string; font_size_pt: number; line_height: number; paragraph_style: 'indent' | 'spaced';
+    /** The book's paragraph default (usually from an import); `paragraph_style` applies when it is absent. Set to null to clear. */
+    para_defaults?: ParaFormat | null;
+  };
   scene_break_glyph: string;
   chapter: { number_format: NumberFormat; show_title: boolean; new_page: boolean; drop_mm: number };
   matter: {

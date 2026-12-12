@@ -15,7 +15,7 @@ pub mod store;
 mod fixtures;
 
 use crate::db::{DbError, DbResult};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 
@@ -106,13 +106,76 @@ pub struct Para {
     /// The paragraph style makes the text bold / sets a size (direct formatting is on the runs).
     pub style_bold: bool,
     pub style_size_hp: Option<u32>,
+    /// Resolved indent / spacing / alignment (points; `line_height` is a multiplier).
+    pub fmt: ParaFormat,
+}
+
+/// Limits for paragraph layout values (points, except the line-height multiplier).
+pub const MAX_PARA_PT: f64 = 720.0;
+pub const MIN_INDENT_FIRST_PT: f64 = -360.0;
+pub const MIN_PARA_LINE_HEIGHT: f64 = 0.5;
+pub const MAX_PARA_LINE_HEIGHT: f64 = 10.0;
+pub const PARA_ALIGNS: &[&str] = &["left", "center", "right", "justify"];
+/// The node attr names `ParaFormat` serialises to.
+pub const PARA_FORMAT_KEYS: &[&str] = &["indentFirst", "indentLeft", "indentRight", "spaceBefore", "spaceAfter", "lineHeight", "align"];
+
+/// Paragraph layout read from the source file. `None` means "not specified".
+/// Serialises with the editor's node attr names (`indentFirst`, …), leaving out unset fields.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParaFormat {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indent_first: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indent_left: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indent_right: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_before: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_after: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+}
+
+impl ParaFormat {
+    /// `self`'s specified values win; anything unspecified comes from `base`.
+    pub fn merged_over(&self, base: &ParaFormat) -> ParaFormat {
+        ParaFormat {
+            indent_first: self.indent_first.or(base.indent_first),
+            indent_left: self.indent_left.or(base.indent_left),
+            indent_right: self.indent_right.or(base.indent_right),
+            space_before: self.space_before.or(base.space_before),
+            space_after: self.space_after.or(base.space_after),
+            line_height: self.line_height.or(base.line_height),
+            align: self.align.clone().or_else(|| base.align.clone()),
+        }
+    }
+
+    /// Rounds (0.5pt, line height 0.05) and clamps; drops non-finite values and unknown alignments.
+    pub fn normalised(self) -> ParaFormat {
+        fn pt(v: Option<f64>, lo: f64, hi: f64) -> Option<f64> {
+            v.filter(|x| x.is_finite()).map(|x| ((x * 2.0).round() / 2.0).clamp(lo, hi))
+        }
+        ParaFormat {
+            indent_first: pt(self.indent_first, MIN_INDENT_FIRST_PT, MAX_PARA_PT),
+            indent_left: pt(self.indent_left, 0.0, MAX_PARA_PT),
+            indent_right: pt(self.indent_right, 0.0, MAX_PARA_PT),
+            space_before: pt(self.space_before, 0.0, MAX_PARA_PT),
+            space_after: pt(self.space_after, 0.0, MAX_PARA_PT),
+            line_height: self.line_height.filter(|x| x.is_finite()).map(|x| ((x * 20.0).round() / 20.0).clamp(MIN_PARA_LINE_HEIGHT, MAX_PARA_LINE_HEIGHT)),
+            align: self.align.filter(|a| PARA_ALIGNS.contains(&a.as_str())),
+        }
+    }
 }
 
 impl Para {
     pub fn new(kind: ParaKind) -> Self {
         Para {
             runs: vec![], kind, style: None, scene_break_style: false, centered: false, page_break_before: false,
-            list: None, table_start: false, comments: vec![], toc: false, style_bold: false, style_size_hp: None,
+            list: None, table_start: false, comments: vec![], toc: false, style_bold: false, style_size_hp: None, fmt: ParaFormat::default(),
         }
     }
     pub fn text(&self) -> String {
@@ -273,6 +336,9 @@ pub struct ImportPreview {
     pub chapters: Vec<ProposedChapter>,
     /// One line per image that could not be imported.
     pub skipped_images: Vec<String>,
+    /// The book's paragraph default chosen from the body text (camelCase attr names, unset fields left
+    /// out), or null when no value holds a majority. Node attrs equal to it were left unset.
+    pub para_default: Option<ParaFormat>,
     /// Embedded images found, kept in memory until `store::store_images` runs.
     #[serde(skip)]
     pub images: Vec<ParsedImage>,
@@ -330,6 +396,7 @@ pub fn preview_from_bytes(source_name: &str, bytes: &[u8]) -> DbResult<ImportPre
         split_note: detected.split_note,
         chapters: detected.chapters,
         skipped_images,
+        para_default: detected.para_default,
         images: parsed.images,
     })
 }

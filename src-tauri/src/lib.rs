@@ -68,6 +68,7 @@ pub fn run() {
             delete_book_cmd,
             set_active_book_cmd,
             list_chapters_cmd,
+            list_chapter_overview_cmd,
             get_chapter_cmd,
             create_chapter_cmd,
             update_chapter_meta_cmd,

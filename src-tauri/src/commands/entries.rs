@@ -1219,7 +1219,7 @@ mod tests {
         commit_import(&conn, &b.book_id, "m.docx", "docx", false, vec![ImportChapter {
             kind: "chapter".into(), number_label: Some("1".into()), title: "A".into(), confidence: None,
             content: serde_json::from_str(&doc("Mira, Mira, Mira")).unwrap(), notes: None,
-        }]).unwrap();
+        }], None).unwrap();
         let n: i64 = conn.query_row("SELECT mention_count FROM mentions WHERE entry_id=?1", [&mira], |r| r.get(0)).unwrap();
         assert_eq!(n, 3);
     }

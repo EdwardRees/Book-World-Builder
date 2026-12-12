@@ -22,6 +22,7 @@ export const NAV: NavArea[] = [
     id: 'write', label: 'Write', description: 'Draft and revise chapters',
     pages: [
       { href: '/write', label: 'Write', description: 'Chapters and editor' },
+      { href: '/chapters', label: 'Chapters', description: 'Every chapter at a glance' },
       { href: '/read', label: 'Read', description: 'Read the book as a reader would' },
       { href: '/import', label: 'Import', description: 'Bring in .docx, .odt or .md' }
     ]

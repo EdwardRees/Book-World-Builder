@@ -119,6 +119,12 @@ describe('the adapter with files', () => {
     expect(isWebSave({ webSave: true, name: 'x' })).toBe(true);
   });
 
+  it('sends the import\'s paragraph default with the commit', async () => {
+    const args = { bookId: 'b', sourceName: 'm.docx', format: 'docx' as const, trackedChangesFound: false, chapters: [], paraDefault: { indentFirst: 18 } };
+    await data.commitImport(args);
+    expect(invoke).toHaveBeenCalledWith('commit_import_cmd', args);
+  });
+
   it('does not download when the export was blocked', async () => {
     files.download.mockClear();
     files.call.mockResolvedValueOnce({ value: { saved: false, path: null, bytes: 0 }, bytes: new Uint8Array() });

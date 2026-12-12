@@ -21,9 +21,13 @@ import Page from './+page.svelte';
 const graph: Graph = {
   nodes: [
     { id: 'a', name: 'Mira', type: 'character', degree: 1 },
-    { id: 'b', name: 'Tobias', type: 'character', degree: 1 }
+    { id: 'b', name: 'Tobias', type: 'character', degree: 2 },
+    { id: 'c', name: 'Harbor', type: 'place', degree: 1 }
   ],
-  edges: [{ id: 'e1', source: 'relationship', from: 'a', to: 'b', kind: 'ally', label: null, directional: false, start_chapter_id: null, end_chapter_id: null }]
+  edges: [
+    { id: 'e1', source: 'relationship', from: 'a', to: 'b', kind: 'ally', label: null, directional: false, start_chapter_id: null, end_chapter_id: null },
+    { id: 'e2', source: 'relationship', from: 'b', to: 'c', kind: 'visits', label: null, directional: true, start_chapter_id: null, end_chapter_id: null }
+  ]
 };
 
 let app: ReturnType<typeof mount> | undefined;
@@ -107,12 +111,12 @@ describe('graph page: moving nodes', () => {
   it('dragging with the pointer pins the node where it is dropped and saves at once', async () => {
     await open();
     const [x0, y0] = at('a');
-    const view0 = document.querySelector('[role=application] svg')!.getAttribute('viewBox');
+    const view0 = document.querySelector('[aria-label^="Connection graph"] svg')!.getAttribute('viewBox');
     expect(view0).toBeTruthy();
     pointer(node('a'), 'pointerdown', 100, 100);
     pointer(node('a'), 'pointermove', 160, 130);
     const [x1, y1] = at('a');
-    expect(document.querySelector('[role=application] svg')!.getAttribute('viewBox')).toBe(view0); // the stage did not pan too
+    expect(document.querySelector('[aria-label^="Connection graph"] svg')!.getAttribute('viewBox')).toBe(view0); // the stage did not pan too
     expect(x1).toBeGreaterThan(x0);
     expect(y1).toBeGreaterThan(y0);
     expect(api.saveViewLayout).not.toHaveBeenCalled(); // not while still dragging
@@ -125,14 +129,147 @@ describe('graph page: moving nodes', () => {
     expect(live()).toContain('Mira moved to');
   });
 
-  it('a click without movement opens the entry, and so does Enter', async () => {
+  const click = (id: string) => { pointer(node(id), 'pointerdown', 10, 10); pointer(node(id), 'pointerup', 10, 10); };
+  const bar = () => document.querySelector('.focusbar');
+  const dimmed = () => [...document.querySelectorAll('.dim')];
+
+  it('a click without movement focuses the entry; Enter, double-click and Open entry open it', async () => {
     await open();
-    pointer(node('a'), 'pointerdown', 10, 10);
-    pointer(node('a'), 'pointerup', 10, 10);
-    expect(goto).toHaveBeenCalledWith('/world?entry=a');
+    click('a');
+    expect(goto).not.toHaveBeenCalled();
+    expect(bar()).not.toBeNull();
     key(node('b'), 'Enter');
     expect(goto).toHaveBeenCalledWith('/world?entry=b');
+    goto.mockClear();
+    node('a').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    expect(goto).toHaveBeenCalledWith('/world?entry=a');
+    goto.mockClear();
+    button('Open entry').click();
+    expect(goto).toHaveBeenCalledWith('/world?entry=a');
     expect(api.saveViewLayout).not.toHaveBeenCalled();
+  });
+
+  it('focus shows the connections in a bar and dims what is not adjacent', async () => {
+    await open();
+    expect(bar()).toBeNull();
+    expect(dimmed()).toHaveLength(0);
+    click('a');
+    expect(bar()!.getAttribute('role')).toBe('region');
+    expect(bar()!.getAttribute('aria-label')).toBe('Focused entry');
+    expect(bar()!.textContent).toContain('Focused: Mira');
+    expect(bar()!.querySelector('li')!.textContent).toBe('Mira — Tobias: ally');
+    expect(bar()!.querySelectorAll('li')).toHaveLength(1);
+    expect(node('a').classList.contains('dim')).toBe(false);
+    expect(node('b').classList.contains('dim')).toBe(false);
+    expect(node('c').classList.contains('dim')).toBe(true);
+    expect(live()).toBe('Focused on Mira; 1 connection shown');
+  });
+
+  it('dimmed nodes stay tabbable', async () => {
+    await open();
+    click('a');
+    expect(node('c').getAttribute('tabindex')).toBe('0');
+  });
+
+  it('edge labels show only for the focused entry, and every edge keeps its title', async () => {
+    await open();
+    const edges = () => [...document.querySelectorAll('.edge')];
+    expect(edges().some((x) => x.classList.contains('hot') || x.classList.contains('showlabel'))).toBe(false); // labels hidden
+    click('a');
+    const [e1, e2] = edges();
+    expect(e1.classList.contains('hot')).toBe(true);
+    expect(e1.classList.contains('showlabel')).toBe(true);
+    expect(e2.classList.contains('showlabel')).toBe(false);
+    expect(e1.classList.contains('dim')).toBe(false);
+    expect(e2.classList.contains('hot')).toBe(false);
+    expect(e2.classList.contains('dim')).toBe(true);
+    expect(edges().every((x) => x.querySelector('title'))).toBe(true);
+    expect(document.querySelectorAll('.elabel')).toHaveLength(2); // hidden by CSS; the <title> carries each edge for assistive tech
+    expect(e1.querySelector('.elabel')!.textContent).toBe('ally');
+  });
+
+  it('clicking the focused entry again, or Clear focus, clears it', async () => {
+    await open();
+    click('a');
+    click('a');
+    expect(bar()).toBeNull();
+    expect(live()).toBe('Focus cleared');
+    click('a');
+    button('Clear focus').click();
+    flushSync();
+    expect(bar()).toBeNull();
+    expect(dimmed()).toHaveLength(0);
+  });
+
+  it('clicking the background clears focus', async () => {
+    await open();
+    click('a');
+    const vp = document.querySelector('.viewport')!;
+    pointer(vp, 'pointerdown', 300, 300);
+    pointer(vp, 'pointerup', 300, 300);
+    expect(bar()).toBeNull();
+    expect(dimmed()).toHaveLength(0);
+  });
+
+  it('Space focuses and does not open; Enter opens', async () => {
+    await open();
+    key(node('a'), ' ');
+    expect(bar()).not.toBeNull();
+    expect(goto).not.toHaveBeenCalled();
+    key(node('a'), 'Enter');
+    expect(goto).toHaveBeenCalledWith('/world?entry=a');
+  });
+
+  it('hiding the focused entry\'s type clears focus', async () => {
+    await open();
+    click('c');
+    expect(bar()).not.toBeNull();
+    const places = [...document.querySelectorAll<HTMLInputElement>('fieldset input')].find((i) => i.parentElement!.textContent!.includes('Places'))!;
+    places.click();
+    await settle();
+    expect(bar()).toBeNull();
+    expect(dimmed()).toHaveLength(0);
+    expect(live()).toBe('Focus cleared');
+    places.click(); // shown again: focus must not come back on its own
+    await settle();
+    expect(bar()).toBeNull();
+    expect(dimmed()).toHaveLength(0);
+  });
+
+  it('the focus bar sits after the canvas, so focusing never shifts it', async () => {
+    await open();
+    click('a');
+    const canvas = document.querySelector('[role=application]')!;
+    expect(canvas.compareDocumentPosition(bar()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('a drag neither focuses nor opens', async () => {
+    await open();
+    pointer(node('a'), 'pointerdown', 100, 100);
+    pointer(node('a'), 'pointermove', 160, 130);
+    pointer(node('a'), 'pointerup', 160, 130);
+    expect(bar()).toBeNull();
+    expect(goto).not.toHaveBeenCalled();
+  });
+
+  it('Esc on a node while something is focused clears the focus; with no focus it returns to the canvas', async () => {
+    await open();
+    click('a');
+    node('b').focus();
+    key(node('b'), 'Escape');
+    expect(bar()).toBeNull();
+    expect(live()).toBe('Focus cleared');
+    expect(document.activeElement).toBe(node('b'));
+    key(node('b'), 'Escape');
+    expect(document.activeElement).toBe(document.querySelector('[role=application]'));
+  });
+
+  it('names the focused entry as focused for screen readers', async () => {
+    await open();
+    expect(node('a').getAttribute('aria-label')).not.toContain('focused');
+    click('a');
+    expect(node('a').getAttribute('aria-label')).toMatch(/1 connection, focused/);
+    expect(node('b').getAttribute('aria-label')).not.toContain('focused');
   });
 
   it('Esc leaves the node for the canvas', async () => {
@@ -206,5 +343,110 @@ describe('graph page: zoom and the list alternative', () => {
     expect(document.querySelector('[data-node]')).toBeNull();
     [...document.querySelectorAll('table button')].find((b) => b.textContent === 'Mira')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(goto).toHaveBeenCalledWith('/world?entry=a');
+  });
+});
+
+describe('graph page: group by type', () => {
+  const mixed: Graph = {
+    nodes: [
+      { id: 'a', name: 'Mira', type: 'character', degree: 1 },
+      { id: 'b', name: 'Harbor', type: 'place', degree: 1 }
+    ],
+    edges: graph.edges
+  };
+  const box = () => [...document.querySelectorAll('fieldset')].find((f) => f.querySelector('legend')?.textContent === 'Layout')!.querySelector('input')!;
+
+  it('is on by default; unticking re-lays out but keeps a pinned node where it was', async () => {
+    api.getGraph.mockImplementation(async () => structuredClone(mixed));
+    saved = [{ node_key: 'a', x: 123, y: 234 }];
+    await open();
+    expect(box().checked).toBe(true);
+    const b0 = at('b');
+    box().click();
+    await settle();
+    expect(box().checked).toBe(false);
+    expect(at('a')).toEqual([123, 234]);
+    expect(at('b')).not.toEqual(b0);
+  });
+
+  it('moving one node leaves the rest of a fresh layout nearly where it was', async () => {
+    const types = ['character', 'place', 'item'] as const;
+    const ids = 'abcdefghij'.split('');
+    const ring: Graph = {
+      nodes: ids.map((id, i) => ({ id, name: `Node ${id}`, type: types[i % 3], degree: 2 })),
+      edges: ids.map((id, i) => ({ ...graph.edges[0], id: `e${i}`, from: id, to: ids[(i + 1) % ids.length] }))
+        .concat([{ ...graph.edges[0], id: 'x1', from: 'a', to: 'f' }, { ...graph.edges[0], id: 'x2', from: 'c', to: 'h' }])
+    };
+    api.getGraph.mockImplementation(async () => structuredClone(ring));
+    await open();
+    const others = ids.filter((id) => id !== 'a');
+    const before = others.map(at);
+    key(node('a'), 'ArrowRight');
+    await vi.advanceTimersByTimeAsync(3000);
+    flushSync();
+    const drift = others.map(at).map((p, i) => Math.hypot(p[0] - before[i][0], p[1] - before[i][1]));
+    expect(Math.max(...drift)).toBeLessThan(25);
+  });
+
+  it('a fresh layout (toggling the grouping) refits the view to the new extent', async () => {
+    api.getGraph.mockImplementation(async () => structuredClone(mixed));
+    await open();
+    const box0 = document.querySelector<SVGSVGElement>('.viewport svg')!;
+    const fitted = box0.getAttribute('viewBox');
+    document.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click();
+    flushSync();
+    expect(box0.getAttribute('viewBox')).not.toBe(fitted); // zoomed away from the fit
+    box().click();
+    await settle();
+    const after = box0.getAttribute('viewBox');
+    button('Fit to view').click();
+    flushSync();
+    expect(after).toBe(box0.getAttribute('viewBox')); // already fitted: Fit changes nothing
+  });
+
+  it('removing nodes with a filter keeps the centre where it was, so a later nudge moves nothing else', async () => {
+    const types = ['character', 'place', 'item', 'event'] as const;
+    const ids = Array.from({ length: 40 }, (_, i) => `n${i}`);
+    const big: Graph = {
+      nodes: ids.map((id, i) => ({ id, name: `Node ${i}`, type: types[Math.floor(i / 10)], degree: 2 })),
+      edges: ids.map((id, i) => ({ ...graph.edges[0], id: `e${i}`, from: id, to: ids[(i + 1) % ids.length] }))
+    };
+    api.getGraph.mockImplementation(async () => structuredClone(big));
+    await open();
+    const events = [...document.querySelectorAll<HTMLInputElement>('fieldset input')].find((i) => i.parentElement!.textContent!.includes('Events'))!;
+    events.click();
+    await settle();
+    const rest = ids.slice(11, 29); // still shown and not next to the removed ones
+    expect(node(rest[0])).toBeTruthy();
+    const before = rest.map(at);
+    key(node('n0'), 'ArrowRight');
+    await vi.advanceTimersByTimeAsync(3000);
+    flushSync();
+    const drift = rest.map(at).map((p, i) => Math.hypot(p[0] - before[i][0], p[1] - before[i][1]));
+    expect(Math.max(...drift)).toBeLessThan(25);
+  });
+});
+
+describe('graph page: hover and keyboard focus are separate', () => {
+  const edges = () => [...document.querySelectorAll('.edge')];
+  const enter = (id: string) => { node(id).dispatchEvent(new Event('pointerenter')); flushSync(); };
+  const leave = (id: string) => { node(id).dispatchEvent(new Event('pointerleave')); flushSync(); };
+  it('hovering and leaving another entry keeps the keyboard-focused entry\'s edge labels', async () => {
+    await open();
+    node('a').focus();
+    flushSync();
+    expect(edges()[0].classList.contains('showlabel')).toBe(true); // a-b
+    enter('c');
+    leave('c');
+    expect(edges()[0].classList.contains('showlabel')).toBe(true);
+  });
+  it('tabbing to an entry keeps a hovered entry\'s labels, and both show', async () => {
+    await open();
+    enter('c'); // edge e2 (b-c)
+    expect(edges()[1].classList.contains('showlabel')).toBe(true);
+    node('a').focus(); // edge e1 (a-b)
+    flushSync();
+    expect(edges()[0].classList.contains('showlabel')).toBe(true);
+    expect(edges()[1].classList.contains('showlabel')).toBe(true);
   });
 });

@@ -41,10 +41,21 @@ beforeEach(() => {
 });
 
 describe('manuscript store with several books', () => {
+  it('is not ready before init settles, and is ready after it, also when it fails', async () => {
+    // a fresh module instance, so the answer does not depend on which test ran first
+    vi.resetModules();
+    const fresh = (await import('./manuscript.svelte')).manuscript;
+    expect(fresh.ready).toBe(false);
+    api.getBook.mockRejectedValueOnce(new Error('no db'));
+    await fresh.init();
+    expect(fresh.error).toContain('no db');
+    expect(fresh.ready).toBe(true);
+  });
   it('starts in the active book and lists every book', async () => {
     activeId = 'b2';
     await manuscript.init();
     expect(manuscript.error).toBeNull();
+    expect(manuscript.ready).toBe(true);
     expect(manuscript.book?.book_id).toBe('b2');
     expect(manuscript.chapters.map((c) => c.id)).toEqual(['d1']);
     expect(manuscript.current?.id).toBe('d1');
@@ -155,3 +166,25 @@ describe('manuscript store with several books', () => {
     expect(manuscript.current?.id).toBe('d1');
   });
 });
+
+describe('commitBreakdown', () => {
+  it('flushes another chapter\'s pending patch first, then saves the new one', async () => {
+    await manuscript.init();
+    api.updateChapterBreakdown.mockResolvedValue(undefined);
+    manuscript.queueBreakdown('c2', { notes: '{"a":1}' });
+    await manuscript.commitBreakdown('c1', { summary: 'x' });
+    expect(api.updateChapterBreakdown.mock.calls).toEqual([['c2', { notes: '{"a":1}' }], ['c1', { summary: 'x' }]]);
+    expect(manuscript.current?.id).toBe('c1');
+    expect(manuscript.current?.summary_text).toBe('x');
+  });
+  it('does not throw when the save is rejected; it records the error and resyncs', async () => {
+    await manuscript.init();
+    api.updateChapterBreakdown.mockRejectedValue('nope');
+    const before = manuscript.breakdownRejected;
+    await manuscript.commitBreakdown('c1', { summary: 'x' });
+    expect(manuscript.error).toBe('nope');
+    expect(manuscript.breakdownRejected).toBe(before + 1);
+    expect(manuscript.current?.summary_text).toBeNull();
+  });
+});
+

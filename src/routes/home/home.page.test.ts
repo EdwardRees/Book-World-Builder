@@ -20,6 +20,7 @@ const assets = vi.hoisted(() => ({
 const m = vi.hoisted(() => ({
   manuscript: {
     book: { book_id: 'b1', title: 'Book 1', world_id: 'w' },
+    ready: true,
     books: [] as BookSummary[],
     error: null as string | null,
     flush: vi.fn(async () => {}),
@@ -36,6 +37,7 @@ vi.mock('$lib/data', () => ({ data: api }));
 vi.mock('$lib/assets', () => assets);
 vi.mock('$lib/stores/manuscript.svelte', () => m);
 vi.mock('$app/navigation', () => ({ goto }));
+vi.mock('$lib/stores/settings.svelte', () => ({ settings: { loaded: true, homeView: 'manage', setHomeView: vi.fn(async () => {}) } }));
 import Page from './+page.svelte';
 
 let app: ReturnType<typeof mount> | undefined;

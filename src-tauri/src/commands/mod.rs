@@ -123,6 +123,10 @@ pub fn list_chapters_cmd(db: State<Db>, book_id: String) -> DbResult<Vec<Chapter
     db.with(|c| list_chapters(c, &book_id))
 }
 
+pub fn list_chapter_overview_cmd(db: State<Db>, book_id: String) -> DbResult<Vec<ChapterOverview>> {
+    db.with(|c| list_chapter_overview(c, &book_id))
+}
+
 pub fn get_chapter_cmd(db: State<Db>, id: String) -> DbResult<Chapter> {
     db.with(|c| get_chapter(c, &id))
 }
@@ -187,9 +191,10 @@ pub fn commit_import_cmd(
     format: String,
     tracked_changes_found: bool,
     chapters: Vec<crate::import::commit::ImportChapter>,
+    para_default: Option<crate::import::ParaFormat>,
 ) -> DbResult<Vec<ChapterSummary>> {
     db.with(|c| {
-        crate::import::commit::commit_import(c, &book_id, &source_name, &format, tracked_changes_found, chapters)?;
+        crate::import::commit::commit_import(c, &book_id, &source_name, &format, tracked_changes_found, chapters, para_default)?;
         list_chapters(c, &book_id)
     })
 }

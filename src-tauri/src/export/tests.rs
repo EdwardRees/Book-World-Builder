@@ -696,6 +696,33 @@ pub(super) fn assert_rich_round_trip(prev: &crate::import::ImportPreview) {
     assert_eq!(img["attrs"]["alt"], "A red square");
 }
 
+/// A sized image ornament comes back from an export as an image break at the standard size (no size attr).
+pub(super) fn assert_sized_ornament_imports_unsized(prev: &crate::import::ImportPreview) {
+    let blocks = prev.chapters[0].content["content"].as_array().unwrap();
+    let br: Vec<_> = blocks.iter().filter(|n| n["type"] == "sceneBreak").collect();
+    assert_eq!(br.len(), 1, "{blocks:?}");
+    assert_eq!(br[0]["attrs"]["style"], "asset");
+    assert!(br[0]["attrs"]["importKey"].is_string());
+    assert!(br[0]["attrs"].get("size").map_or(true, |v| v.is_null()), "{}", br[0]);
+}
+
+pub(super) fn sized_ornament_book(f: &Fx) {
+    let orn = f.image("orn.png", "");
+    f.add("chapter", Some("1"), "Sized", doc(vec![
+        p(vec![text("Before.")]),
+        json!({"type":"sceneBreak","attrs":{"style":"asset","assetId":orn,"size":60}}),
+        p(vec![text("After.")]),
+    ]));
+}
+
+#[test]
+fn docx_with_a_sized_ornament_re_imports_at_the_standard_size() {
+    let f = fx();
+    sized_ornament_book(&f);
+    let prev = preview_from_bytes("sized.docx", &f.export(&bare())).unwrap();
+    assert_sized_ornament_imports_unsized(&prev);
+}
+
 #[test]
 fn round_trip_keeps_numbered_lists_scene_breaks_images_and_notes() {
     let f = fx();
@@ -703,4 +730,308 @@ fn round_trip_keeps_numbered_lists_scene_breaks_images_and_notes() {
     let bytes = f.export(&ExportOptions { notes: "comments".into(), ..bare() });
     let prev = preview_from_bytes("rt.docx", &bytes).unwrap();
     assert_rich_round_trip(&prev);
+}
+
+// ---- golden output: exports of books without paragraph formats must not change ----
+
+/// A book touching every block the exporters write, with no paragraph-format attrs (one paragraph carries all-null
+/// format keys, as older editor builds saved them) and no `para_defaults`, plus matter pages for the book layout.
+fn golden_book(f: &Fx) {
+    sample_book(f);
+    let msg = |side: &str, who: &str, body: Vec<Value>| json!({"type":"textMessage","attrs":{"side":side},"content":[
+        {"type":"textSender","content":[text(who)]}, {"type":"textBody","content":body}]});
+    let nulls = json!({"indentFirst":null,"indentLeft":null,"indentRight":null,"spaceBefore":null,"spaceAfter":null,"lineHeight":null,"align":null});
+    f.add("chapter", Some("3"), "Customs", doc(vec![
+        p(vec![text("Plain.")]),
+        json!({"type":"paragraph","attrs":nulls,"content":[text("Null attrs.")]}),
+        json!({"type":"heading","attrs":{"level":3,"indentFirst":null,"align":null},"content":[text("Small heading")]}),
+        json!({"type":"letter","content":[p(vec![text("Dear Mara,")]), p(vec![text("Come home.")])]}),
+        json!({"type":"textThread","content":[msg("left", "Mara", vec![text("On my way")]), msg("right", "Jonas", vec![text("Soon")])]}),
+        json!({"type":"codeBlock","content":[text("let x = 1;\nx")]}),
+        json!({"type":"paragraph"}),
+        p(vec![text("The end of customs.")]),
+    ]));
+    set_style(f, json!({"matter": {"dedication": {"include": true, "text": "For Mira"}, "epigraph": {"include": true, "text": "Words."},
+        "acknowledgements": {"include": true, "text": "Thanks."}}}));
+}
+
+/// The export parts compared by the golden test (no parts with timestamps).
+fn golden_parts(f: &Fx) -> Vec<(String, String)> {
+    let mut out = vec![];
+    let full = ExportOptions { title_page: true, toc: true, ..Default::default() };
+    for (tag, opts) in [("bare", bare()), ("book", ExportOptions { title_page: true, toc: true, ..book_opts() }), ("full", full)] {
+        let d = export_docx_bytes(&f.c, &f.data, &f.book_id, &opts).unwrap().bytes;
+        for n in ["word/document.xml", "word/styles.xml"] {
+            out.push((format!("docx-{tag}-{}", n.replace('/', "-")), part(&d, n).unwrap()));
+        }
+        let o = export_odt_bytes(&f.c, &f.data, &f.book_id, &opts).unwrap().bytes;
+        for n in ["content.xml", "styles.xml"] {
+            out.push((format!("odt-{tag}-{n}"), part(&o, n).unwrap()));
+        }
+    }
+    let e = export_epub_bytes(&f.c, &f.data, &f.book_id, &EpubOptions::default()).unwrap().bytes;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&e)).unwrap();
+    let mut names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().to_string()).collect();
+    names.retain(|n| n.ends_with(".xhtml") || n.ends_with(".css"));
+    names.sort();
+    for n in names {
+        out.push((format!("epub-{}", n.replace('/', "-")), part(&e, &n).unwrap()));
+    }
+    out.push(("print.html".into(), print_document(&f.c, &f.data, &f.book_id, &print::PrintOptions::default()).unwrap().html));
+    out
+}
+
+/// Byte-for-byte comparison with the output captured before paragraph formats were exported. Set
+/// `UPDATE_EXPORT_GOLDEN=1` to rewrite the files (only when an intended change to the output is made).
+#[test]
+fn exports_without_paragraph_formats_match_the_golden_output() {
+    let f = fx();
+    golden_book(&f);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/export/testdata/golden");
+    let update = std::env::var("UPDATE_EXPORT_GOLDEN").is_ok();
+    if update {
+        std::fs::create_dir_all(&dir).unwrap();
+    }
+    for (name, got) in golden_parts(&f) {
+        let path = dir.join(&name);
+        if update {
+            std::fs::write(&path, &got).unwrap();
+            continue;
+        }
+        let want = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing golden file {name}"));
+        assert!(got == want, "{name} differs from the golden output");
+    }
+}
+
+// ---- paragraph formats (indent, spacing, line height, alignment) ----
+
+fn fmt_p(t: &str, attrs: Value) -> Value {
+    json!({"type":"paragraph","attrs":attrs,"content":[text(t)]})
+}
+/// The `<w:pPr>` of the paragraph holding `needle`.
+fn ppr_of(d: &str, needle: &str) -> String {
+    let at = d.find(needle).unwrap_or_else(|| panic!("{needle} not in document"));
+    let start = d[..at].rfind("<w:p>").unwrap();
+    let p = &d[start..at];
+    match (p.find("<w:pPr>"), p.find("</w:pPr>")) {
+        (Some(a), Some(b)) => p[a + 7..b].to_string(),
+        _ => String::new(),
+    }
+}
+
+#[test]
+fn docx_writes_paragraph_formats_from_node_attrs() {
+    let f = fx();
+    f.add("chapter", Some("1"), "Formats", doc(vec![
+        fmt_p("Justified.", json!({"indentFirst":36,"spaceAfter":12,"lineHeight":1.5,"align":"justify"})),
+        fmt_p("Hanging.", json!({"indentFirst":-18,"indentLeft":36,"indentRight":9,"spaceBefore":6})),
+        fmt_p("Flush.", json!({"indentFirst":0})),
+        fmt_p("Nulls.", json!({"indentFirst":null,"align":null,"lineHeight":"2","spaceAfter":"12pt"})),
+        json!({"type":"heading","attrs":{"level":2,"align":"right","spaceBefore":3},"content":[text("Heading.")]}),
+        json!({"type":"blockquote","content":[fmt_p("Quoted.", json!({"align":"center"}))]}),
+    ]));
+    for opts in [bare(), book_opts()] {
+        let bytes = f.export(&opts);
+        parse_all_xml(&bytes);
+        let d = part(&bytes, "word/document.xml").unwrap();
+        assert_eq!(ppr_of(&d, "Justified."), r#"<w:pStyle w:val="BodyText"/><w:spacing w:after="240" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="720"/><w:jc w:val="both"/>"#);
+        assert_eq!(ppr_of(&d, "Hanging."), r#"<w:pStyle w:val="BodyText"/><w:spacing w:before="120"/><w:ind w:left="720" w:right="180" w:hanging="360"/>"#);
+        assert_eq!(ppr_of(&d, "Flush."), r#"<w:pStyle w:val="BodyText"/><w:ind w:firstLine="0"/>"#, "an explicit 0 beats the style's indent");
+        assert_eq!(ppr_of(&d, "Nulls."), r#"<w:pStyle w:val="BodyText"/>"#, "null and non-numeric values are absent");
+        assert_eq!(ppr_of(&d, "Heading."), r#"<w:pStyle w:val="Heading2"/><w:spacing w:before="60"/><w:jc w:val="right"/>"#);
+        assert_eq!(ppr_of(&d, "Quoted."), r#"<w:pStyle w:val="Quote"/><w:jc w:val="center"/>"#);
+    }
+}
+
+#[test]
+fn docx_book_default_applies_to_unset_top_level_body_paragraphs_only() {
+    let f = fx();
+    f.add("chapter", Some("1"), "Defaults", doc(vec![
+        p(vec![text("Plain.")]),
+        fmt_p("Own align.", json!({"align":"left","indentFirst":null})),
+        json!({"type":"heading","attrs":{"level":2},"content":[text("Heading.")]}),
+        json!({"type":"blockquote","content":[p(vec![text("Quoted.")])]}),
+        json!({"type":"bulletList","content":[{"type":"listItem","content":[p(vec![text("Item.")])]}]}),
+        json!({"type":"letter","content":[p(vec![text("Dear.")])]}),
+    ]));
+    set_style(&f, json!({"body": {"para_defaults": {"indentFirst": 18, "lineHeight": 1.2, "align": "justify"}}}));
+    for opts in [bare(), book_opts()] {
+        let d = part(&f.export(&opts), "word/document.xml").unwrap();
+        assert_eq!(ppr_of(&d, "Plain."), r#"<w:pStyle w:val="BodyText"/><w:spacing w:line="288" w:lineRule="auto"/><w:ind w:firstLine="360"/><w:jc w:val="both"/>"#);
+        assert_eq!(ppr_of(&d, "Own align."), r#"<w:pStyle w:val="BodyText"/><w:spacing w:line="288" w:lineRule="auto"/><w:ind w:firstLine="360"/><w:jc w:val="left"/>"#);
+        assert_eq!(ppr_of(&d, "Heading."), r#"<w:pStyle w:val="Heading2"/>"#, "headings keep their own look");
+        assert_eq!(ppr_of(&d, "Quoted."), r#"<w:pStyle w:val="Quote"/>"#);
+        assert!(ppr_of(&d, "Item.").starts_with(r#"<w:pStyle w:val="ListParagraph"/><w:numPr>"#) && !ppr_of(&d, "Item.").contains("w:ind"));
+        assert_eq!(ppr_of(&d, "Dear."), r#"<w:pStyle w:val="Letter"/>"#);
+    }
+}
+
+struct NoImages;
+impl ImageSource for NoImages {
+    fn image(&mut self, _: &str) -> Option<Rc<ImageData>> {
+        None
+    }
+}
+
+/// Import a .docx with indents and spacing, export it again, re-import: every paragraph's format survives.
+#[test]
+fn paragraph_formats_round_trip_through_docx() {
+    use crate::import::{doc, docx as import_docx, ParaFormat};
+    // Every field is set directly, so nothing falls back to the exported paragraph style on the way back.
+    let para = |t: &str, ind: &str, spacing: &str, jc: &str| {
+        format!(r#"<w:p><w:pPr><w:spacing {spacing}/><w:ind {ind}/><w:jc w:val="{jc}"/></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>"#)
+    };
+    let usual = (r#"w:left="0" w:right="0" w:firstLine="360""#, r#"w:before="0" w:after="0" w:line="276" w:lineRule="auto""#, "both");
+    let mut body = String::new();
+    for t in ["One body.", "Two body.", "Three body."] {
+        body.push_str(&para(t, usual.0, usual.1, usual.2));
+    }
+    body.push_str(&para("Hanging list-like.", r#"w:left="720" w:right="180" w:hanging="360""#, r#"w:before="120" w:after="240" w:line="360" w:lineRule="auto""#, "left"));
+    body.push_str(&para("Centred.", r#"w:left="0" w:right="0" w:firstLine="0""#, r#"w:before="240" w:after="240" w:line="240" w:lineRule="auto""#, "center"));
+    let src = import_docx::parse(std::io::Cursor::new(import_docx::tests::build_docx(&body, None))).unwrap();
+    let default = doc::body_default(&src.paras);
+    assert_eq!(default.indent_first, Some(18.0), "the common format becomes the book default");
+    let built = doc::build(&src.paras, &doc::BuildCtx { images: &[], notes: &[], comments: &[], heading_base: 1, blank_breaks: false, default: &default }, vec![]);
+    let book = ExportBook {
+        title: "T".into(), subtitle: None, author: None, language: "en".into(), scene_break_style: "***".into(), scene_break_asset: None, scene_break_size: None,
+        cover_asset: None, style: None, para_default: Some(default.clone()),
+    };
+    let chapter = ExportChapter { id: "c".into(), kind: "chapter".into(), number_label: Some("1".into()), title: "One".into(), content: built.doc, notes: Value::Null };
+    let out = docx::build(&book, &[chapter], &bare(), &mut NoImages).unwrap().bytes;
+    let back = import_docx::parse(std::io::Cursor::new(out)).unwrap();
+    let fmt_of = |paras: &[crate::import::Para], t: &str| -> ParaFormat {
+        paras.iter().find(|p| p.text() == t).unwrap_or_else(|| panic!("{t} missing")).fmt.clone().normalised()
+    };
+    for t in ["One body.", "Two body.", "Three body.", "Hanging list-like.", "Centred."] {
+        assert_eq!(fmt_of(&back.paras, t), fmt_of(&src.paras, t), "{t}");
+    }
+    assert_eq!(fmt_of(&back.paras, "Hanging list-like.").indent_first, Some(-18.0));
+}
+
+#[test]
+fn scene_break_size_comes_from_config_when_valid() {
+    let size = |v: serde_json::Value| super::scene_break_size(Some(&json!({"style": "asset", "size": v})));
+    assert_eq!(size(json!(40)), Some(40));
+    assert_eq!(size(json!(500)), None);
+    assert_eq!(size(json!("x")), None);
+    assert_eq!(size(json!(12.5)), None);
+    assert_eq!(size(json!(9)), None);
+    assert_eq!(super::scene_break_size(Some(&json!({"style": "***"}))), None);
+    assert_eq!(super::scene_break_size(None), None);
+}
+
+#[test]
+fn load_book_reads_scene_break_size() {
+    let f = fx();
+    update_book_style(&f.c, &f.book_id, &json!({"scene_break":{"style":"fleuron","size":40}})).unwrap();
+    assert_eq!(super::load_book(&f.c, &f.book_id, false).unwrap().scene_break_size, Some(40));
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+#[test]
+fn ornament_extent_without_a_size_fits_the_fallback_box_like_before() {
+    // 400 x 400 picture into a 914400 x 365760 box: scaled down to the height, never enlarged
+    let (w, h) = ornament_extent(None, 1_000_000.0, 1_000_000.0, 5_943_600.0, 7_315_200.0, (914_400.0, 365_760.0));
+    assert!(near(w, 365_760.0) && near(h, 365_760.0), "{w} {h}");
+    // a small picture is not enlarged
+    let (w, h) = ornament_extent(None, 100.0, 50.0, 5_943_600.0, 7_315_200.0, (914_400.0, 365_760.0));
+    assert!(near(w, 100.0) && near(h, 50.0));
+}
+
+#[test]
+fn ornament_extent_with_a_size_mirrors_the_editor_box() {
+    let ext = |s: u32, aw: f64, ah: f64| ornament_extent(Some(s), aw, ah, 400.0, 600.0, (1.0, 1.0));
+    let (w, h) = ext(50, 1.0, 1.0);
+    assert!(near(w, 200.0) && near(h, 200.0));
+    let (w, h) = ext(100, 7.0, 7.0); // 400 wide would be 400 tall: capped at a third of 600
+    assert!(near(w, 200.0) && near(h, 200.0));
+    let (w, h) = ext(10, 1.0, 5.0); // tall 1:5
+    assert!(near(w, 40.0) && near(h, 200.0));
+    let (w, h) = ext(50, 1.0, 5.0);
+    assert!(near(w, 40.0) && near(h, 200.0));
+    let (w, h) = ext(100, 5.0, 1.0); // wide 5:1
+    assert!(near(w, 400.0) && near(h, 80.0));
+    let (w, h) = ext(50, 0.0, 0.0); // unknown proportions count as square
+    assert!(near(w, 200.0) && near(h, 200.0));
+    // enlarging is allowed: the size is a share of the text width, not of the picture
+    let (w, _) = ornament_extent(Some(50), 10.0, 10.0, 400.0, 600.0, (1.0, 1.0));
+    assert!(near(w, 200.0));
+}
+
+#[test]
+fn ornament_size_prefers_a_valid_own_size_then_the_book_default() {
+    assert_eq!(ornament_size(Some(&json!(60)), Some(30)), Some(60));
+    assert_eq!(ornament_size(None, Some(30)), Some(30));
+    assert_eq!(ornament_size(Some(&json!(null)), Some(30)), Some(30));
+    for bad in [json!("big"), json!(500), json!(12.5), json!(0), json!(9), json!(-20)] {
+        assert_eq!(ornament_size(Some(&bad), Some(30)), Some(30), "{bad}");
+        assert_eq!(ornament_size(Some(&bad), None), None, "{bad}");
+    }
+    assert_eq!(ornament_size(Some(&json!(10)), None), Some(10));
+    assert_eq!(ornament_size(Some(&json!(100)), None), Some(100));
+}
+
+/// The first `cx` of a `wp:extent` in word/document.xml.
+fn docx_cx(d: &str) -> i64 {
+    let at = d.find("<wp:extent cx=\"").expect("a drawing") + "<wp:extent cx=\"".len();
+    d[at..].split('"').next().unwrap().parse().unwrap()
+}
+
+/// A book whose only content is one scene break with the given node attrs, exported with an optional book default.
+fn docx_break(node: Value, default_size: Option<u32>) -> String {
+    let f = fx();
+    let orn = f.image("orn.png", "");
+    let mut sb = json!({"style":"asset","asset_id":orn});
+    if let Some(s) = default_size {
+        sb["size"] = json!(s);
+    }
+    update_book_style(&f.c, &f.book_id, &json!({"scene_break": sb})).unwrap();
+    let mut attrs = json!({"style":"default"});
+    for (k, v) in node.as_object().unwrap() {
+        attrs[k] = v.clone();
+    }
+    f.add("chapter", Some("1"), "B", doc(vec![json!({"type":"sceneBreak","attrs":attrs})]));
+    part(&f.export(&bare()), "word/document.xml").unwrap()
+}
+
+// The fixture picture is 40 x 40 px; the bare layout's text box is 5 943 600 x 7 315 200 EMU (its image height limit is 7 315 200, so the cap is a third of that: 2 438 400).
+#[test]
+fn docx_ornament_without_a_size_keeps_the_fixed_box() {
+    let d = docx_break(json!({}), None);
+    assert!(d.contains(r#"<wp:extent cx="365760" cy="365760"/>"#), "{d}");
+    // a corrupt own size and no default behave the same
+    for bad in [json!("big"), json!(500), json!(12.5)] {
+        assert!(docx_break(json!({"size": bad}), None).contains(r#"<wp:extent cx="365760" cy="365760"/>"#));
+    }
+}
+
+#[test]
+fn docx_ornament_size_comes_from_the_node_then_the_book_default() {
+    let w = |pct: i64| 5_943_600 * pct / 100;
+    assert_eq!(docx_cx(&docx_break(json!({"size": 20}), None)), w(20));
+    assert_eq!(docx_cx(&docx_break(json!({}), Some(30))), w(30), "default applies");
+    assert_eq!(docx_cx(&docx_break(json!({"size": 20}), Some(30))), w(20), "own beats default");
+    for bad in [json!("big"), json!(500), json!(12.5)] {
+        assert_eq!(docx_cx(&docx_break(json!({"size": bad}), Some(30))), w(30), "corrupt own falls to the default: {bad}");
+    }
+    // a big size is capped at a third of the maximum image height (max_img_h, 8 in here), aspect kept
+    let d = docx_break(json!({"size": 60}), Some(30));
+    assert!(d.contains(r#"<wp:extent cx="2438400" cy="2438400"/>"#), "{d}");
+}
+
+#[test]
+fn docx_glyph_and_fleuron_breaks_ignore_the_size() {
+    let f = fx();
+    f.add("chapter", Some("1"), "B", doc(vec![
+        json!({"type":"sceneBreak","attrs":{"style":"fleuron","size":50}}),
+        json!({"type":"sceneBreak","attrs":{"style":"***","size":50}}),
+    ]));
+    update_book_style(&f.c, &f.book_id, &json!({"scene_break":{"style":"fleuron","size":50}})).unwrap();
+    let d = part(&f.export(&bare()), "word/document.xml").unwrap();
+    assert!(!d.contains("<w:drawing>"));
+    assert_eq!(d.matches("❦").count(), 1);
+    assert_eq!(d.matches("* * *").count(), 1, "an own *** style is not flipped by the book default");
 }

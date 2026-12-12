@@ -5,7 +5,7 @@
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import PanZoomCanvas from '$lib/components/PanZoomCanvas.svelte';
   import {
-    NODE_COLOR_VAR, NODE_SHAPE, edgeGeometry, edgeSentence, edgeText, filterGraph, layoutInput, makeSimulation,
+    NODE_COLOR_VAR, NODE_SHAPE, edgeGeometry, edgeSentence, edgeText, filterGraph, layoutInput, makeSimulation, bestLayout, seedNewNodes, focusSets, layoutSize,
     nodeRadius, parallelIndex, presentTypes, shapePath, sliderAsOf, spanText, isMultiBook
   } from '$lib/graph';
   import { visibleRect } from '$lib/boards';
@@ -17,7 +17,6 @@
   import type { LayoutLink, LayoutNode } from '$lib/graph';
   import type { EdgeSource, EntryType, Graph, WorldChapter } from '$lib/types';
 
-  const W = 900, H = 600;
   const worldId = $derived(manuscript.book?.world_id ?? null);
 
   let chapters = $state<WorldChapter[]>([]);
@@ -29,6 +28,11 @@
   let hiddenTypes = $state<EntryType[]>([]);
   let sources = $state<EdgeSource[]>(['relationship', 'membership']);
   let announce = $state('');
+  let groupByType = $state(true);
+  let focusId = $state<string | null>(null);
+  let hoverId = $state<string | null>(null);
+  /** The entry that has keyboard focus. Kept apart from `hoverId` so the pointer leaving one never clears the other. */
+  let kbdId = $state<string | null>(null);
 
   const asOf = $derived(sliderAsOf(chapters, slider));
   const present = $derived(presentTypes(raw, ENTRY_TYPES.map((t) => t.type)));
@@ -40,6 +44,9 @@
   const chapterById = $derived(new Map(chapters.map((c) => [c.id, c])));
   const multiBook = $derived(isMultiBook(chapters));
   const parallel = $derived(parallelIndex(graph.edges));
+  const focus = $derived(focusSets(graph, focusId));
+  const focusEdges = $derived(focus ? graph.edges.filter((e) => focus.edges.has(e.id)) : []);
+  $effect(() => { if (focusId !== null && !focus) { focusId = null; announce = 'Focus cleared'; } });
 
   // ---- data ----
   $effect(() => {
@@ -91,7 +98,9 @@
   // what depends on it, so edges would not follow a moving node.
   const pos = $derived(new Map(simNodes.map((n) => [n.id, { x: n.x, y: n.y }])));
   const radius = $derived(new Map(graph.nodes.map((n) => [n.id, nodeRadius(n.degree)])));
+  let fitted = false; // false: the next layout is fitted to the view (first show, and every fresh layout)
   let lastKey = '';
+  let lastGroup: boolean | null = null;
 
   function stopSim() { sim?.stop(); sim = null; }
   onDestroy(() => { stopSim(); void flushSave(); });
@@ -99,31 +108,45 @@
   /** Builds the simulation for `g`. `fresh` ignores where nodes are now (used to restore the automatic layout). */
   function buildLayout(g: Graph, fresh: boolean) {
     stopSim();
-    const input = layoutInput(g, pins);
+    const { width, height } = layoutSize(g.nodes.length);
+    const types = new Map(g.nodes.map((n) => [n.id, n.type] as const));
+    const opts = { types, groupByType };
     // Start from previous positions so a slider move doesn't reshuffle the picture.
     const before = fresh ? new Map<string, LayoutNode>() : new Map(simNodes.map((n) => [n.id, n]));
-    for (const n of input.nodes) {
-      const b = before.get(n.id);
-      if (b && !pins.has(n.id)) { n.x = b.x; n.y = b.y; }
-    }
-    const s = makeSimulation(input.nodes, input.links, W, H);
-    if (input.nodes.some((n) => !before.has(n.id))) {
-      const ticks = Math.ceil(Math.log(s.alphaMin()) / Math.log(1 - s.alphaDecay()));
-      for (let i = 0; i < ticks; i++) s.tick();
+    let input: { nodes: LayoutNode[]; links: LayoutLink[] };
+    if (!g.nodes.some((n) => before.has(n.id))) {
+      input = bestLayout(g, width, height, pins, opts); // settled, with the fewest crossings of a few tries
+      fitted = false; // a new arrangement: show all of it
+      sim = makeSimulation(input.nodes, input.links, width, height, opts).alpha(0); // already at rest: a later nudge must not reshuffle it
+    } else {
+      input = layoutInput(g, pins);
+      for (const n of input.nodes) {
+        const b = before.get(n.id);
+        if (b && !pins.has(n.id)) { n.x = b.x; n.y = b.y; }
+      }
+      // New nodes start beside a neighbour that is already on the canvas (or near the centre), not stacked at the corner.
+      seedNewNodes(input.nodes, input.links, new Set(input.nodes.filter((n) => before.has(n.id) || pins.has(n.id)).map((n) => n.id)));
+      const s = makeSimulation(input.nodes, input.links, width, height, opts);
+      if (input.nodes.some((n) => !before.has(n.id))) {
+        const ticks = Math.ceil(Math.log(s.alphaMin()) / Math.log(1 - s.alphaDecay()));
+        for (let i = 0; i < ticks; i++) s.tick();
+      }
+      sim = s.alpha(0); // at rest, so a later nudge reheats from 0.2 and does not shift the others
     }
     simNodes = input.nodes;
     simLinks = input.links;
-    sim = s;
   }
 
   $effect(() => {
-    // Re-layout only when the set of nodes/edges changes (not on unrelated state), and once positions are known.
-    const g = graph;
+    // Re-layout only when the set of nodes/edges (or the grouping) changes, and once positions are known.
+    const g = graph, grouped = groupByType;
     if (!pinsLoaded) return;
-    const key = g.nodes.map((n) => n.id).join(',') + '|' + g.edges.map((e) => e.id).join(',');
+    const key = g.nodes.map((n) => n.id).join(',') + '|' + g.edges.map((e) => e.id).join(',') + '|' + grouped;
     if (key === lastKey) return;
+    const regroup = lastGroup !== null && lastGroup !== grouped;
     lastKey = key;
-    untrack(() => buildLayout(g, false));
+    lastGroup = grouped;
+    untrack(() => buildLayout(g, regroup));
   });
 
   /** A short, self-stopping wake-up so neighbours make room; d3's timer ends when alpha decays. */
@@ -134,7 +157,7 @@
 
   // ---- moving: pointer drag and arrow keys end in the same place ----
   let canvas: ReturnType<typeof PanZoomCanvas> | undefined = $state();
-  let stage = $state<View>({ zoom: 1, cx: W / 2, cy: H / 2 });
+  let stage = $state<View>({ zoom: 1, cx: 450, cy: 300 });
   const nodeAt = (id: string) => simNodes.find((n) => n.id === id);
 
   function pinNode(id: string, x: number, y: number) {
@@ -154,14 +177,28 @@
       pinNode(id, x, y);
       if (commit) { announce = moveSentence(nodeById.get(id)?.name ?? 'Entry', x, y); void flushSave(); }
     },
-    click: (id) => void openEntry(id)
+    click: (id) => setFocus(focusId === id ? null : id)
   });
+
+  function setFocus(id: string | null) {
+    focusId = id;
+    const n = id === null ? null : nodeById.get(id);
+    if (n) {
+      const count = graph.edges.filter((e) => e.from === id || e.to === id).length;
+      announce = `Focused on ${n.name}; ${count} ${count === 1 ? 'connection' : 'connections'} shown`;
+    } else announce = 'Focus cleared';
+  }
 
   const openEntry = (id: string) => goto(`/world?entry=${id}`);
   function nodeKey(ev: KeyboardEvent, id: string) {
     if (ev.target !== ev.currentTarget) return;
-    if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); void openEntry(id); return; }
-    if (ev.key === 'Escape') { ev.preventDefault(); canvas?.focusStage(); return; }
+    if (ev.key === 'Enter') { ev.preventDefault(); void openEntry(id); return; }
+    if (ev.key === ' ') { ev.preventDefault(); setFocus(focusId === id ? null : id); return; }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      if (focusId !== null) setFocus(null); else canvas?.focusStage();
+      return;
+    }
     const n = nodeAt(id);
     const to = n && keyMove(ev.key, ev.shiftKey, n);
     if (to) {
@@ -195,7 +232,6 @@
   }
 
   // The whole graph on first show, and on the Fit button.
-  let fitted = false;
   const fitGraph = (size: Size): View =>
     fitRect(pointsBounds(simNodes.map((n) => ({ x: n.x, y: n.y })), 44), size, 24, 1.5);
   $effect(() => {
@@ -234,6 +270,11 @@
              onchange={() => (sources = toggle(sources, 'membership'))} /> Memberships</label>
     </fieldset>
 
+    <fieldset>
+      <legend>Layout</legend>
+      <label class="chk"><input type="checkbox" bind:checked={groupByType} /> Group by type</label>
+    </fieldset>
+
     <div class="tabs" role="group" aria-label="View">
       <button type="button" aria-pressed={view === 'graph'} onclick={() => (view = 'graph')}>Graph</button>
       <button type="button" aria-pressed={view === 'list'} onclick={() => (view = 'list')}>List</button>
@@ -263,12 +304,12 @@
       <li><span aria-hidden="true">→</span> one-way &nbsp; <span aria-hidden="true">—</span> mutual &nbsp; dashed = membership &nbsp; dot = pinned in place</li>
     </ul>
     <p class="hint">
-      Tab to an entry, then press Enter to open it, or the arrow keys to move it (Shift for larger steps; Esc leaves the entry).
+      Tab to an entry; Space or click focuses it and shows its connections; Enter or double-click opens it; the arrow keys move it (Shift for larger steps; Esc clears the focus, or leaves the entry when nothing is focused).
       Drag an entry to pin it where you drop it; drag the background to pan; the mouse wheel, pinch, the buttons or + and − zoom.
       The List view shows the same connections as a table.
     </p>
-    <PanZoomCanvas bind:this={canvas} bind:view={stage} fit={fitGraph}
-                   label="Connection graph. Tab moves between entries; arrow keys move the focused entry, Shift for larger steps; Enter opens it. With the canvas focused, arrow keys pan and plus, minus and 0 zoom. The List view has the same information as a table.">
+    <PanZoomCanvas bind:this={canvas} bind:view={stage} fit={fitGraph} onbackground={() => { if (focusId !== null) setFocus(null); }}
+                   label="Connection graph. Tab moves between entries; arrow keys move the focused entry, Shift for larger steps; Space or click focuses an entry and shows its connections; Enter or double-click opens it. With the canvas focused, arrow keys pan and plus, minus and 0 zoom. The List view has the same information as a table.">
       {#snippet actions()}
         <button type="button" onclick={releasePins} disabled={pins.size === 0}>Release pins{pins.size ? ` (${pins.size})` : ''}</button>
       {/snippet}
@@ -283,7 +324,9 @@
         {#if a && b}
           {@const p = parallel.get(e.id)}
           {@const geo = edgeGeometry(a, b, radius.get(e.from) ?? 12, radius.get(e.to) ?? 12, p?.index, p?.count)}
-          <g class="edge" class:membership={e.source === 'membership'}>
+          {@const hot = !!focus?.edges.has(e.id)}
+          <g class="edge" class:membership={e.source === 'membership'} class:hot class:dim={!!focus && !hot}
+             class:showlabel={hot || (!focus && ((hoverId !== null && (e.from === hoverId || e.to === hoverId)) || (kbdId !== null && (e.from === kbdId || e.to === kbdId))))}>
             <title>{edgeSentence(e, nodeById)}</title>
             <path d={geo.path} fill="none" marker-end={e.directional ? 'url(#arrow)' : undefined} />
             <text x={geo.labelX} y={geo.labelY} text-anchor="middle" class="elabel">{edgeText(e)}</text>
@@ -295,10 +338,12 @@
         {#if p}
           {@const r = radius.get(n.id) ?? 12}
           {@const pinned = pins.has(n.id)}
-          <g class="node" data-node={n.id} transform="translate({p.x},{p.y})" tabindex="0" role="link"
-             aria-label="{n.name}, {typeLabel(n.type)}, {n.degree} {n.degree === 1 ? 'connection' : 'connections'}{pinned ? ', pinned in place' : ''}. Press Enter to open the entry, arrow keys to move it"
+          <g class="node" class:dim={!!focus && !focus.nodes.has(n.id)} data-node={n.id} transform="translate({p.x},{p.y})" tabindex="0" role="link"
+             aria-label="{n.name}, {typeLabel(n.type)}, {n.degree} {n.degree === 1 ? 'connection' : 'connections'}{focusId === n.id ? ', focused' : ''}{pinned ? ', pinned in place' : ''}. Press Space to focus its connections, Enter to open the entry, arrow keys to move it"
              onpointerdown={(ev) => drag.down(ev, n.id)} onpointermove={drag.move} onpointerup={drag.up} onpointercancel={drag.cancel}
-             onfocus={() => focused(n.id)} onkeydown={(ev) => nodeKey(ev, n.id)}>
+             ondblclick={() => void openEntry(n.id)}
+             onpointerenter={() => (hoverId = n.id)} onpointerleave={() => (hoverId = null)} onblur={() => { if (kbdId === n.id) kbdId = null; }}
+             onfocus={() => { kbdId = n.id; focused(n.id); }} onkeydown={(ev) => nodeKey(ev, n.id)}>
             <path d={shapePath(NODE_SHAPE[n.type], r)} class="shape" class:open={NODE_SHAPE[n.type] === 'ring'}
                   style="--c: var({NODE_COLOR_VAR[n.type]})" />
             {#if pinned}<circle class="pin" cx={r * 0.75} cy={-r * 0.75} r="4" aria-hidden="true" />{/if}
@@ -307,6 +352,16 @@
         {/if}
       {/each}
     </PanZoomCanvas>
+    {#if focus && focusId}
+      <div class="focusbar" role="region" aria-label="Focused entry">
+        <span>Focused: <strong>{nodeById.get(focusId)?.name}</strong></span>
+        <button type="button" onclick={() => void openEntry(focusId!)}>Open entry</button>
+        <button type="button" onclick={() => setFocus(null)}>Clear focus</button>
+        <ul>
+          {#each focusEdges as e (e.id)}<li>{edgeSentence(e, nodeById)}</li>{/each}
+        </ul>
+      </div>
+    {/if}
   {:else}
     <table>
       <caption class="sr">Connections {asOf.label.toLowerCase()}</caption>
@@ -356,6 +411,16 @@
   .nlabel { fill: var(--fg); font-size: 13px; font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; user-select: none; }
   .edge path { stroke: var(--muted); stroke-width: 1.6; }
   .edge.membership path { stroke-dasharray: 6 4; }
+  .node, .edge { transition: opacity 0.15s; }
+  .node.dim { opacity: 0.15; }
+  .node.dim:hover, .node.dim:focus-visible { opacity: 1; }
+  .edge.dim { opacity: 0.1; }
+  .edge.dim:hover { opacity: 1; }
+  .edge.hot path { stroke-width: 2.6; }
+  .elabel { display: none; }
+  .showlabel .elabel, .edge:hover .elabel { display: block; }
+  .focusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; padding: 0.4rem 0.75rem; margin: 0.5rem 0; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: var(--radius); font-size: 0.9rem; }
+  .focusbar ul { flex-basis: 100%; margin: 0; padding-left: 1.2rem; max-height: 10rem; overflow: auto; }
   .elabel { fill: var(--muted); font-size: 11px; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
   .arrowhead { fill: var(--muted); }
   table { border-collapse: collapse; width: 100%; margin-top: 0.5rem; }

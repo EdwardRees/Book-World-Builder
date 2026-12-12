@@ -319,6 +319,7 @@
     get_book_style_cmd: () => ({}),
     update_book_style_cmd: (a) => a.patch,
     list_chapters_cmd: () => CHAPTERS,
+    list_chapter_overview_cmd: () => CHAPTERS.map((c) => { const f = chapterFull(c.id); return { ...c, summary_text: f.summary_text, pov_entry_id: f.pov_entry_id }; }),
     get_chapter_cmd: (a) => chapterFull(a.id),
     save_chapter_content_cmd: () => ({ word_count: 3180, updated_at: NOW, revision_created: false }),
     update_chapter_breakdown_cmd: () => chapterFull('c1'),

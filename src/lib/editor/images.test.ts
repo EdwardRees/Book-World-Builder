@@ -119,12 +119,12 @@ describe('scene break styles', () => {
     ed.state.doc.descendants((n, p) => { if (n.type.name === 'sceneBreak') pos = p; });
     ed.view.dispatch(ed.state.tr.setSelection(NodeSelection.create(ed.state.doc, pos)));
     ed.chain().setSceneBreakStyle({ style: 'fleuron' }).run();
-    expect(sb().attrs).toEqual({ style: 'fleuron', assetId: null });
+    expect(sb().attrs).toEqual({ style: 'fleuron', assetId: null, size: null });
     expect(ed.view.dom.querySelector('.scene-break')!.textContent).toBe('❦');
 
     ed.chain().setSceneBreakStyle({ style: 'asset', assetId: 'orn' }).run();
     await flush();
-    expect(sb().attrs).toEqual({ style: 'asset', assetId: 'orn' });
+    expect(sb().attrs).toEqual({ style: 'asset', assetId: 'orn', size: null });
     const img = ed.view.dom.querySelector('.scene-break img') as HTMLImageElement;
     expect(img.getAttribute('src')).toBe('data:image/png;base64,orn');
     expect(img.alt).toBe(''); // decorative
