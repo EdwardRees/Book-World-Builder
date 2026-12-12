@@ -173,5 +173,65 @@ describe('spell-check plugin', () => {
       modDot();
       expect(onMenu).not.toHaveBeenCalled();
     });
+
+    describe('clicking a word', () => {
+      const click = (pos: number, init: MouseEventInit = {}) =>
+        editor!.view.someProp('handleClick', (f) => f(editor!.view, pos, new MouseEvent('click', { clientX: 10, clientY: 20, ...init })));
+
+      it('a plain click on an underlined word opens the menu with its range and the click coordinates', async () => {
+        const onMenu = vi.fn();
+        await mk(onMenu);
+        const d = spellKey.getState(editor!.state)!.decos.find()[0];
+        expect(click(d.from + 2)).toBeFalsy(); // the click is not swallowed
+        expect(onMenu).toHaveBeenCalledTimes(1);
+        expect(onMenu).toHaveBeenCalledWith({ word: 'wrold', from: d.from, to: d.to, x: 10, y: 20 });
+      });
+
+      it('a click on a correct word, an ignored word, or outside any word does nothing', async () => {
+        const onMenu = vi.fn();
+        await mk(onMenu);
+        const d = spellKey.getState(editor!.state)!.decos.find()[0];
+        click(2); // inside "The"
+        click(4); // the space between words
+        expect(onMenu).not.toHaveBeenCalled();
+        click(d.from + 2); // positive control: the flagged word does open it
+        expect(onMenu).toHaveBeenCalledTimes(1);
+        editor!.storage.spellcheck.api!.ignore(editor!.view, 'wrold');
+        await vi.advanceTimersByTimeAsync(500);
+        click(d.from + 2);
+        expect(onMenu).toHaveBeenCalledTimes(1);
+      });
+
+      it('a click on an underlined word opens the menu in the same editor (positive control)', async () => {
+        const onMenu = vi.fn();
+        await mk(onMenu);
+        click(2);
+        expect(onMenu).not.toHaveBeenCalled();
+        click(spellKey.getState(editor!.state)!.decos.find()[0].from + 2);
+        expect(onMenu).toHaveBeenCalledTimes(1);
+      });
+
+      it('clicks with Shift, Ctrl, Alt or Meta held do not open the menu', async () => {
+        const onMenu = vi.fn();
+        await mk(onMenu);
+        const pos = spellKey.getState(editor!.state)!.decos.find()[0].from + 2;
+        for (const m of [{ shiftKey: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }]) click(pos, m);
+        expect(onMenu).not.toHaveBeenCalled();
+        click(pos);
+        expect(onMenu).toHaveBeenCalledTimes(1);
+      });
+
+      it('a non-empty selection does not open the menu', async () => {
+        const onMenu = vi.fn();
+        await mk(onMenu);
+        const d = spellKey.getState(editor!.state)!.decos.find()[0];
+        editor!.commands.setTextSelection({ from: d.from, to: d.to });
+        click(d.from + 2);
+        expect(onMenu).not.toHaveBeenCalled();
+        editor!.commands.setTextSelection(d.from + 1);
+        click(d.from + 2);
+        expect(onMenu).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 });

@@ -151,6 +151,12 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
           return true;
         }
       },
+      handleClick(view, pos, event) {
+        if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || !view.state.selection.empty) return false;
+        const d = spellKey.getState(view.state)?.decos.find(pos, pos)[0];
+        if (d) opts.onMenu({ from: d.from, to: d.to, word: view.state.doc.textBetween(d.from, d.to), x: event.clientX, y: event.clientY });
+        return false; // let the caret land in the word
+      },
       handleKeyDown(view, event) {
         if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === '.') {
           const w = wordAtCursor(view);
