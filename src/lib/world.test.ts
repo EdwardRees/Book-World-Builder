@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { chapterRefLabel, collisionMessage, filterEntriesByName, groupEntries, moveInList, dropInList, canReorder } from './world';
+import {
+  canReorder,
+  chapterRefLabel,
+  collisionMessage,
+  dropInList,
+  filterEntriesByName,
+  groupEntries,
+  moveInList
+} from './world';
 import { fieldText, templateFor, withField } from './templates';
 import type { EntrySummary, EntryType } from './types';
 
@@ -91,5 +99,28 @@ describe('entry ordering', () => {
     expect(canReorder('all', '')).toBe(true);
     expect(canReorder('character', '')).toBe(false);
     expect(canReorder('all', '  x ')).toBe(false);
+  });
+  it('dropInList moves down, ignores unknown ids, and does not mutate', () => {
+    const ids = ['a', 'b', 'c'];
+    expect(dropInList(ids, 'a', 'c')).toEqual(['b', 'c', 'a']);
+    expect(dropInList(ids, 'a', 'x')).toBeNull();
+    expect(dropInList(ids, 'x', 'a')).toBeNull();
+    expect(moveInList(ids, 'b', 1)).toEqual(['a', 'c', 'b']);
+    expect(ids).toEqual(['a', 'b', 'c']);
+  });
+  it('breaks ties by id and respects differing sort_order', () => {
+    const same = [
+      { ...e('Same'), id: 'y', sort_order: 1 },
+      { ...e('Same'), id: 'x', sort_order: 1 }
+    ];
+    expect(groupEntries(same)[0].entries.map((x) => x.id)).toEqual(['x', 'y']);
+    const diff = [
+      { ...e('A'), id: 'p', sort_order: 5 },
+      { ...e('B'), id: 'q', sort_order: 2 }
+    ];
+    expect(groupEntries(diff)[0].entries.map((x) => x.id)).toEqual(['q', 'p']);
+  });
+  it('canReorder treats whitespace-only search as empty', () => {
+    expect(canReorder('all', '   ')).toBe(true);
   });
 });
