@@ -16,7 +16,11 @@ vi.mock('$lib/data', () => ({ data: api }));
 const assets = vi.hoisted(() => ({ assetUrl: vi.fn() }));
 vi.mock('$lib/assets', () => assets);
 vi.mock('$app/navigation', () => ({ goto }));
-vi.mock('$lib/stores/manuscript.svelte', () => ({ manuscript: { book: { world_id: 'w' } } }));
+vi.mock('$lib/stores/manuscript.svelte', async () => {
+  const { SvelteMap } = await import('svelte/reactivity'); // reactive, so a test can switch the world
+  const m = new SvelteMap([['world', 'w']]);
+  return { manuscript: { get book() { return { world_id: m.get('world') }; } }, setWorld: (w: string) => m.set('world', w) };
+});
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 import Page from './+page.svelte';
 
@@ -306,6 +310,110 @@ describe('graph page: moving nodes', () => {
     await settle();
     await vi.advanceTimersByTimeAsync(1000);
     expect(api.saveViewLayout).not.toHaveBeenCalled();
+  });
+
+  describe('undo release', () => {
+    const undoBtn = () => document.querySelector<HTMLButtonElement>('button[aria-label="Undo release"]');
+    const ctrlZ = (t: Element | Window = document.body, init: KeyboardEventInit = {}) => {
+      const ev = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true, ...init });
+      t.dispatchEvent(ev); flushSync();
+      return ev;
+    };
+    async function pinAndRelease() {
+      saved = [{ node_key: 'a', x: 123, y: 234 }, { node_key: 'b', x: 50, y: 60 }];
+      await open();
+      button('Release pins').click();
+      await settle();
+    }
+
+    it('offers Undo after a release; clicking it restores, saves, announces and focuses Release pins', async () => {
+      await pinAndRelease();
+      expect(undoBtn()).not.toBeNull();
+      expect(button('Release pins').hasAttribute('disabled')).toBe(true);
+      api.saveViewLayout.mockClear();
+      undoBtn()!.click();
+      await settle();
+      expect(at('a')).toEqual([123, 234]);
+      expect(at('b')).toEqual([50, 60]);
+      expect(button('Release pins').textContent).toContain('(2)');
+      expect(api.saveViewLayout).toHaveBeenCalledWith('w', 'graph', expect.arrayContaining([
+        { node_key: 'a', x: 123, y: 234 }, { node_key: 'b', x: 50, y: 60 }]));
+      expect(live()).toBe('Restored 2 pinned entries');
+      expect(undoBtn()).toBeNull();
+      expect(document.activeElement).toBe(button('Release pins'));
+    });
+
+    it('announces the singular', async () => {
+      saved = [{ node_key: 'a', x: 123, y: 234 }];
+      await open();
+      button('Release pins').click();
+      await settle();
+      undoBtn()!.click();
+      await settle();
+      expect(live()).toBe('Restored 1 pinned entry');
+    });
+
+    it('Ctrl+Z and Cmd+Z do the same, and only once', async () => {
+      await pinAndRelease();
+      expect(ctrlZ().defaultPrevented).toBe(true);
+      await settle();
+      expect(at('a')).toEqual([123, 234]);
+      api.saveViewLayout.mockClear();
+      expect(ctrlZ().defaultPrevented).toBe(false); // nothing left to undo
+      await settle();
+      expect(api.saveViewLayout).not.toHaveBeenCalled();
+      button('Release pins').click();
+      await settle();
+      ctrlZ(document.body, { ctrlKey: false, metaKey: true });
+      await settle();
+      expect(at('b')).toEqual([50, 60]);
+    });
+
+    it('survives release, undo, release again', async () => {
+      await pinAndRelease();
+      undoBtn()!.click(); await settle();
+      button('Release pins').click(); await settle();
+      expect(undoBtn()).not.toBeNull();
+      undoBtn()!.click(); await settle();
+      expect(button('Release pins').textContent).toContain('(2)');
+    });
+
+    it('is not triggered from a text field', async () => {
+      await pinAndRelease();
+      const input = document.createElement('input');
+      document.body.append(input);
+      ctrlZ(input);
+      await settle();
+      expect(undoBtn()).not.toBeNull();
+      expect(button('Release pins').hasAttribute('disabled')).toBe(true);
+    });
+
+    it('is dropped by a later move', async () => {
+      await pinAndRelease();
+      key(node('c'), 'ArrowRight');
+      expect(undoBtn()).toBeNull();
+      expect(ctrlZ().defaultPrevented).toBe(false);
+    });
+
+    it('is not offered when clearing the saved rows failed', async () => {
+      saved = [{ node_key: 'a', x: 123, y: 234 }];
+      api.resetViewLayout.mockRejectedValueOnce(new Error('locked'));
+      await open();
+      button('Release pins').click();
+      await settle();
+      expect(undoBtn()).toBeNull();
+      expect(ctrlZ().defaultPrevented).toBe(false);
+    });
+
+    it('is dropped when the world changes', async () => {
+      await pinAndRelease();
+      const store = (await import('$lib/stores/manuscript.svelte')) as unknown as { setWorld: (w: string) => void };
+      store.setWorld('w2');
+      await settle();
+      expect(undoBtn()).toBeNull();
+      expect(ctrlZ().defaultPrevented).toBe(false);
+      store.setWorld('w');
+    });
   });
 
   it('reports a failed save and retries it', async () => {

@@ -79,11 +79,16 @@
   let pins = $state.raw(new Map<string, Pos>());
   let pinsLoaded = $state(false);
   let pinsWorld: string | null = null;
+  // Memory-only undo for "Release pins". Anything else that changes the saved layout bumps the epoch and drops it.
+  let undoRelease = $state<{ world: string; pins: Map<string, Pos> } | null>(null);
+  let layoutEpoch = 0;
+  let releaseBtn: HTMLButtonElement | undefined = $state();
   $effect(() => {
     const w = worldId;
     if (!w) return;
     let live = true;
     pinsLoaded = false;
+    layoutEpoch++; undoRelease = null; // a different world's layout: nothing to undo
     data.listViewLayout(w, 'graph').then(
       (rows) => { if (live) { pins = positionMap(rows); pinsWorld = w; pinsLoaded = true; } },
       // positions that cannot be read just mean the automatic layout
@@ -176,6 +181,7 @@
   function pinNode(id: string, x: number, y: number) {
     const n = nodeAt(id);
     if (!n) return;
+    layoutEpoch++; undoRelease = null;
     n.x = x; n.y = y; n.fx = x; n.fy = y; // fx/fy: the simulation leaves it where it was dropped
     pins = new Map(pins).set(id, { x, y });
     simNodes = [...simNodes];
@@ -232,16 +238,42 @@
   async function releasePins() {
     const count = pins.size;
     if (!count || !pinsWorld) return;
+    const world = pinsWorld, old = pins, epoch = ++layoutEpoch;
+    undoRelease = null;
     saver.cancel();
     pins = new Map();
     buildLayout(graph, true); // the automatic layout again
     try {
-      await data.resetViewLayout(pinsWorld, 'graph');
+      await data.resetViewLayout(world, 'graph');
       error = null;
       announce = `Released ${count} pinned ${count === 1 ? 'entry' : 'entries'}. Automatic layout restored.`;
+      // Only when the rows really were cleared, and nothing else has touched the layout meanwhile.
+      if (epoch === layoutEpoch && pinsWorld === world) undoRelease = { world, pins: old };
     } catch (e) {
       error = `The saved positions could not be cleared: ${e}`;
     }
+  }
+
+  async function undoReleasePins() {
+    const u = undoRelease;
+    if (!u || u.world !== pinsWorld) return;
+    layoutEpoch++; undoRelease = null;
+    pins = new Map(u.pins);
+    buildLayout(graph, false); // pinned entries go back where they were; the rest stay put
+    for (const [id, p] of u.pins) saver.set(id, p.x, p.y);
+    const count = u.pins.size;
+    announce = `Restored ${count} pinned ${count === 1 ? 'entry' : 'entries'}`;
+    await tick();
+    releaseBtn?.focus(); // the Undo button has just gone
+    await flushSave();
+  }
+
+  function onWindowKey(ev: KeyboardEvent) {
+    if (!undoRelease || ev.defaultPrevented || ev.altKey || ev.shiftKey || !(ev.ctrlKey || ev.metaKey) || ev.key.toLowerCase() !== 'z') return;
+    const t = ev.target;
+    if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    ev.preventDefault();
+    void undoReleasePins();
   }
 
   // The whole graph on first show, and on the Fit button.
@@ -254,6 +286,8 @@
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const rowSpan = (s: string | null, e: string | null) => spanText(s, e, chapterById, multiBook);
 </script>
+
+<svelte:window onkeydown={onWindowKey} />
 
 <main>
   <h2>Connections</h2>
@@ -324,7 +358,10 @@
     <PanZoomCanvas bind:this={canvas} bind:view={stage} fit={fitGraph} onbackground={() => { if (focusId !== null) setFocus(null); }}
                    label="Connection graph. Tab moves between entries; arrow keys move the focused entry, Shift for larger steps; Space or click focuses an entry and shows its connections; Enter or double-click opens it. With the canvas focused, arrow keys pan and plus, minus and 0 zoom. The List view has the same information as a table.">
       {#snippet actions()}
-        <button type="button" onclick={releasePins} disabled={pins.size === 0}>Release pins{pins.size ? ` (${pins.size})` : ''}</button>
+        <button type="button" bind:this={releaseBtn} onclick={releasePins} disabled={pins.size === 0}>Release pins{pins.size ? ` (${pins.size})` : ''}</button>
+        {#if undoRelease}
+          <button type="button" onclick={undoReleasePins} aria-label="Undo release">Undo</button>
+        {/if}
       {/snippet}
       <defs>
         <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
