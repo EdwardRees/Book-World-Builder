@@ -300,7 +300,7 @@ describe('graph page: moving nodes', () => {
     expect(at('a')).toEqual(auto);
     expect(button('Release pins').hasAttribute('disabled')).toBe(true);
     expect(node('a').getAttribute('aria-label')).not.toContain('pinned');
-    expect(live()).toContain('Released 1 pinned entry');
+    expect(live()).toBe('Released 1 pinned entry. Automatic layout restored. Press Undo release or Ctrl+Z to restore them.');
   });
 
   it('a move still waiting to be saved is dropped by release pins instead of coming back', async () => {
@@ -376,6 +376,44 @@ describe('graph page: moving nodes', () => {
       expect(undoBtn()).not.toBeNull();
       undoBtn()!.click(); await settle();
       expect(button('Release pins').textContent).toContain('(2)');
+    });
+
+    it('moves focus to Undo after a keyboard release, and leaves other focus alone on Ctrl+Z', async () => {
+      saved = [{ node_key: 'a', x: 123, y: 234 }];
+      await open();
+      button('Release pins').focus();
+      button('Release pins').click();
+      await settle();
+      expect(document.activeElement).toBe(undoBtn());
+      const box = document.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+      box.focus();
+      ctrlZ(box); // a checkbox is not a text field
+      await settle();
+      expect(button('Release pins').textContent).toContain('(1)');
+      expect(document.activeElement).toBe(box);
+    });
+
+    it('saves more than 500 restored pins in chunks of at most 500, and reports a failed chunk honestly', async () => {
+      saved = Array.from({ length: 501 }, (_, i) => ({ node_key: `n${i}`, x: i, y: i }));
+      await open();
+      button('Release pins').click();
+      await settle();
+      api.saveViewLayout.mockClear();
+      undoBtn()!.click();
+      await settle();
+      const calls = api.saveViewLayout.mock.calls as unknown as [string, string, unknown[]][];
+      expect(calls.map((c) => c[2].length)).toEqual([500, 1]);
+      expect(document.querySelector('[role=alert]')).toBeNull();
+
+      button('Release pins').click();
+      await settle();
+      api.saveViewLayout.mockRejectedValueOnce(new Error('too big'));
+      undoBtn()!.click();
+      await settle();
+      const msg = document.querySelector('[role=alert]')!.textContent!;
+      expect(msg).toContain('The restored positions could not be saved: Error: too big');
+      expect(msg).not.toContain('retried');
+      expect(button('Release pins').textContent).toContain('(501)');
     });
 
     it('is not triggered from a text field', async () => {

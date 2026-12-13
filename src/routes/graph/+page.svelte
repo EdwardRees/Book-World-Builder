@@ -83,6 +83,7 @@
   let undoRelease = $state<{ world: string; pins: Map<string, Pos> } | null>(null);
   let layoutEpoch = 0;
   let releaseBtn: HTMLButtonElement | undefined = $state();
+  let undoBtn: HTMLButtonElement | undefined = $state();
   $effect(() => {
     const w = worldId;
     if (!w) return;
@@ -248,7 +249,13 @@
       error = null;
       announce = `Released ${count} pinned ${count === 1 ? 'entry' : 'entries'}. Automatic layout restored.`;
       // Only when the rows really were cleared, and nothing else has touched the layout meanwhile.
-      if (epoch === layoutEpoch && pinsWorld === world) undoRelease = { world, pins: old };
+      if (epoch === layoutEpoch && pinsWorld === world) {
+        undoRelease = { world, pins: old };
+        announce += ' Press Undo release or Ctrl+Z to restore them.';
+        await tick();
+        // the Release button is disabled now; keep keyboard focus on something live
+        if (undoBtn && (document.activeElement === releaseBtn || document.activeElement === document.body)) undoBtn.focus();
+      }
     } catch (e) {
       error = `The saved positions could not be cleared: ${e}`;
     }
@@ -260,18 +267,28 @@
     layoutEpoch++; undoRelease = null;
     pins = new Map(u.pins);
     buildLayout(graph, false); // pinned entries go back where they were; the rest stay put
-    for (const [id, p] of u.pins) saver.set(id, p.x, p.y);
     const count = u.pins.size;
     announce = `Restored ${count} pinned ${count === 1 ? 'entry' : 'entries'}`;
+    const ae = document.activeElement;
+    const lostFocus = !ae || ae === document.body || ae === undoBtn;
     await tick();
-    releaseBtn?.focus(); // the Undo button has just gone
-    await flushSave();
+    if (lostFocus) releaseBtn?.focus(); // the Undo button has just gone
+    // Saved directly, in batches the backend accepts: the shared saver gives up on an oversized batch.
+    saver.cancel();
+    const positions = [...u.pins].map(([node_key, p]) => ({ node_key, x: p.x, y: p.y }));
+    try {
+      for (let i = 0; i < positions.length; i += 500) await data.saveViewLayout(u.world, 'graph', positions.slice(i, i + 500));
+    } catch (e) {
+      error = `The restored positions could not be saved: ${e}`;
+    }
   }
 
+  const NON_TEXT_INPUT = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image']);
   function onWindowKey(ev: KeyboardEvent) {
-    if (!undoRelease || ev.defaultPrevented || ev.altKey || ev.shiftKey || !(ev.ctrlKey || ev.metaKey) || ev.key.toLowerCase() !== 'z') return;
+    if (!undoRelease || ev.defaultPrevented || ev.altKey || ev.shiftKey || !(ev.ctrlKey || ev.metaKey) || (ev.code !== 'KeyZ' && ev.key.toLowerCase() !== 'z')) return;
     const t = ev.target;
-    if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (t instanceof HTMLElement && (t.isContentEditable || t.tagName === 'TEXTAREA' ||
+        (t instanceof HTMLInputElement && !NON_TEXT_INPUT.has(t.type)))) return;
     ev.preventDefault();
     void undoReleasePins();
   }
@@ -360,7 +377,7 @@
       {#snippet actions()}
         <button type="button" bind:this={releaseBtn} onclick={releasePins} disabled={pins.size === 0}>Release pins{pins.size ? ` (${pins.size})` : ''}</button>
         {#if undoRelease}
-          <button type="button" onclick={undoReleasePins} aria-label="Undo release">Undo</button>
+          <button type="button" bind:this={undoBtn} onclick={undoReleasePins} aria-label="Undo release">Undo</button>
         {/if}
       {/snippet}
       <defs>
@@ -401,7 +418,7 @@
               <clipPath id="clip-{n.id}"><path d={shapePath(NODE_SHAPE[n.type], r)} /></clipPath>
               <image href={portraits[n.profile_asset_id]} x={-ext} y={-ext} width={ext * 2} height={ext * 2}
                      preserveAspectRatio="xMidYMid slice" clip-path="url(#clip-{n.id})" pointer-events="none" aria-hidden="true" />
-              <path d={shapePath(NODE_SHAPE[n.type], r)} class="shape outline" style="--c: var({NODE_COLOR_VAR[n.type]})" />
+              <path d={shapePath(NODE_SHAPE[n.type], r)} class="shape outline" class:open={NODE_SHAPE[n.type] === 'ring'} style="--c: var({NODE_COLOR_VAR[n.type]})" />
             {/if}
             {#if pinned}<circle class="pin" cx={r * 0.75} cy={-r * 0.75} r="4" aria-hidden="true" />{/if}
             <text y={r + 14} text-anchor="middle" class="nlabel">{n.name}</text>
@@ -462,6 +479,7 @@
   .shape { fill: color-mix(in srgb, var(--c) 30%, var(--bg)); stroke: var(--c); stroke-width: 2.5; }
   .shape.outline { fill: none; pointer-events: none; }
   .shape.open { fill: var(--bg); stroke-dasharray: 3 2; }
+  .shape.outline.open { fill: none; }
   .pin { fill: var(--fg); stroke: var(--surface); stroke-width: 1.5; pointer-events: none; }
   .node { cursor: grab; }
   .node:focus-visible { outline: none; }
