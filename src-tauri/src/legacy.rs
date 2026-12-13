@@ -73,7 +73,10 @@ pub fn find(live: &Connection, data_dir: &Path) -> DbResult<Option<LegacyFound>>
     let (conn, _zip, _scratch) = snapshot(data_dir, &old)?;
     let mut counts = backup::current_counts(&conn, &old)?;
     counts.asset_files = std::fs::read_dir(crate::commands::assets::assets_dir(&old)).map(|d| d.flatten().count() as i64).unwrap_or(0);
-    Ok(Some(LegacyFound { dir: old.to_string_lossy().into_owned(), old: counts, current: backup::current_counts(live, data_dir)? }))
+    let found = LegacyFound { dir: old.to_string_lossy().into_owned(), old: counts, current: backup::current_counts(live, data_dir)? };
+    // Close the copy before `_scratch` is dropped: Windows cannot delete a folder holding an open file.
+    drop(conn);
+    Ok(Some(found))
 }
 
 /// Replaces the current book with the WorldForge one, through the normal restore: validated first, and a
@@ -81,6 +84,7 @@ pub fn find(live: &Connection, data_dir: &Path) -> DbResult<Option<LegacyFound>>
 pub fn import(live: &mut Connection, data_dir: &Path) -> DbResult<RestoreReport> {
     let old = old_dir(data_dir).ok_or_else(|| err("No earlier WorldForge data was found on this computer."))?;
     let (_conn, zip, _scratch) = snapshot(data_dir, &old)?;
+    drop(_conn); // close the copy before `_scratch` removes its folder (Windows cannot delete open files)
     backup::restore_backup(live, data_dir, &BackupRef::File { path: zip.to_string_lossy().into_owned() })
 }
 
