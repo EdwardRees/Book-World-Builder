@@ -84,7 +84,7 @@
       <div class="wrap">
         <div class="section-head">
           <h2 id="features-title">What you can do with it</h2>
-          <p>Everything below is in version 2.0. Some of it has had less real-world testing than the rest; see <a href="#limits">Known limits</a>.</p>
+          <p>Everything below is in version 3.0. Some of it has had less real-world testing than the rest; see <a href="#limits">Known limits</a>.</p>
         </div>
         <div class="feature-grid">
 
@@ -92,11 +92,14 @@
             <h3 id="f-write">Write</h3>
             <p class="tag">Draft, revise and read your book.</p>
             <ul>
+              <li>A bookshelf home that shows each book of your world with its cover and word count, and a Chapters page with every chapter as a card or a list: status, point of view, summary and word count, filterable and editable in place.</li>
               <li>A chapter editor with an outline, word counts, autosave and revision history.</li>
+              <li>Find and Replace in the chapter, or across the whole book. A whole-book replace is all-or-nothing and keeps each changed chapter&rsquo;s earlier text in its history.</li>
+              <li>Paragraph control for first-line indent, spacing, line height and alignment, kept when you import and export.</li>
               <li>Move blocks of text around with a drag handle or the keyboard.</li>
               <li>Special blocks for letters and text-message threads.</li>
-              <li>A reading view that highlights character, place, group and thing names, and lists who is in each chapter.</li>
-              <li>Built-in spell-check that never &ldquo;corrects&rdquo; your names or glossary terms.</li>
+              <li>A reading view that shows your chapters as pages at your book&rsquo;s trim size, highlights character, place, group and thing names, and lists who is in each chapter.</li>
+              <li>Built-in spell-check that never &ldquo;corrects&rdquo; your names or glossary terms. Click an underlined word to see suggestions.</li>
               <li>Several books in one world, and a cover image for each book if you want one.</li>
               <li>A progress page for word counts.</li>
             </ul>
@@ -106,7 +109,7 @@
             <h3 id="f-world">World database</h3>
             <p class="tag">A linked set of notes about everything in your story.</p>
             <ul>
-              <li>Entries for characters, places, groups, families, items, events, concepts and rule systems, from ready-made templates you can adapt.</li>
+              <li>Entries for characters, places, groups, families, items, events, concepts and rule systems, from ready-made templates you can adapt. Drag entries into your own order, or sort them A to Z.</li>
               <li>Aliases, nicknames and titles, with every mention found in your chapters and searchable by any name.</li>
               <li>Tags, chapter breakdowns (summary, point of view, location) and notes.</li>
               <li>Relationships and group memberships, optionally limited to the chapters where they hold.</li>
@@ -119,8 +122,8 @@
             <h3 id="f-views">Maps, graph, family, timeline and boards</h3>
             <p class="tag">See how everything fits together.</p>
             <ul>
-              <li>A relationship graph you can pan, zoom and rearrange.</li>
-              <li>Family trees with partners, adoptions and step-relations, which you can export as an image.</li>
+              <li>A relationship graph you can pan, zoom and rearrange. Portraits show on the nodes, click an entry to dim everything except its connections, and &ldquo;Release pins&rdquo; has an undo.</li>
+              <li>Family trees with partners, adoptions and step-relations, which you can export as an image. A &ldquo;Whole family&rdquo; option adds siblings, aunts and uncles, cousins, nieces and nephews.</li>
               <li>Maps with pins, regions and paths, plus a place hierarchy (a first, simple version).</li>
               <li>A timeline in your world&rsquo;s own calendar, with imprecise dates, eras, a zoomable axis, and a view of &ldquo;everything up to chapter N&rdquo;. Characters&rsquo; ages are worked out for you.</li>
               <li>Free-form boards for sticky notes, entry cards and images, joined by labelled connectors, with undo and redo.</li>
@@ -145,6 +148,7 @@
             <ul>
               <li>Import Word (.docx) and OpenDocument (.odt) manuscripts. The app proposes chapters, tells you why it split where it did, and lets you correct it before anything is saved.</li>
               <li>Export to Word (.docx), OpenDocument (.odt) and EPUB, with an e-reader preview inside the app.</li>
+              <li>Resize scene-break ornaments, and have the sizes carried into every export.</li>
               <li>Print or save as PDF through your system&rsquo;s print dialog, using your book style: trim size, margins, fonts, chapter headings and front and back matter.</li>
               <li>Publish the world wiki as a folder or a .zip of web pages.</li>
             </ul>
@@ -311,7 +315,7 @@
         </div>
         <ul class="limits">
           <li><strong>Windows is untried by hand.</strong> It is built and tested automatically on Windows, but nobody has clicked through it on a real Windows machine yet. Please report anything that looks off.</li>
-          <li><strong>Several screens have only been tested by machine.</strong> That includes the graph, family tree, timeline, boards, story lens, theme editor and the published wiki. Real mouse dragging, touch and small windows are the least checked.</li>
+          <li><strong>Several screens have only been tested by machine.</strong> That includes the graph, family tree, timeline, boards, story lens, theme editor and the published wiki, and the newest features (Find and Replace, entry ordering, graph portraits, Whole family, the bookshelf and paged reading view) have been tried by hand only in the browser version in Chromium. Real mouse dragging, touch and small windows are the least checked.</li>
           <li><strong>Check your exports.</strong> Word export was verified in LibreOffice only, not Microsoft Word or Google Docs. ODT and EPUB export have not been opened in a real word processor or e-reader.</li>
           <li><strong>PDF goes through your system&rsquo;s print dialog.</strong> The app does not write the PDF itself, cannot number the pages of a contents list, and cannot make chapters start on right-hand pages. Page numbers and paper size may behave differently on macOS and Windows.</li>
           <li><strong>Import is tuned on test manuscripts.</strong> It has not been run on a wide range of real ones, so expect to correct some chapter splits. The review screen shows why each split was made. Tables, footnotes and comments are simplified into text and notes.</li>
