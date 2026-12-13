@@ -154,6 +154,10 @@ pub fn save_chapter_content_cmd(db: State<Db>, id: String, content: String) -> D
     db.with(|c| save_chapter_content(c, &id, &content, AUTO_REVISION_INTERVAL_SECS))
 }
 
+pub fn replace_in_chapters_cmd(db: State<Db>, book_id: String, edits: Vec<ReplaceEdit>) -> DbResult<Vec<ReplaceResult>> {
+    db.with(|c| replace_in_chapters(c, &book_id, &edits))
+}
+
 pub fn reorder_chapters_cmd(db: State<Db>, book_id: String, ordered_ids: Vec<String>) -> DbResult<Vec<ChapterSummary>> {
     db.with(|c| reorder_chapters(c, &book_id, &ordered_ids))
 }
@@ -213,6 +217,14 @@ pub fn get_entry_cmd(db: State<Db>, id: String) -> DbResult<Entry> {
 
 pub fn list_entries_cmd(db: State<Db>, world_id: String, entry_type: Option<String>) -> DbResult<Vec<EntrySummary>> {
     db.with(|c| list_entries(c, &world_id, entry_type.as_deref()))
+}
+
+pub fn reorder_entries_cmd(db: State<Db>, world_id: String, entry_type: String, ordered_ids: Vec<String>) -> DbResult<Vec<EntrySummary>> {
+    db.with(|c| reorder_entries(c, &world_id, &entry_type, &ordered_ids))
+}
+
+pub fn clear_entry_order_cmd(db: State<Db>, world_id: String, entry_type: String) -> DbResult<Vec<EntrySummary>> {
+    db.with(|c| clear_entry_order(c, &world_id, &entry_type))
 }
 
 pub fn update_entry_cmd(db: State<Db>, id: String, update: EntryUpdate) -> DbResult<Entry> {
@@ -733,9 +745,12 @@ pub fn get_family_graph_cmd(
     ancestors: u8,
     descendants: u8,
     include_spouse_families: bool,
+    whole_family: Option<bool>,
     as_of_chapter_id: Option<String>,
 ) -> DbResult<FamilyGraph> {
-    db.with(|c| family::get_family_graph(c, &entry_id, ancestors, descendants, include_spouse_families, as_of_chapter_id.as_deref()))
+    db.with(|c| {
+        family::get_family_graph(c, &entry_id, ancestors, descendants, include_spouse_families, whole_family.unwrap_or(false), as_of_chapter_id.as_deref())
+    })
 }
 
 pub fn character_relatives_cmd(db: State<Db>, entry_id: String) -> DbResult<CharacterRelatives> {

@@ -31,6 +31,7 @@
   let ancestors = $state(2);
   let descendants = $state(2);
   let spouseFamilies = $state(false);
+  let wholeFamily = $state(false);
   let slider = $state(0);
   let view = $state<'tree' | 'list'>('tree');
   let graph = $state<FamilyGraph | null>(null);
@@ -104,11 +105,11 @@
 
   // The tree itself: reloaded when the focus or any control changes.
   $effect(() => {
-    const id = focusId, up = ancestors, down = descendants, sp = spouseFamilies, at = asOf.id;
+    const id = focusId, up = ancestors, down = descendants, sp = spouseFamilies, whole = wholeFamily, at = asOf.id;
     if (!id) { graph = null; return; }
     let live = true;
     loading = true;
-    data.getFamilyGraph(id, clampGen(up), clampGen(down), sp, at).then(
+    data.getFamilyGraph(id, clampGen(up), clampGen(down), sp, whole, at).then(
       (g) => { if (live) { graph = g; error = null; } },
       (e) => { if (live) { error = String(e); graph = null; } }
     ).finally(() => { if (live) loading = false; });
@@ -230,7 +231,7 @@
       // the whole drawing as arranged (moved cards included), whatever part is on screen now
       const svgText = standaloneSvg(serializeSvg(svg), { x: layout.x, y: layout.y, width: layout.width, height: layout.height }, {
         title: `Family tree of ${focusName}`,
-        description: `Family tree centred on ${focusName}: ${graph.nodes.length} people, ${graph.links.length} parent links, ${graph.partnerships.length} partnerships. ${asOf.label}.`,
+        description: `Family tree centred on ${focusName}: ${graph.nodes.length} people, ${graph.links.length} parent links, ${graph.partnerships.length} partnerships. ${asOf.label}.${capNote}`,
         background: cssVariable('--bg') ?? '#ffffff',
         resolve: cssVariable
       });
@@ -245,9 +246,10 @@
     }
   }
 
+  const capNote = $derived(graph?.truncated_from ? ` Showing the nearest ${graph.nodes.length} of ${graph.truncated_from} people.` : '');
   const sentence = $derived(
     graph
-      ? `${graph.nodes.length} ${graph.nodes.length === 1 ? 'person' : 'people'}, ${graph.links.length} parent ${graph.links.length === 1 ? 'link' : 'links'}, ${graph.partnerships.length} ${graph.partnerships.length === 1 ? 'partnership' : 'partnerships'}. ${asOf.label}.`
+      ? `${graph.nodes.length} ${graph.nodes.length === 1 ? 'person' : 'people'}, ${graph.links.length} parent ${graph.links.length === 1 ? 'link' : 'links'}, ${graph.partnerships.length} ${graph.partnerships.length === 1 ? 'partnership' : 'partnerships'}. ${asOf.label}.${capNote}`
       : ''
   );
   const nodeLabel = (n: { name: string; born: string | null; died: string | null }, isFocus: boolean, moved: boolean) =>
@@ -272,6 +274,7 @@
       <input id="gen-down" type="number" min="0" max="12" step="1" value={descendants} onchange={(e) => setGen('down', e.currentTarget.value)} />
     </div>
     <label class="chk"><input type="checkbox" bind:checked={spouseFamilies} /> Include spouses’ families</label>
+    <label class="chk"><input type="checkbox" bind:checked={wholeFamily} /> Whole family</label>
 
     <div class="slider">
       <label for="asof">Story point</label>

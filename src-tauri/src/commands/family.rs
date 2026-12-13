@@ -563,11 +563,20 @@ impl FamilyData {
         self.walk(id, generations, |x| self.child_ids(x))
     }
 
+    /// Like `descendants`, but allowing up to twice `MAX_GENERATIONS` (an ancestor's whole line); still cycle-safe.
+    fn descendants_deep(&self, id: &str, generations: u8) -> Vec<(String, u8)> {
+        self.walk_to(id, generations, 2 * MAX_GENERATIONS, |x| self.child_ids(x))
+    }
+
     fn walk(&self, start: &str, generations: u8, next: impl Fn(&str) -> Ids) -> Vec<(String, u8)> {
+        self.walk_to(start, generations, MAX_GENERATIONS, next)
+    }
+
+    fn walk_to(&self, start: &str, generations: u8, cap: u8, next: impl Fn(&str) -> Ids) -> Vec<(String, u8)> {
         let mut seen: Ids = [start.to_string()].into();
         let mut level: Vec<String> = vec![start.to_string()];
         let mut out = Vec::new();
-        for depth in 1..=generations.min(MAX_GENERATIONS) {
+        for depth in 1..=generations.min(cap) {
             let mut upcoming = Vec::new();
             for x in &level {
                 for n in next(x) {
@@ -639,6 +648,9 @@ pub struct FamilyGraph {
     /// Parent -> child edges between the nodes.
     pub links: Vec<FamilyLink>,
     pub partnerships: Vec<Partnership>,
+    /// With `whole_family`, the number of people the tree would have had before it was cut to `MAX_TREE_PEOPLE`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated_from: Option<usize>,
 }
 
 fn field_text(fields: &Value, key: &str) -> Option<String> {
@@ -659,6 +671,49 @@ fn load_node(conn: &Connection, id: &str) -> DbResult<FamilyNode> {
     Ok(FamilyNode { id: id.into(), name, slug, profile_asset_id: profile, born: field_text(&fields, "born"), died: field_text(&fields, "died") })
 }
 
+/// The most people a whole-family tree shows; a bigger family is cut to the nearest.
+pub const MAX_TREE_PEOPLE: usize = 150;
+
+/// Keeps the focus, then the people nearest to them (by total steps up and down, ties favouring descendants over
+/// ancestors' lines, then lowercase name, then id), each with their partners and any co-parents who are not
+/// blood relatives of their own. People with no rank (a spouse's own family) come only through those, so no card
+/// floats unconnected. Couples may take it a little over the cap.
+fn nearest_people(conn: &Connection, data: &FamilyData, shown: &Ids, rank: &HashMap<String, (u8, u8)>, focus: &str) -> DbResult<Ids> {
+    let far = (u8::MAX, u8::MAX);
+    let mut order: Vec<((u8, u8), String, &String)> = Vec::with_capacity(shown.len());
+    for id in shown {
+        let name: String = conn.query_row("SELECT name FROM entries WHERE id=?1", [id], |r| r.get(0))?;
+        order.push((rank.get(id).copied().unwrap_or(far), name.to_lowercase(), id));
+    }
+    order.sort();
+    let mut kept: Ids = Ids::new();
+    let mut keep = |kept: &mut Ids, id: &str| {
+        if kept.insert(id.to_string()) {
+            for q in data.partner_ids(id) {
+                if shown.contains(&q) {
+                    kept.insert(q);
+                }
+            }
+            for p in data.parent_ids(id) {
+                if shown.contains(&p) && !rank.contains_key(&p) {
+                    kept.insert(p);
+                }
+            }
+        }
+    };
+    keep(&mut kept, focus);
+    for (_, _, id) in order {
+        if kept.len() >= MAX_TREE_PEOPLE {
+            break;
+        }
+        if !rank.contains_key(id) {
+            continue;
+        }
+        keep(&mut kept, id);
+    }
+    Ok(kept)
+}
+
 /// The people within `ancestors` generations above and `descendants` below the focus character, with the
 /// links and partnerships among them, as of a chapter (None = the whole story).
 ///
@@ -668,18 +723,39 @@ fn load_node(conn: &Connection, id: &str) -> DbResult<FamilyNode> {
 /// shown too. Siblings, uncles and cousins are not drawn unless they fall in those sets: they are listed
 /// by `character_relatives`. Generations are capped at `MAX_GENERATIONS`.
 pub fn get_family_graph(
-    conn: &Connection, entry_id: &str, ancestors: u8, descendants: u8, include_spouse_families: bool, as_of_chapter_id: Option<&str>,
+    conn: &Connection, entry_id: &str, ancestors: u8, descendants: u8, include_spouse_families: bool, whole_family: bool,
+    as_of_chapter_id: Option<&str>,
 ) -> DbResult<FamilyGraph> {
     let world = character_world(conn, entry_id)?;
     let data = load_family(conn, &world, as_of_chapter_id)?;
     let (up, down) = (ancestors.min(MAX_GENERATIONS), descendants.min(MAX_GENERATIONS));
 
     let mut shown: Ids = [entry_id.to_string()].into();
+    // Distance from the focus as (steps up + steps down, steps up); only used to cut a whole family.
+    let mut rank: HashMap<String, (u8, u8)> = HashMap::from([(entry_id.to_string(), (0, 0))]);
     let mut descendant_set = Ids::new();
-    shown.extend(data.ancestors(entry_id, up).into_iter().map(|(i, _)| i));
-    for (d, _) in data.descendants(entry_id, down) {
-        descendant_set.insert(d.clone());
-        shown.insert(d);
+    if whole_family {
+        // everyone descended from the focus or from any of their ancestors, k steps up reaching k + `down` steps down
+        let mut roots = vec![(entry_id.to_string(), 0u8)];
+        roots.extend(data.ancestors(entry_id, up));
+        for (root, k) in roots {
+            let r = rank.entry(root.clone()).or_insert((k, k));
+            *r = (*r).min((k, k));
+            shown.insert(root.clone());
+            for (d, j) in data.descendants_deep(&root, k.saturating_add(down)) {
+                let key = (k.saturating_add(j), k);
+                let r = rank.entry(d.clone()).or_insert(key);
+                *r = (*r).min(key);
+                descendant_set.insert(d.clone());
+                shown.insert(d);
+            }
+        }
+    } else {
+        shown.extend(data.ancestors(entry_id, up).into_iter().map(|(i, _)| i));
+        for (d, _) in data.descendants(entry_id, down) {
+            descendant_set.insert(d.clone());
+            shown.insert(d);
+        }
     }
     // co-parents of the descendants (a child's other parent)
     for d in &descendant_set {
@@ -701,12 +777,18 @@ pub fn get_family_graph(
         shown.extend(more);
     }
 
+    let mut truncated_from = None;
+    if whole_family && shown.len() > MAX_TREE_PEOPLE {
+        truncated_from = Some(shown.len());
+        shown = nearest_people(conn, &data, &shown, &rank, entry_id)?;
+    }
+
     let mut nodes = shown.iter().map(|id| load_node(conn, id)).collect::<DbResult<Vec<_>>>()?;
     nodes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
     let links = data.links.into_iter().filter(|l| shown.contains(&l.parent_id) && shown.contains(&l.child_id)).collect();
     let partnerships =
         data.partnerships.into_iter().filter(|p| shown.contains(&p.entry_a_id) && shown.contains(&p.entry_b_id)).collect();
-    Ok(FamilyGraph { focus_id: entry_id.into(), nodes, links, partnerships })
+    Ok(FamilyGraph { focus_id: entry_id.into(), nodes, links, partnerships, truncated_from })
 }
 
 // ---------------------------------------------------------------
@@ -1390,34 +1472,34 @@ mod tests {
     fn graph_generation_limits() {
         let t = tree();
         let focus = &t.alex;
-        let g = get_family_graph(&t.f.conn, focus, 0, 0, false, None).unwrap();
+        let g = get_family_graph(&t.f.conn, focus, 0, 0, false, false, None).unwrap();
         // only the focus (Alex has no partners); links between shown people only
         assert_eq!(node_names(&g), vec!["Alex"]);
         assert!(g.links.is_empty() && g.partnerships.is_empty());
         // one generation up: parents, plus their partners (Mum's ex and Dad's second wife are partners of shown people)
-        let g = get_family_graph(&t.f.conn, focus, 1, 0, false, None).unwrap();
+        let g = get_family_graph(&t.f.conn, focus, 1, 0, false, false, None).unwrap();
         assert_eq!(node_names(&g), vec!["Alex", "Dad", "Ex", "Mum", "Wife2"]);
         assert_eq!(g.links.len(), 2);
         assert_eq!(g.partnerships.len(), 3);
         // two up adds grandparents and their partners
-        let g = get_family_graph(&t.f.conn, focus, 2, 0, false, None).unwrap();
+        let g = get_family_graph(&t.f.conn, focus, 2, 0, false, false, None).unwrap();
         assert!(node_names(&g).contains(&"Gran".to_string()) && node_names(&g).contains(&"DadMum".to_string()));
         // siblings and cousins are not in an ancestors-only tree
         assert!(!node_names(&g).contains(&"Bea".to_string()) && !node_names(&g).contains(&"Cuz".to_string()));
         // descendants from Mum: children, co-parents (Dad, Ex), and partners of those
-        let g = get_family_graph(&t.f.conn, &t.mum, 0, 1, false, None).unwrap();
+        let g = get_family_graph(&t.f.conn, &t.mum, 0, 1, false, false, None).unwrap();
         assert_eq!(node_names(&g), vec!["Alex", "Bea", "Cal", "Dad", "Ex", "Mum", "Wife2"]);
         assert_eq!(g.focus_id, t.mum);
-        let one = get_family_graph(&t.f.conn, &t.gran, 0, 1, false, None).unwrap();
+        let one = get_family_graph(&t.f.conn, &t.gran, 0, 1, false, false, None).unwrap();
         // (Mum's partners, Dad and Ex, are shown beside her)
         assert_eq!(node_names(&one), vec!["Dad", "Ex", "Gran", "Grandpa", "Mum", "Uncle"]);
-        let two = get_family_graph(&t.f.conn, &t.gran, 0, 2, false, None).unwrap();
+        let two = get_family_graph(&t.f.conn, &t.gran, 0, 2, false, false, None).unwrap();
         assert!(node_names(&two).contains(&"Alex".to_string()) && node_names(&two).contains(&"Cuz".to_string()));
         // generations are capped, not an error
-        assert!(get_family_graph(&t.f.conn, focus, 200, 200, true, None).is_ok());
+        assert!(get_family_graph(&t.f.conn, focus, 200, 200, true, false, None).is_ok());
         // a non-character focus is refused
         let place = create_entry(&t.f.conn, &t.f.world, "place", "Marsh").unwrap().summary.id;
-        assert!(get_family_graph(&t.f.conn, &place, 1, 1, false, None).is_err());
+        assert!(get_family_graph(&t.f.conn, &place, 1, 1, false, false, None).is_err());
     }
 
     #[test]
@@ -1429,16 +1511,16 @@ mod tests {
         f.bio(&wife_dad, &wife);
         f.bio(&hero, &wife_sis_child);
         f.bio(&wife, &wife_sis_child);
-        let without = get_family_graph(&f.conn, &hero, 1, 1, false, None).unwrap();
+        let without = get_family_graph(&f.conn, &hero, 1, 1, false, false, None).unwrap();
         assert_eq!(node_names(&without), vec!["Hero", "Kid", "Wife"]);
-        let with = get_family_graph(&f.conn, &hero, 1, 1, true, None).unwrap();
+        let with = get_family_graph(&f.conn, &hero, 1, 1, true, false, None).unwrap();
         assert_eq!(node_names(&with), vec!["Hero", "Kid", "Wife", "WifeDad", "WifeMum"]);
         assert_eq!(with.links.len(), 4);
         // with spouse families, the spouse's children from another partner appear too
         let other = f.person("OtherKid");
         f.bio(&wife, &other);
-        assert!(!node_names(&get_family_graph(&f.conn, &hero, 1, 1, false, None).unwrap()).contains(&"OtherKid".to_string()));
-        assert!(node_names(&get_family_graph(&f.conn, &hero, 1, 1, true, None).unwrap()).contains(&"OtherKid".to_string()));
+        assert!(!node_names(&get_family_graph(&f.conn, &hero, 1, 1, false, false, None).unwrap()).contains(&"OtherKid".to_string()));
+        assert!(node_names(&get_family_graph(&f.conn, &hero, 1, 1, true, false, None).unwrap()).contains(&"OtherKid".to_string()));
     }
 
     #[test]
@@ -1448,7 +1530,7 @@ mod tests {
         update_entry(&f.conn, &a, EntryUpdate { fields: Some(serde_json::json!({"born": " 412 AR ", "died": 460})), ..Default::default() }).unwrap();
         update_entry(&f.conn, &b, EntryUpdate { fields: Some(serde_json::json!({"born": "", "died": ["x"]})), ..Default::default() }).unwrap();
         f.bio(&a, &b);
-        let g = get_family_graph(&f.conn, &a, 0, 1, false, None).unwrap();
+        let g = get_family_graph(&f.conn, &a, 0, 1, false, false, None).unwrap();
         let ada = g.nodes.iter().find(|n| n.name == "Ada").unwrap();
         assert_eq!((ada.born.as_deref(), ada.died.as_deref()), (Some("412 AR"), Some("460")));
         let bo = g.nodes.iter().find(|n| n.name == "Bo").unwrap();
@@ -1466,7 +1548,7 @@ mod tests {
         f.link_span(&mum, &adoptee, "adoptive", Some(2), None).unwrap(); // adopted in chapter B
         f.partner(&mum, &ex, "marriage", Some(0), Some(1)).unwrap(); // prequel prologue .. chapter A
         f.partner(&mum, &dad, "marriage", Some(2), None).unwrap(); // from B
-        let at = |i: usize| get_family_graph(&f.conn, &mum, 0, 1, false, Some(&f.ch[i])).unwrap();
+        let at = |i: usize| get_family_graph(&f.conn, &mum, 0, 1, false, false, Some(&f.ch[i])).unwrap();
 
         let g0 = at(0); // the prologue of the earlier book: the first marriage has begun, nothing later
         assert_eq!(g0.partnerships.len(), 1);
@@ -1488,11 +1570,11 @@ mod tests {
         assert!(node_names(&g2).contains(&"Adoptee".to_string()));
         assert!(!node_names(&g2).contains(&"Ex".to_string()), "an ended partner with nothing else shown drops out");
 
-        let whole = get_family_graph(&f.conn, &mum, 0, 1, false, None).unwrap();
+        let whole = get_family_graph(&f.conn, &mum, 0, 1, false, false, None).unwrap();
         assert_eq!(whole.partnerships.len(), 2);
         assert_eq!(whole.links.len(), 3);
         // an unknown chapter is an error
-        assert!(get_family_graph(&f.conn, &mum, 0, 1, false, Some("nope")).is_err());
+        assert!(get_family_graph(&f.conn, &mum, 0, 1, false, false, Some("nope")).is_err());
         let _ = &kid;
     }
 
@@ -1502,12 +1584,229 @@ mod tests {
         let (gran, mum, kid) = (f.person("Gran"), f.person("Mum"), f.person("Kid"));
         f.bio(&gran, &mum);
         f.link_span(&mum, &kid, "biological", Some(3), None).unwrap(); // the child is born in chapter C
-        let early = get_family_graph(&f.conn, &gran, 0, 2, false, Some(&f.ch[1])).unwrap();
+        let early = get_family_graph(&f.conn, &gran, 0, 2, false, false, Some(&f.ch[1])).unwrap();
         assert_eq!(node_names(&early), vec!["Gran", "Mum"]);
-        let late = get_family_graph(&f.conn, &gran, 0, 2, false, Some(&f.ch[3])).unwrap();
+        let late = get_family_graph(&f.conn, &gran, 0, 2, false, false, Some(&f.ch[3])).unwrap();
         assert_eq!(node_names(&late), vec!["Gran", "Kid", "Mum"]);
         // relatives (infobox) ignore time
         assert_eq!(character_relatives(&f.conn, &mum).unwrap().children.len(), 1);
+    }
+
+    // ---------- whole family ----------
+
+    fn whole(t: &Tree, focus: &str, up: u8, down: u8, spouse_families: bool) -> FamilyGraph {
+        get_family_graph(&t.f.conn, focus, up, down, spouse_families, true, None).unwrap()
+    }
+
+    #[test]
+    fn whole_family_off_is_unchanged() {
+        let t = tree();
+        let g = get_family_graph(&t.f.conn, &t.alex, 2, 0, false, false, None).unwrap();
+        assert_eq!(node_names(&g), vec!["Alex", "Dad", "DadMum", "Ex", "Gran", "Grandpa", "Mum", "Wife2"]);
+        assert_eq!(g.truncated_from, None);
+    }
+
+    #[test]
+    fn whole_family_adds_siblings_aunts_uncles_and_cousins() {
+        let t = tree();
+        let g = whole(&t, &t.alex, 2, 0, false);
+        let names = node_names(&g);
+        for n in ["Bea", "Cal", "Dee", "Uncle", "Cuz", "Aunt", "Cuz2"] {
+            assert!(names.contains(&n.to_string()), "{n} missing from {names:?}");
+        }
+        // co-parents and partners of those shown come along (Wife2 of Dad, Ex of Mum)
+        assert!(names.contains(&"Wife2".to_string()) && names.contains(&"Ex".to_string()));
+        assert_eq!(g.truncated_from, None);
+        let mut ids: Vec<&String> = g.nodes.iter().map(|n| &n.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), g.nodes.len(), "no duplicate cards");
+        // one generation up reaches siblings but not cousins
+        let one = node_names(&whole(&t, &t.alex, 1, 0, false));
+        assert!(one.contains(&"Bea".to_string()) && !one.contains(&"Cuz".to_string()) && !one.contains(&"Uncle".to_string()));
+    }
+
+    #[test]
+    fn whole_family_descendants_add_nieces_and_nephews() {
+        let t = tree();
+        let niece = t.f.person("Niece");
+        t.f.bio(&t.bea, &niece);
+        assert!(!node_names(&whole(&t, &t.alex, 1, 0, false)).contains(&"Niece".to_string()));
+        assert!(node_names(&whole(&t, &t.alex, 1, 1, false)).contains(&"Niece".to_string()));
+        // without whole family the niece never shows
+        assert!(!node_names(&get_family_graph(&t.f.conn, &t.alex, 1, 1, false, false, None).unwrap()).contains(&"Niece".to_string()));
+    }
+
+    #[test]
+    fn whole_family_includes_partners_of_aunts_and_step_and_adoptive_children() {
+        let t = tree();
+        let (husband, step, adopted) = (t.f.person("AuntHusband"), t.f.person("Stepkid"), t.f.person("Adopted"));
+        t.f.partner(&t.aunt, &husband, "marriage", None, None).unwrap();
+        t.f.link(&t.uncle, &step, "step").unwrap();
+        t.f.link(&t.aunt, &adopted, "adoptive").unwrap();
+        let g = whole(&t, &t.alex, 2, 0, false);
+        let names = node_names(&g);
+        for n in ["AuntHusband", "Stepkid", "Adopted"] {
+            assert!(names.contains(&n.to_string()), "{n} missing from {names:?}");
+        }
+        assert!(g.links.iter().any(|l| l.kind == "step") && g.links.iter().any(|l| l.kind == "adoptive"));
+        assert!(!node_names(&get_family_graph(&t.f.conn, &t.alex, 2, 0, false, false, None).unwrap()).contains(&"Adopted".to_string()));
+    }
+
+    #[test]
+    fn whole_family_with_no_ancestors_is_just_the_descendants() {
+        let t = tree();
+        let kid = t.f.person("Kid");
+        t.f.bio(&t.alex, &kid);
+        let on = node_names(&whole(&t, &t.alex, 0, 2, false));
+        let off = node_names(&get_family_graph(&t.f.conn, &t.alex, 0, 2, false, false, None).unwrap());
+        assert_eq!(on, off);
+        assert!(on.contains(&"Kid".to_string()) && !on.contains(&"Bea".to_string()));
+    }
+
+    #[test]
+    fn whole_family_survives_a_character_who_is_their_own_ancestor() {
+        let f = fx();
+        let (a, b) = (f.person("A"), f.person("B"));
+        f.bio(&a, &b);
+        // the app refuses this cycle, so write it the way damaged data would be
+        f.conn.execute("INSERT INTO family_links (id, parent_id, child_id, kind) VALUES ('bad', ?1, ?2, 'biological')", [&b, &a]).unwrap();
+        let g = get_family_graph(&f.conn, &a, 12, 12, true, true, None).unwrap();
+        assert_eq!(node_names(&g), vec!["A", "B"]);
+    }
+
+    #[test]
+    fn whole_family_is_cut_to_the_nearest_150_people() {
+        let f = fx();
+        let gp = f.person("Gp");
+        let mut kids = Vec::new();
+        for i in 0..10 {
+            let k = f.person(&format!("Kid{i:02}"));
+            f.bio(&gp, &k);
+            for j in 0..20 {
+                let g = f.person(&format!("K{i:02}x{j:02}"));
+                f.bio(&k, &g);
+                if i == 3 && j == 0 { kids.push(g); }
+            }
+        }
+        let focus = kids.pop().unwrap();
+        let full = 1 + 10 + 200;
+        let g = get_family_graph(&f.conn, &focus, 2, 0, false, true, None).unwrap();
+        assert_eq!(g.truncated_from, Some(full));
+        assert_eq!(g.nodes.len(), 150);
+        assert_eq!(g.focus_id, focus);
+        let names = node_names(&g);
+        // the focus, its parent, its 19 siblings, the grandparent and all 9 uncles/aunts come before any cousin
+        assert!(names.contains(&"Gp".to_string()) && names.contains(&"Kid03".to_string()));
+        assert_eq!((0..20).filter(|j| names.contains(&format!("K03x{j:02}"))).count(), 20);
+        assert_eq!((0..10).filter(|i| names.contains(&format!("Kid{i:02}"))).count(), 10);
+        let mut ids: Vec<&String> = g.nodes.iter().map(|n| &n.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 150);
+        let shown: std::collections::HashSet<&String> = g.nodes.iter().map(|n| &n.id).collect();
+        assert!(g.links.iter().all(|l| shown.contains(&l.parent_id) && shown.contains(&l.child_id)));
+        // off: everything uncapped by the family rules, no note
+        let off = get_family_graph(&f.conn, &focus, 2, 0, false, false, None).unwrap();
+        assert_eq!(off.truncated_from, None);
+        // a family at or under the cap is not marked
+        let small = get_family_graph(&f.conn, &focus, 1, 0, false, true, None).unwrap();
+        assert_eq!(small.truncated_from, None);
+    }
+
+    #[test]
+    fn whole_family_cap_keeps_close_relatives_before_a_crowd_of_grandchildren() {
+        let f = fx();
+        let (gp, parent, focus, sibling, child) = (f.person("Gp"), f.person("Parent"), f.person("Focus"), f.person("Sibling"), f.person("Child"));
+        f.bio(&gp, &parent);
+        f.bio(&parent, &focus);
+        f.bio(&parent, &sibling);
+        f.bio(&focus, &child);
+        for i in 0..160 {
+            let g = f.person(&format!("Grand{i:03}"));
+            f.bio(&child, &g);
+        }
+        let g = get_family_graph(&f.conn, &focus, 2, 2, false, true, None).unwrap();
+        assert!(g.truncated_from.is_some());
+        let names = node_names(&g);
+        assert!(names.contains(&"Parent".to_string()) && names.contains(&"Child".to_string()), "distance 1 always kept");
+        // at distance 2 descendants win ties over the sibling and grandparent (expected)
+        assert!(!names.contains(&"Sibling".to_string()) && !names.contains(&"Gp".to_string()));
+    }
+
+    #[test]
+    fn whole_family_cap_never_leaves_a_floating_card() {
+        let f = fx();
+        let (parent, focus, zelda, zack, abby) = (f.person("Parent"), f.person("Focus"), f.person("Zelda"), f.person("Zack"), f.person("Abby"));
+        f.bio(&parent, &focus);
+        f.partner(&focus, &zelda, "marriage", None, None).unwrap();
+        f.bio(&zack, &zelda);
+        f.bio(&abby, &zelda);
+        // the spouse's children by someone else: far more than the cap, none of them blood relatives
+        for i in 0..160 {
+            let k = f.person(&format!("Aa{i:03}"));
+            f.bio(&zelda, &k);
+        }
+        let g = get_family_graph(&f.conn, &focus, 1, 1, true, true, None).unwrap();
+        assert!(g.truncated_from.is_some());
+        let mut reached: std::collections::HashSet<String> = [focus.clone()].into();
+        loop {
+            let before = reached.len();
+            for l in &g.links {
+                if reached.contains(&l.parent_id) || reached.contains(&l.child_id) { reached.insert(l.parent_id.clone()); reached.insert(l.child_id.clone()); }
+            }
+            for p in &g.partnerships {
+                if reached.contains(&p.entry_a_id) || reached.contains(&p.entry_b_id) { reached.insert(p.entry_a_id.clone()); reached.insert(p.entry_b_id.clone()); }
+            }
+            if reached.len() == before { break; }
+        }
+        for n in &g.nodes {
+            assert!(reached.contains(&n.id), "{} is not connected to the focus", n.name);
+        }
+        assert!(g.nodes.len() < 10, "only the focus's own people remain, not an alphabetical fill: {}", g.nodes.len());
+    }
+
+    #[test]
+    fn whole_family_descent_reaches_past_twelve_generations() {
+        let f = fx();
+        // an ancestor 8 up has a side line 16 generations deep; with down=8 it is within k + down
+        let chain: Vec<String> = (0..9).map(|i| f.person(&format!("A{i}"))).collect();
+        for w in chain.windows(2) { f.bio(&w[0], &w[1]); }
+        let side: Vec<String> = (1..=17).map(|i| f.person(&format!("S{i:02}"))).collect();
+        f.bio(&chain[0], &side[0]);
+        for w in side.windows(2) { f.bio(&w[0], &w[1]); }
+        let g = get_family_graph(&f.conn, &chain[8], 8, 8, false, true, None).unwrap();
+        let names = node_names(&g);
+        assert!(names.contains(&"S16".to_string()) && !names.contains(&"S17".to_string()), "{names:?}");
+    }
+
+    #[test]
+    fn whole_family_command_defaults_to_off_and_reads_camel_case() {
+        use crate::commands::{dispatch, AppDir, Ctx, Db};
+        let c = Ctx {
+            db: Db(std::sync::Mutex::new(open_in_memory().unwrap())),
+            dir: AppDir(std::path::PathBuf::from("/nonexistent-inkally-web")),
+            speller: std::sync::Arc::new(crate::spell::Speller::new()),
+        };
+        let (world, gp, mum, alex, bea) = c.db.with(|conn| {
+            let w = ensure_default_book(conn)?.world_id;
+            let mk = |n: &str| create_entry(conn, &w, "character", n).map(|e| e.summary.id);
+            let (gp, mum, alex, bea) = (mk("Gp")?, mk("Mum")?, mk("Alex")?, mk("Bea")?);
+            for (p, ch) in [(&gp, &mum), (&mum, &alex), (&mum, &bea)] {
+                create_family_link(conn, FamilyLinkInput { parent_id: p.clone(), child_id: ch.clone(), kind: Some("biological".into()), child_order: None, start_chapter_id: None, end_chapter_id: None, notes: None })?;
+            }
+            Ok((w, gp, mum, alex, bea))
+        }).unwrap();
+        let _ = (world, gp, mum, bea);
+        let count = |extra: serde_json::Value| {
+            let mut a = serde_json::json!({"entryId": alex, "ancestors": 1, "descendants": 0, "includeSpouseFamilies": false});
+            a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            dispatch(&c, "get_family_graph_cmd", &a).unwrap()["nodes"].as_array().unwrap().len()
+        };
+        assert_eq!(count(serde_json::json!({})), 2);
+        assert_eq!(count(serde_json::json!({"wholeFamily": false})), 2);
+        assert_eq!(count(serde_json::json!({"wholeFamily": null})), 2);
+        assert_eq!(count(serde_json::json!({"wholeFamily": true})), 3);
     }
 
     // ---------- image export ----------

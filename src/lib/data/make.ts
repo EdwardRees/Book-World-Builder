@@ -59,6 +59,7 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     updateChapterMeta: (id, meta) => invoke('update_chapter_meta_cmd', { id, meta }),
     updateChapterBreakdown: (id, update) => invoke('update_chapter_breakdown_cmd', { id, update }),
     saveChapterContent: (id, content) => invoke('save_chapter_content_cmd', { id, content }),
+    replaceInChapters: (bookId, edits) => invoke('replace_in_chapters_cmd', { bookId, edits }),
     reorderChapters: (bookId, orderedIds) => invoke('reorder_chapters_cmd', { bookId, orderedIds }),
     deleteChapter: (id) => invoke('delete_chapter_cmd', { id }),
     createManualRevision: (id) => invoke('create_manual_revision_cmd', { id }),
@@ -71,6 +72,8 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     createEntry: (worldId, entryType, name) => invoke('create_entry_cmd', { worldId, entryType, name }),
     getEntry: (id) => invoke('get_entry_cmd', { id }),
     listEntries: (worldId, entryType = null) => invoke('list_entries_cmd', { worldId, entryType }),
+    reorderEntries: (worldId, entryType, orderedIds) => invoke('reorder_entries_cmd', { worldId, entryType, orderedIds }),
+    clearEntryOrder: (worldId, entryType) => invoke('clear_entry_order_cmd', { worldId, entryType }),
     updateEntry: (id, update) => invoke('update_entry_cmd', { id, update }),
     deleteEntry: (id) => invoke('delete_entry_cmd', { id }),
     addAlias: (entryId, alias, kind, caseSensitive, ambiguous) =>
@@ -211,8 +214,8 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     updatePartnership: (id, update) => invoke('update_partnership_cmd', { id, update }),
     deletePartnership: (id) => invoke('delete_partnership_cmd', { id }),
     listEntryPartnerships: (entryId) => invoke('list_entry_partnerships_cmd', { entryId }),
-    getFamilyGraph: (entryId, ancestors, descendants, includeSpouseFamilies, asOfChapterId = null) =>
-      invoke('get_family_graph_cmd', { entryId, ancestors, descendants, includeSpouseFamilies, asOfChapterId }),
+    getFamilyGraph: (entryId, ancestors, descendants, includeSpouseFamilies, wholeFamily = false, asOfChapterId = null) =>
+      invoke('get_family_graph_cmd', { entryId, ancestors, descendants, includeSpouseFamilies, wholeFamily, asOfChapterId }),
     characterRelatives: (entryId) => invoke('character_relatives_cmd', { entryId }),
     exportFamilyImage: (destPath, format, data) =>
       isWebSave(destPath) ? writeWeb('export_family_image_cmd', { format, data }, destPath) : invoke('export_family_image_cmd', { destPath, format, data }),

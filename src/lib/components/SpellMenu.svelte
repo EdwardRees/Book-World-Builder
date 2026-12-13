@@ -23,8 +23,12 @@
 
   const items = () => [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
 
+  /** Move focus into the menu (used for ArrowDown from the editor when a click opened it). */
+  export function focusMenu() { menu.focus({ preventScroll: true }); (items()[0] ?? menu).focus({ preventScroll: true }); }
+
   onMount(() => {
-    menu.focus({ preventScroll: true });
+    const takeFocus = info.source !== 'click';
+    if (takeFocus) menu.focus({ preventScroll: true });
     void (async () => {
       try {
         suggestions = bookId ? await data.spellSuggest(bookId, info.word, 5) : [];
@@ -32,7 +36,7 @@
         suggestions = [];
       }
       await tick();
-      items()[0]?.focus();
+      if (takeFocus) items()[0]?.focus();
     })();
     // keep the menu inside the window
     const r = menu.getBoundingClientRect();

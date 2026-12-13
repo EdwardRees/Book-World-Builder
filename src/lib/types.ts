@@ -63,6 +63,8 @@ export interface BreakdownUpdate {
   notes?: string;
 }
 
+export interface ReplaceEdit { chapter_id: string; content: string; expected_updated_at: string }
+export interface ReplaceResult { chapter_id: string; word_count: number; updated_at: string }
 export interface SaveResult { word_count: number; updated_at: string; revision_created: boolean }
 export interface Revision { id: string; word_count: number; reason: string; created_at: string }
 export interface ChapterMeta {
@@ -135,6 +137,8 @@ export interface Alias {
 export interface EntrySummary {
   id: string; type: EntryType; name: string; slug: string; subtype: string | null;
   summary: string | null; parent_id: string | null; collision_count: number;
+  /** Writer-chosen position within its type; null/absent until that type is ordered. */
+  sort_order?: number | null;
 }
 export interface Entry extends EntrySummary {
   world_id: string;
@@ -220,7 +224,7 @@ export interface WorldChapter {
   title: string; position: number;
 }
 export type EdgeSource = 'relationship' | 'membership';
-export interface GraphNode { id: string; name: string; type: EntryType; degree: number }
+export interface GraphNode { id: string; name: string; type: EntryType; degree: number; profile_asset_id?: string | null }
 export interface GraphEdge {
   id: string; source: EdgeSource; from: string; to: string; kind: string; label: string | null;
   directional: boolean; start_chapter_id: string | null; end_chapter_id: string | null;
@@ -644,7 +648,7 @@ export interface PartnershipUpdate {
 }
 export interface EntryPartnership extends Partnership { other_entry_id: string; other_name: string }
 export interface FamilyNode { id: string; name: string; slug: string; profile_asset_id: string | null; born: string | null; died: string | null }
-export interface FamilyGraph { focus_id: string; nodes: FamilyNode[]; links: FamilyLink[]; partnerships: Partnership[] }
+export interface FamilyGraph { focus_id: string; nodes: FamilyNode[]; links: FamilyLink[]; partnerships: Partnership[]; truncated_from?: number | null }
 export interface Relative { id: string; name: string; slug: string }
 export interface LinkedRelative extends Relative { kind: FamilyLinkKind; link_id: string }
 export interface PartnerRelative extends Relative { kind: PartnershipKind; ended: boolean; end_reason: EndReason | null; partnership_id: string }

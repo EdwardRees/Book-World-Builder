@@ -4,6 +4,11 @@
   import ChapterHeader from '$lib/components/ChapterHeader.svelte';
   import ChapterBreakdown from '$lib/components/ChapterBreakdown.svelte';
   import { manuscript } from '$lib/stores/manuscript.svelte';
+  import { resetFindBar } from '$lib/findBarState.svelte';
+  import { onDestroy } from 'svelte';
+
+  // leaving the page closes the Find bar (a chapter change only remounts the editor and keeps it)
+  onDestroy(resetFindBar);
 </script>
 
 <Outline />
@@ -12,7 +17,7 @@
     {#key manuscript.version}
       <ChapterHeader chapter={manuscript.current} />
       <ChapterBreakdown chapter={manuscript.current} />
-      <Editor content={manuscript.current.content}
+      <Editor find content={manuscript.current.content}
               onchange={(json) => manuscript.queueSave(manuscript.current!.id, json)} />
     {/key}
   {:else}

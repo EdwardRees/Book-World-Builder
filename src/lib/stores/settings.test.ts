@@ -135,3 +135,20 @@ describe('home view (settings store)', () => {
     expect(settings.homeView).toBe('manage');
   });
 });
+
+describe('spell hint (settings store)', () => {
+  it('loads spell_hint_seen', async () => {
+    api.listSettings.mockResolvedValue({ spell_hint_seen: 'true' });
+    await settings.load();
+    expect(settings.spellHintSeen).toBe(true);
+    api.listSettings.mockResolvedValue({});
+    await settings.load();
+    expect(settings.spellHintSeen).toBe(false);
+  });
+  it('markSpellHintSeen saves it', async () => {
+    settings.spellHintSeen = false;
+    await settings.markSpellHintSeen();
+    expect(settings.spellHintSeen).toBe(true);
+    expect(api.setSetting).toHaveBeenCalledWith('spell_hint_seen', 'true');
+  });
+});

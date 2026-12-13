@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy, untrack } from 'svelte';
+  import { onMount, onDestroy, untrack, tick as nextTick } from 'svelte';
   import { Editor } from '@tiptap/core';
   import StarterKit from '@tiptap/starter-kit';
   import { SmallCaps } from '$lib/editor/extensions/smallCaps';
@@ -18,6 +18,9 @@
   import { BlockHandles } from '$lib/editor/extensions/blockHandles';
   import { Spellcheck, type SpellMenuInfo } from '$lib/editor/extensions/spellcheck';
   import SpellMenu from '$lib/components/SpellMenu.svelte';
+  import { FindReplace } from '$lib/editor/extensions/findReplace';
+  import FindBar from '$lib/components/FindBar.svelte';
+  import { findBar, lockOf, lockStatus } from '$lib/findBarState.svelte';
   import ParagraphFormatControl from '$lib/components/ParagraphFormat.svelte';
   import WikiSuggest from '$lib/components/WikiSuggest.svelte';
   import { WikiLink, refreshWikiLinks, type SuggestUi } from '$lib/editor/extensions/wikilink';
@@ -34,6 +37,7 @@
     label = 'Chapter text',
     compact = false,
     spell = true,
+    find = false,
     wikiLinks
   }: {
     content: string; onchange: (json: string) => void;
@@ -41,14 +45,23 @@
     tabIndent?: boolean; label?: string; compact?: boolean;
     /** Dictionary spell-check (also needs the app setting on). */
     spell?: boolean;
+    /** Find and replace: the toolbar button, Ctrl/Cmd+F and the bar (the main chapter editor only; elsewhere the browser's own find stays). */
+    find?: boolean;
     /** Turns on `[[` wiki links (entry bodies). The `targets` are the names and aliases a link can point at. */
     wikiLinks?: { targets: () => WikiTarget[] };
   } = $props();
 
   let el: HTMLDivElement;
   let editor: Editor | undefined;
+  /** The editor as a stable (non-reactive-per-transaction) value for the Find bar. */
+  let barEditor = $state.raw<Editor>();
+  let findComp = $state<FindBar>();
   let tick = $state(0);
   let menu = $state<SpellMenuInfo | null>(null);
+  let spellMenu = $state<SpellMenu>();
+  let spellHint = $state(false);
+  let spellHintTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => { if (menu || !settings.spellcheck) spellHint = false; });
   let suggest = $state<SuggestUi | null>(null);
   const listId = `wikilink-${Math.random().toString(36).slice(2, 8)}`;
   let notice = $state<string | null>(null);
@@ -65,6 +78,8 @@
   });
   const inThread = $derived.by(() => { void tick; return editor?.isActive('textThread') ?? false; });
   const liveEditor = () => { void tick; return editor; };
+  /** Read-only for a whole-book replace (the Find bar's lock): the editing buttons are disabled too. */
+  const locked = $derived.by(() => { void lockStatus.version; return !!lockOf(barEditor); });
   const active = (name: string, attrs?: object) => {
     void tick; // re-evaluate on every transaction
     return editor?.isActive(name, attrs) ?? false;
@@ -96,6 +111,7 @@
         ...TextThreadBlock,
         Indent.configure({ enabled: () => tabIndent ?? settings.tabIndent }),
         ...(compact ? [] : [BlockHandles]),
+        ...(find ? [FindReplace] : []),
         Spellcheck.configure({
           enabled: () => spell && settings.spellcheck,
           check: async (words) => {
@@ -105,7 +121,18 @@
           },
           // Our dictionary replaces the webview's (which differs per OS); fall back if there is none.
           onSupport: (ok) => editor?.view.dom.setAttribute('spellcheck', String(ok && settings.spellcheck)),
-          onMenu: (info) => (menu = info)
+          onMenu: (info) => (menu = info),
+          clickMenu: () => (menu?.source === 'click' ? menu : null),
+          onDismiss: () => (menu = null),
+          onFocusMenu: () => spellMenu?.focusMenu(),
+          onFirstFlag: () => {
+            // Only the main editor, and only once the stored "seen" flag has been read.
+            if (compact || !settings.loaded || settings.spellHintSeen) return;
+            spellHint = true;
+            void settings.markSpellHintSeen();
+            clearTimeout(spellHintTimer);
+            spellHintTimer = setTimeout(() => (spellHint = false), 10000);
+          }
         })
       ],
       editorProps: {
@@ -114,8 +141,9 @@
       onUpdate: ({ editor }) => onchange(JSON.stringify(stripNullFormat(editor.getJSON()))),
       onTransaction: () => tick++
     });
+    barEditor = editor;
   });
-  onDestroy(() => editor?.destroy());
+  onDestroy(() => { clearTimeout(spellHintTimer); editor?.destroy(); });
 
   // Broken-link marks follow the list of entries (it loads after the editor mounts).
   $effect(() => {
@@ -227,6 +255,38 @@
     editor?.storage.sceneBreak.refresh();
   });
 
+  /** Opens the Find bar and puts the cursor in its Find field; selected text (one line, at most 100 characters) becomes the query. */
+  async function openFind() {
+    if (!find || !editor || editor.isDestroyed) return;
+    const { from, to } = editor.state.selection;
+    const sel = from === to ? '' : editor.state.doc.textBetween(from, to, '\n').trim();
+    if (sel && sel.length <= 100 && !sel.includes('\n') && sel.toLowerCase() !== findBar.query.toLowerCase()) {
+      findBar.query = sel;
+      findBar.message = '';
+    }
+    findBar.open = true;
+    await nextTick();
+    findComp?.focusFind();
+  }
+  async function closeFind() {
+    findBar.open = false;
+    if (!editor || editor.isDestroyed) return;
+    editor.storage.findReplace.api?.clear(editor.view);
+    await nextTick(); // after the bar (which had focus) is removed
+    if (!editor.isDestroyed) editor.commands.focus();
+  }
+  function onWindowKey(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
+    const t = e.target as HTMLElement | null;
+    // a text field elsewhere on the page (e.g. the chapter breakdown) keeps the browser's own find
+    if (t?.closest?.('input, textarea, select, [contenteditable="true"]') && !el?.contains(t) && !t.closest('[role="search"]')) return;
+    // `code` too, so the shortcut works on keyboard layouts where that key does not type an 'f'
+    if (find && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.code === 'KeyF' || e.key.toLowerCase() === 'f')) {
+      e.preventDefault();
+      void openFind();
+    }
+  }
+
   function closeMenu(restoreFocus: boolean) {
     menu = null;
     if (restoreFocus) editor?.commands.focus();
@@ -249,36 +309,45 @@
   }
 </script>
 
+<svelte:window onkeydown={onWindowKey} />
 <div class="toolbar" role="toolbar" aria-label="Formatting">
-  <button class:on={active('bold')} onclick={() => editor?.chain().focus().toggleBold().run()} aria-label="Bold"><b>B</b></button>
-  <button class:on={active('italic')} onclick={() => editor?.chain().focus().toggleItalic().run()} aria-label="Italic"><i>I</i></button>
-  <button class:on={active('underline')} onclick={() => editor?.chain().focus().toggleUnderline().run()} aria-label="Underline"><u>U</u></button>
-  <button class:on={active('smallCaps')} onclick={() => editor?.chain().focus().toggleMark('smallCaps').run()} aria-label="Small caps">Sc</button>
+  <button disabled={locked} class:on={active('bold')} onclick={() => editor?.chain().focus().toggleBold().run()} aria-label="Bold"><b>B</b></button>
+  <button disabled={locked} class:on={active('italic')} onclick={() => editor?.chain().focus().toggleItalic().run()} aria-label="Italic"><i>I</i></button>
+  <button disabled={locked} class:on={active('underline')} onclick={() => editor?.chain().focus().toggleUnderline().run()} aria-label="Underline"><u>U</u></button>
+  <button disabled={locked} class:on={active('smallCaps')} onclick={() => editor?.chain().focus().toggleMark('smallCaps').run()} aria-label="Small caps">Sc</button>
   <span class="sep"></span>
-  <button class:on={active('heading', { level: 2 })} onclick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()} aria-label="Heading">H</button>
-  <button class:on={active('bulletList')} onclick={() => editor?.chain().focus().toggleBulletList().run()} aria-label="Bullet list">•</button>
-  <button class:on={active('orderedList')} onclick={() => editor?.chain().focus().toggleOrderedList().run()} aria-label="Numbered list">1.</button>
-  <button class:on={active('blockquote')} onclick={() => editor?.chain().focus().toggleBlockquote().run()} aria-label="Quote">❝</button>
-  <button onclick={() => editor?.chain().focus().insertSceneBreak().run()} aria-label="Scene break">* * *</button>
-  <button class:on={active('letter')} onclick={() => editor?.chain().focus().insertLetter().run()} aria-label="Letter (Ctrl/Cmd+Alt+L)" title="Letter (Ctrl/Cmd+Alt+L)">Letter</button>
-  <button class:on={inThread} onclick={() => editor?.chain().focus().insertTextThread().run()} aria-label="Text thread (Ctrl/Cmd+Alt+T)" title="Text thread (Ctrl/Cmd+Alt+T)">Thread</button>
+  <button disabled={locked} class:on={active('heading', { level: 2 })} onclick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()} aria-label="Heading">H</button>
+  <button disabled={locked} class:on={active('bulletList')} onclick={() => editor?.chain().focus().toggleBulletList().run()} aria-label="Bullet list">•</button>
+  <button disabled={locked} class:on={active('orderedList')} onclick={() => editor?.chain().focus().toggleOrderedList().run()} aria-label="Numbered list">1.</button>
+  <button disabled={locked} class:on={active('blockquote')} onclick={() => editor?.chain().focus().toggleBlockquote().run()} aria-label="Quote">❝</button>
+  <button disabled={locked} onclick={() => editor?.chain().focus().insertSceneBreak().run()} aria-label="Scene break">* * *</button>
+  <button disabled={locked} class:on={active('letter')} onclick={() => editor?.chain().focus().insertLetter().run()} aria-label="Letter (Ctrl/Cmd+Alt+L)" title="Letter (Ctrl/Cmd+Alt+L)">Letter</button>
+  <button disabled={locked} class:on={inThread} onclick={() => editor?.chain().focus().insertTextThread().run()} aria-label="Text thread (Ctrl/Cmd+Alt+T)" title="Text thread (Ctrl/Cmd+Alt+T)">Thread</button>
   {#if !compact}
-    <button onclick={insertImage} aria-label="Insert image">Image</button>
+    <button disabled={locked} onclick={insertImage} aria-label="Insert image">Image</button>
     <span class="sep"></span>
-    <button onclick={() => { if (editor) { moveBlock(editor, -1); editor.commands.focus(); } }} aria-label="Move block up (Alt+Up)">↑</button>
-    <button onclick={() => { if (editor) { moveBlock(editor, 1); editor.commands.focus(); } }} aria-label="Move block down (Alt+Down)">↓</button>
+    <button disabled={locked} onclick={() => { if (editor) { moveBlock(editor, -1); editor.commands.focus(); } }} aria-label="Move block up (Alt+Up)">↑</button>
+    <button disabled={locked} onclick={() => { if (editor) { moveBlock(editor, 1); editor.commands.focus(); } }} aria-label="Move block down (Alt+Down)">↓</button>
     <span class="sep"></span>
     <!-- `editor` is not reactive (set on mount); reading `tick` re-reads it after each transaction -->
     <ParagraphFormatControl editor={liveEditor()} {tick} defaults={bookStyle.paraDefaults} />
   {/if}
-  <span class="hint">Esc, then Tab to leave the editor{compact ? '' : ' · Alt+↑/↓ moves a block, or drag its handle'}{spell && settings.spellcheck ? ' · Ctrl/Cmd+. for spelling' : ''}</span>
+  {#if find}
+    <span class="sep"></span>
+    <button class:on={findBar.open} onclick={openFind} aria-label="Find and replace" title="Find and replace (Ctrl/Cmd+F)" aria-expanded={findBar.open}>Find</button>
+  {/if}
+  {#if spellHint}<span class="hint" role="status">Click an underlined word for spelling suggestions</span>{/if}
+  <span class="hint">Esc, then Tab to leave the editor{compact ? '' : ' · Alt+↑/↓ moves a block, or drag its handle'}{spell && settings.spellcheck ? ' · click a word or Ctrl/Cmd+. for spelling' : ''}</span>
 </div>
+{#if find && findBar.open}
+  <FindBar bind:this={findComp} editor={barEditor} onclose={closeFind} />
+{/if}
 {#if inThread}
   <div class="options" role="group" aria-label="Text thread options">
     <span>Enter: next line or message · Enter on an empty message leaves the thread</span>
-    <button type="button" onclick={() => editor?.chain().focus().addThreadMessage().run()}>Add message</button>
-    <button type="button" onclick={() => editor?.chain().focus().switchThreadSide().run()} title="Ctrl/Cmd+Alt+S">Switch side</button>
-    <button type="button" onclick={() => editor?.chain().focus().removeThreadMessage().run()} title="Ctrl/Cmd+Alt+Backspace">Remove message</button>
+    <button type="button" disabled={locked} onclick={() => editor?.chain().focus().addThreadMessage().run()}>Add message</button>
+    <button type="button" disabled={locked} onclick={() => editor?.chain().focus().switchThreadSide().run()} title="Ctrl/Cmd+Alt+S">Switch side</button>
+    <button type="button" disabled={locked} onclick={() => editor?.chain().focus().removeThreadMessage().run()} title="Ctrl/Cmd+Alt+Backspace">Remove message</button>
   </div>
 {/if}
 {#if selected?.type === 'image'}
@@ -341,14 +410,18 @@
 <div class="editor" class:compact bind:this={el} style={compact ? undefined : bookStyle.paraDefaultsCss || undefined}></div>
 <WikiSuggest ui={suggest} />
 {#if menu}
-  <SpellMenu info={menu} bookId={manuscript.book?.book_id ?? null} onreplace={replaceWord}
+  <!-- keyed on the info object: a new menu (e.g. Mod-. over a click-opened one) remounts, so it refetches suggestions and takes focus -->
+  {#key menu}
+  <SpellMenu bind:this={spellMenu} info={menu} bookId={manuscript.book?.book_id ?? null} onreplace={replaceWord}
              onaddglossary={addToGlossary} onignore={ignoreWord} onclose={closeMenu} />
+  {/key}
 {/if}
 
 <style>
   .toolbar { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--divider); background: var(--surface); }
   .toolbar button { min-width: 2rem; height: 2rem; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--fg); cursor: pointer; }
-  .toolbar button:hover { background: var(--hover); }
+  .toolbar button:hover:not(:disabled) { background: var(--hover); }
+  .toolbar button:disabled { opacity: 0.45; cursor: default; }
   .toolbar button.on { background: var(--accent-soft); border-color: var(--accent); }
   .options { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--divider); background: var(--accent-soft); font-size: 0.8rem; }
   .field-error { color: var(--danger, #b00020); }
@@ -400,6 +473,9 @@
   .editor :global(.prose blockquote) { border-left: 3px solid var(--divider); margin-left: 0; padding-left: 1rem; color: var(--muted); }
   /* Spelling: wavy underline (shape, not just colour). */
   .editor :global(.spell-error) { text-decoration: underline wavy var(--spell, #c0392b); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+  /* Find: background plus underline, so the current match is not shown by colour alone. */
+  .editor :global(.find-match) { background: var(--accent-soft); border-radius: 2px; }
+  .editor :global(.find-current) { background: var(--accent); color: var(--bg); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
   /* Block drag handle: a gutter glyph drawn by CSS (see blockHandles.ts). */
   .editor:not(.compact) :global(.prose > *:not(.ProseMirror-gapcursor)) { position: relative; }
   .editor:not(.compact) :global(.prose > *:not(.ProseMirror-gapcursor)::before) {
