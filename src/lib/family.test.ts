@@ -400,3 +400,57 @@ describe('manual offsets on top of the computed layout', () => {
     expect(out).toContain('<rect x="-41" y="-10"');
   });
 });
+
+describe('layout of a big whole-family graph', () => {
+  const build = () => {
+    const ids = ['gp1', 'gp2', 'f', 'm', 'f2', 'au1', 'ap1', 'au2', 'ap2', 'au3', 'ap3', 'me', 'sis', 'hs', 'neph',
+      'c1', 'c2', 'c3', 'c4', 'c5', 'c6'];
+    const L: FamilyLink[] = [];
+    for (const c of ['f', 'au1', 'au2', 'au3']) { L.push(link('gp1', c), link('gp2', c)); }
+    for (const c of ['me', 'sis']) { L.push(link('f', c), link('m', c)); }
+    L.push(link('f', 'hs'), link('f2', 'hs'));
+    L.push(link('sis', 'neph'));
+    [['au1', 'ap1', 'c1', 'c2'], ['au2', 'ap2', 'c3', 'c4'], ['au3', 'ap3', 'c5', 'c6']].forEach(([a, b, x, y]) => {
+      L.push(link(a, x), link(b, x), link(a, y, y === 'c6' ? 'adoptive' : 'biological'), link(b, y, y === 'c6' ? 'adoptive' : 'biological'));
+    });
+    const P = [
+      partner('gp1', 'gp2'), partner('f', 'm'), partner('f', 'f2', 'marriage', { end_reason: 'divorce' }),
+      partner('au1', 'ap1'), partner('au2', 'ap2'), partner('au3', 'ap3')
+    ];
+    return graph(ids, L, P, 'me');
+  };
+
+  it('places everyone once, with no overlaps, a route per link and parents above children', () => {
+    const g = build();
+    const l = layoutFamily(g);
+    expect(l.people.map((p) => p.id).sort()).toEqual(g.nodes.map((x) => x.id).sort());
+    expect(overlaps(l)).toBeNull();
+    const routed = new Set(l.parentEdges.flatMap((e) => e.ids));
+    for (const k of g.links) expect(routed.has(k.id), `link ${k.parent_id}>${k.child_id}`).toBe(true);
+    for (const e of l.parentEdges) expect(e.d.length).toBeGreaterThan(0);
+    const partnerIds = new Set(l.partnerLines.flatMap((x) => x.ids));
+    for (const p of g.partnerships) expect(partnerIds.has(p.id)).toBe(true);
+    for (const k of g.links) expect(person(l, k.parent_id).y, `${k.parent_id}>${k.child_id}`).toBeLessThan(person(l, k.child_id).y);
+    // partners share a row; siblings share a row
+    for (const p of g.partnerships) expect(person(l, p.entry_a_id).y).toBe(person(l, p.entry_b_id).y);
+    for (const grp of [['f', 'au1', 'au2', 'au3'], ['me', 'sis', 'hs'], ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']])
+      expect(new Set(grp.map((id) => person(l, id).y)).size).toBe(1);
+    // cousins sit in the focus's own generation; the nephew one row below
+    expect(person(l, 'c1').y).toBe(person(l, 'me').y);
+    expect(person(l, 'neph').y).toBeGreaterThan(person(l, 'me').y);
+  });
+
+  it('keeps each family together: cousins of one parent sit closer to each other than to other cousins', () => {
+    const l = layoutFamily(build());
+    const span = (a: string, b: string) => Math.abs(cx(l, a) - cx(l, b));
+    for (const [x, y] of [['c1', 'c2'], ['c3', 'c4'], ['c5', 'c6']]) {
+      expect(span(x, y)).toBeLessThan(span(x, 'c3') + span(x, 'c5') + 1);
+      expect(span(x, y)).toBeLessThan(CARD_W * 3);
+    }
+  });
+
+  it('is deterministic', () => {
+    const g = build();
+    expect(layoutFamily(g)).toEqual(layoutFamily(g));
+  });
+});

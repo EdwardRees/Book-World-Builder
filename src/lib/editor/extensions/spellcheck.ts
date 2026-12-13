@@ -12,7 +12,10 @@ import type { Node as PMNode } from '@tiptap/pm/model';
  * in-memory pass.
  */
 export interface SpellWord { from: number; to: number; word: string }
-export interface SpellMenuInfo extends SpellWord { x: number; y: number }
+/** `click`: opened by a plain click, so it must not take focus from the editor. */
+export type SpellMenuSource = 'click' | 'contextmenu' | 'keyboard';
+/** x/y is the anchor: the left edge and the bottom of the word (the cursor for a right-click). */
+export interface SpellMenuInfo extends SpellWord { x: number; y: number; source: SpellMenuSource }
 export interface SpellCheckResult { supported: boolean; misspelled: string[] }
 
 export interface SpellOptions {
@@ -22,6 +25,14 @@ export interface SpellOptions {
   onMenu: (info: SpellMenuInfo) => void;
   /** Called with false when no dictionary exists for the language (the app can fall back). */
   onSupport?: (supported: boolean) => void;
+  /** Called at most once per editor, the first time any word is underlined. */
+  onFirstFlag?: () => void;
+  /** The range of a click-opened (non-focused) menu that is currently showing, if any. */
+  clickMenu?: () => { from: number; to: number } | null;
+  /** The click-opened menu should close (typing, edit or selection move). */
+  onDismiss?: () => void;
+  /** ArrowDown in the editor while a click-opened menu shows: move focus into it. */
+  onFocusMenu?: () => void;
   debounceMs?: number;
 }
 
@@ -61,30 +72,35 @@ export function docWords(doc: PMNode): SpellWord[] {
 }
 
 const CACHE_LIMIT = 30000;
+/** A word the caret is in is not flagged until this long after the last edit. */
+export const TYPING_PAUSE_MS = 1000;
 export const spellKey = new PluginKey<{ decos: DecorationSet }>('spellcheck');
 
 export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: SpellApi } {
   const cache = new Map<string, boolean>(); // word -> misspelled
   const ignored = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let pauseTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastEdit = 0;
   let destroyed = false;
   let supported = true;
+  let firstFlagged = false;
 
   const wordAtCursor = (view: EditorView): SpellWord | null => {
     const { selection, doc } = view.state;
-    if (!selection.empty) return null;
-    const found = spellKey.getState(view.state)?.decos.find(selection.from, selection.from);
-    const d = found?.[0];
-    return d ? { from: d.from, to: d.to, word: doc.textBetween(d.from, d.to) } : null;
+    if (!selection.empty || !opts.enabled() || !supported) return null;
+    const w = docWords(doc).find((x) => selection.from >= x.from && selection.from <= x.to);
+    return w && cache.get(w.word) && !ignored.has(w.word.toLowerCase()) ? w : null;
   };
 
   function build(view: EditorView): DecorationSet {
     const { doc, selection } = view.state;
+    const typing = Date.now() - lastEdit < TYPING_PAUSE_MS;
     const decos: Decoration[] = [];
     for (const w of docWords(doc)) {
       if (!cache.get(w.word) || ignored.has(w.word.toLowerCase())) continue;
       // Do not flag the word still being typed.
-      if (selection.empty && view.hasFocus() && selection.from >= w.from && selection.from <= w.to) continue;
+      if (typing && selection.empty && selection.from >= w.from && selection.from <= w.to) continue;
       decos.push(Decoration.inline(w.from, w.to, { class: 'spell-error' }));
     }
     return DecorationSet.create(doc, decos);
@@ -110,7 +126,13 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
           return; // dictionary unavailable: leave the document unmarked, retry on the next edit
         }
       }
-      if (supported) decos = build(view);
+      if (supported) {
+        decos = build(view);
+        if (!firstFlagged && decos.find().length > 0) {
+          firstFlagged = true;
+          opts.onFirstFlag?.();
+        }
+      }
     }
     if (!destroyed) view.dispatch(view.state.tr.setMeta(spellKey, { decos }).setMeta('addToHistory', false));
   }
@@ -133,9 +155,6 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
     props: {
       decorations: (state) => spellKey.getState(state)?.decos ?? DecorationSet.empty,
       handleDOMEvents: {
-        // The word under the cursor is only flagged while the editor is unfocused.
-        focus(view) { schedule(view, 100); return false; },
-        blur(view) { schedule(view, 100); return false; },
         contextmenu(view, event) {
           const e = event as MouseEvent;
           const hit = view.posAtCoords({ left: e.clientX, top: e.clientY });
@@ -143,17 +162,31 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
           const d = spellKey.getState(view.state)?.decos.find(hit.pos, hit.pos)[0];
           if (!d) return false;
           e.preventDefault();
-          opts.onMenu({ from: d.from, to: d.to, word: view.state.doc.textBetween(d.from, d.to), x: e.clientX, y: e.clientY });
+          opts.onMenu({ from: d.from, to: d.to, word: view.state.doc.textBetween(d.from, d.to), x: e.clientX, y: e.clientY, source: 'contextmenu' });
           return true;
         }
       },
+      handleClick(view, pos, event) {
+        if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || !view.state.selection.empty) return false;
+        // Strictly inside the word: a click at either edge (or after a line-ending word) just places the caret.
+        const d = spellKey.getState(view.state)?.decos.find(pos, pos).find((x) => x.from < pos && pos < x.to);
+        if (d) {
+          const c = view.coordsAtPos(d.from);
+          opts.onMenu({ from: d.from, to: d.to, word: view.state.doc.textBetween(d.from, d.to), x: c.left, y: c.bottom, source: 'click' });
+        }
+        return false; // let the caret land in the word
+      },
       handleKeyDown(view, event) {
+        if (opts.clickMenu?.()) {
+          if (event.key === 'ArrowDown') { event.preventDefault(); opts.onFocusMenu?.(); return true; }
+          if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) opts.onDismiss?.();
+        }
         if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === '.') {
           const w = wordAtCursor(view);
           if (!w) return false;
           event.preventDefault();
           const c = view.coordsAtPos(w.from);
-          opts.onMenu({ ...w, x: c.left, y: c.bottom });
+          opts.onMenu({ ...w, x: c.left, y: c.bottom, source: 'keyboard' });
           return true;
         }
         return false;
@@ -163,11 +196,20 @@ export function createSpellPlugin(opts: SpellOptions): { plugin: Plugin; api: Sp
       schedule(view, 50);
       return {
         update(v, prev) {
-          if (prev.doc !== v.state.doc || !prev.selection.eq(v.state.selection)) schedule(v);
+          const cm = opts.clickMenu?.();
+          if (cm && (prev.doc !== v.state.doc || v.state.selection.from < cm.from || v.state.selection.from > cm.to || !v.state.selection.empty)) opts.onDismiss?.();
+          if (prev.doc !== v.state.doc) {
+            lastEdit = Date.now();
+            clearTimeout(pauseTimer);
+            // Once typing pauses, re-run so the word under the caret gets flagged (cache hits make it cheap).
+            pauseTimer = setTimeout(() => void run(v), TYPING_PAUSE_MS + 50);
+            schedule(v);
+          } else if (!prev.selection.eq(v.state.selection)) schedule(v);
         },
         destroy() {
           destroyed = true;
           clearTimeout(timer);
+          clearTimeout(pauseTimer);
         }
       };
     }

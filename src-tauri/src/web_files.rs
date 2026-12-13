@@ -196,6 +196,41 @@ mod tests {
     }
 
     #[test]
+    fn replace_in_chapters_dispatches_with_camel_case_args_and_snake_case_edits() {
+        let c = ctx();
+        let (_, book) = ids(&c);
+        let ch = add_chapter(&c, &book, "R", "old words");
+        let cur = dispatch(&c, "get_chapter_cmd", &json!({ "id": ch })).unwrap();
+        let doc = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "new words here" }] }] });
+        let r = dispatch(&c, "replace_in_chapters_cmd", &json!({ "bookId": book, "edits": [
+            { "chapter_id": ch, "content": doc.to_string(), "expected_updated_at": cur["updated_at"] } ] })).unwrap();
+        assert_eq!(r[0]["chapter_id"], json!(ch));
+        assert_eq!(r[0]["word_count"], 3);
+        let stale = dispatch(&c, "replace_in_chapters_cmd", &json!({ "bookId": book, "edits": [
+            { "chapter_id": ch, "content": doc.to_string(), "expected_updated_at": "nope" } ] }));
+        assert!(stale.is_err());
+    }
+
+    #[test]
+    fn entry_order_commands_dispatch_with_camel_case_args() {
+        let c = ctx();
+        let (world, _) = ids(&c);
+        let mut made = vec![];
+        for n in ["Cara", "Abe", "Bea"] {
+            let e = dispatch(&c, "create_entry_cmd", &json!({ "worldId": world, "entryType": "character", "name": n })).unwrap();
+            made.push(e["id"].as_str().unwrap().to_string());
+        }
+        let r = dispatch(&c, "reorder_entries_cmd", &json!({ "worldId": world, "entryType": "character", "orderedIds": made })).unwrap();
+        let names: Vec<&str> = r.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Cara", "Abe", "Bea"]);
+        assert_eq!(r[0]["sort_order"], 1);
+        let r = dispatch(&c, "clear_entry_order_cmd", &json!({ "worldId": world, "entryType": "character" })).unwrap();
+        let names: Vec<&str> = r.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Abe", "Bea", "Cara"]);
+        assert!(r[0]["sort_order"].is_null());
+    }
+
+    #[test]
     fn images_are_stored_in_the_database_displayed_exported_and_deleted() {
         let c = ctx();
         let (world, book) = ids(&c);

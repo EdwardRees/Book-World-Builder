@@ -169,6 +169,7 @@ pub struct GraphNode {
     #[serde(rename = "type")]
     pub entry_type: String,
     pub degree: i64,
+    pub profile_asset_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -558,9 +559,12 @@ pub fn get_graph(conn: &Connection, world_id: &str, as_of_chapter_id: Option<&st
     }
     let mut nodes = Vec::new();
     for (id, d) in degree {
-        let (name, ty): (String, String) =
-            conn.query_row("SELECT name, type FROM entries WHERE id=?1", [&id], |x| Ok((x.get(0)?, x.get(1)?)))?;
-        nodes.push(GraphNode { id, name, entry_type: ty, degree: d });
+        let (name, ty, profile_asset_id): (String, String, Option<String>) = conn.query_row(
+            "SELECT name, type, profile_asset_id FROM entries WHERE id=?1",
+            [&id],
+            |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)),
+        )?;
+        nodes.push(GraphNode { id, name, entry_type: ty, degree: d, profile_asset_id });
     }
     nodes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
     Ok(Graph { nodes, edges })
@@ -761,6 +765,25 @@ mod tests {
         assert_eq!(names(Some(1)), ["Mira"]);
         assert_eq!(names(Some(2)), ["Tam"]);
         assert!(list_group_members(&f.conn, &guild, Some("nope")).is_err());
+    }
+
+    #[test]
+    fn graph_nodes_carry_profile_asset_id() {
+        let f = fx();
+        let (mira, tam) = (entry(&f, "character", "Mira"), entry(&f, "character", "Tam"));
+        rel(&f, &mira, &tam, None, None).unwrap();
+        f.conn
+            .execute(
+                "INSERT INTO assets (id, world_id, rel_path, file_name, mime_type, byte_size, sha256, width, height, alt_text, created_at)
+                 VALUES ('pic1', ?1, 'assets/pic1.png', 'pic.png', 'image/png', 1, 'pic1', 10, 10, '', 't')",
+                [&f.world],
+            )
+            .unwrap();
+        f.conn.execute("UPDATE entries SET profile_asset_id='pic1' WHERE id=?1", [&mira]).unwrap();
+        let g = get_graph(&f.conn, &f.world, None).unwrap();
+        let by = |n: &str| g.nodes.iter().find(|x| x.name == n).unwrap().profile_asset_id.clone();
+        assert_eq!(by("Mira"), Some("pic1".to_string()));
+        assert_eq!(by("Tam"), None);
     }
 
     #[test]

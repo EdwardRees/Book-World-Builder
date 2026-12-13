@@ -37,7 +37,7 @@
           ondragleave={() => (overId = null)}
           ondrop={() => drop(c.id)}
           ondragend={() => (dragId = overId = null)}>
-        <button data-ch={c.id} onclick={() => manuscript.open(c.id)} onkeydown={(e) => key(e, c.id)}
+        <button data-ch={c.id} onclick={() => manuscript.open(c.id)} onkeydown={(e) => key(e, c.id)} disabled={manuscript.replacing}
                 aria-current={manuscript.current?.id === c.id ? 'true' : undefined}
                 aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
           <span class="t">{chapterLabel(c)}</span>

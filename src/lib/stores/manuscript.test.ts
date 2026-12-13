@@ -188,3 +188,85 @@ describe('commitBreakdown', () => {
   });
 });
 
+describe('reloadAfterReplace', () => {
+  it('relists chapters and re-shows the current chapter, bumping version', async () => {
+    await manuscript.init();
+    const v = manuscript.version;
+    api.listChapters.mockImplementation(async (b: string) => chaptersOf[b].map((id) => ({ ...sum(id), word_count: 42 })));
+    api.getChapter.mockImplementation(async (id: string) => ({ ...chapter(id, bookOf(id)), content: '{"fresh":1}' }));
+    await manuscript.reloadAfterReplace();
+    expect(manuscript.version).toBe(v + 1);
+    expect(manuscript.chapters.map((c) => c.word_count)).toEqual([42, 42]);
+    expect(manuscript.current?.content).toBe('{"fresh":1}');
+  });
+  it('discards a stale pending autosave instead of writing it over the replaced text', async () => {
+    vi.useFakeTimers();
+    try {
+      await manuscript.init();
+      manuscript.queueSave('c1', '{"stale":1}');
+      expect(manuscript.saveState).toBe('dirty');
+      await manuscript.reloadAfterReplace();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(api.saveChapterContent).not.toHaveBeenCalled();
+      expect(manuscript.saveState).toBe('saved');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('open refuses to switch chapters while a replace is running', async () => {
+    await manuscript.init();
+    manuscript.replacing = true;
+    try {
+      api.getChapter.mockClear();
+      await manuscript.open('c2');
+      expect(api.getChapter).not.toHaveBeenCalled();
+      expect(manuscript.current?.id).toBe('c1');
+    } finally {
+      manuscript.replacing = false;
+    }
+    await manuscript.open('c2');
+    expect(manuscript.current?.id).toBe('c2');
+  });
+  it('switchBook and deleteBook refuse while a replace is running', async () => {
+    await manuscript.init();
+    manuscript.replacing = true;
+    try {
+      api.setActiveBook.mockClear();
+      api.deleteBook.mockClear();
+      await manuscript.switchBook('b2');
+      expect(api.setActiveBook).not.toHaveBeenCalled();
+      expect(manuscript.book?.book_id).toBe('b1');
+      expect(manuscript.error).toMatch(/replace is still running/i);
+      await expect(manuscript.deleteBook('b1')).rejects.toThrow(/replace is still running/i);
+      expect(api.deleteBook).not.toHaveBeenCalled();
+    } finally {
+      manuscript.replacing = false;
+    }
+    manuscript.error = null;
+    await manuscript.switchBook('b2');
+    expect(manuscript.book?.book_id).toBe('b2');
+  });
+  it('refreshes the book totals, and a failure there does not fail the reload', async () => {
+    await manuscript.init();
+    books = [{ ...summary(1), word_count: 99 }, summary(2), summary(3)];
+    api.listBooks.mockClear();
+    await manuscript.reloadAfterReplace();
+    expect(api.listBooks).toHaveBeenCalledOnce();
+    expect(manuscript.books[0].word_count).toBe(99);
+    api.listBooks.mockRejectedValueOnce(new Error('offline'));
+    await expect(manuscript.reloadAfterReplace()).resolves.toBeUndefined();
+    expect(manuscript.current?.id).toBe('c1');
+  });
+  it('falls back to the first chapter when the current one vanished', async () => {
+    await manuscript.init();
+    await manuscript.open('c2');
+    chaptersOf.b1 = ['c1'];
+    api.getChapter.mockImplementation(async (id: string) => {
+      if (id === 'c2') throw new Error('gone');
+      return chapter(id, bookOf(id));
+    });
+    await manuscript.reloadAfterReplace();
+    expect(manuscript.current?.id).toBe('c1');
+    expect(manuscript.chapters.map((c) => c.id)).toEqual(['c1']);
+  });
+});

@@ -2,6 +2,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { data } from '$lib/data';
+  import { assetUrl } from '$lib/assets';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import PanZoomCanvas from '$lib/components/PanZoomCanvas.svelte';
   import {
@@ -48,6 +49,18 @@
   const focusEdges = $derived(focus ? graph.edges.filter((e) => focus.edges.has(e.id)) : []);
   $effect(() => { if (focusId !== null && !focus) { focusId = null; announce = 'Focus cleared'; } });
 
+  // Portrait display URLs, fetched once per asset id and kept across filter/slider changes. A failure just leaves the plain shape.
+  let portraits = $state<Record<string, string>>({});
+  const requested = new Set<string>();
+  $effect(() => {
+    for (const n of raw.nodes) {
+      const a = n.profile_asset_id;
+      if (!a || requested.has(a)) continue;
+      requested.add(a);
+      assetUrl(a).then((u) => { portraits[a] = u; }, () => {});
+    }
+  });
+
   // ---- data ----
   $effect(() => {
     if (!worldId) return;
@@ -66,11 +79,17 @@
   let pins = $state.raw(new Map<string, Pos>());
   let pinsLoaded = $state(false);
   let pinsWorld: string | null = null;
+  // Memory-only undo for "Release pins". Anything else that changes the saved layout bumps the epoch and drops it.
+  let undoRelease = $state<{ world: string; pins: Map<string, Pos> } | null>(null);
+  let layoutEpoch = 0;
+  let releaseBtn: HTMLButtonElement | undefined = $state();
+  let undoBtn: HTMLButtonElement | undefined = $state();
   $effect(() => {
     const w = worldId;
     if (!w) return;
     let live = true;
     pinsLoaded = false;
+    layoutEpoch++; undoRelease = null; // a different world's layout: nothing to undo
     data.listViewLayout(w, 'graph').then(
       (rows) => { if (live) { pins = positionMap(rows); pinsWorld = w; pinsLoaded = true; } },
       // positions that cannot be read just mean the automatic layout
@@ -163,6 +182,7 @@
   function pinNode(id: string, x: number, y: number) {
     const n = nodeAt(id);
     if (!n) return;
+    layoutEpoch++; undoRelease = null;
     n.x = x; n.y = y; n.fx = x; n.fy = y; // fx/fy: the simulation leaves it where it was dropped
     pins = new Map(pins).set(id, { x, y });
     simNodes = [...simNodes];
@@ -219,16 +239,58 @@
   async function releasePins() {
     const count = pins.size;
     if (!count || !pinsWorld) return;
+    const world = pinsWorld, old = pins, epoch = ++layoutEpoch;
+    undoRelease = null;
     saver.cancel();
     pins = new Map();
     buildLayout(graph, true); // the automatic layout again
     try {
-      await data.resetViewLayout(pinsWorld, 'graph');
+      await data.resetViewLayout(world, 'graph');
       error = null;
       announce = `Released ${count} pinned ${count === 1 ? 'entry' : 'entries'}. Automatic layout restored.`;
+      // Only when the rows really were cleared, and nothing else has touched the layout meanwhile.
+      if (epoch === layoutEpoch && pinsWorld === world) {
+        undoRelease = { world, pins: old };
+        announce += ' Press Undo release or Ctrl+Z to restore them.';
+        await tick();
+        // the Release button is disabled now; keep keyboard focus on something live
+        if (undoBtn && (document.activeElement === releaseBtn || document.activeElement === document.body)) undoBtn.focus();
+      }
     } catch (e) {
       error = `The saved positions could not be cleared: ${e}`;
     }
+  }
+
+  async function undoReleasePins() {
+    const u = undoRelease;
+    if (!u || u.world !== pinsWorld) return;
+    layoutEpoch++; undoRelease = null;
+    pins = new Map(u.pins);
+    buildLayout(graph, false); // pinned entries go back where they were; the rest stay put
+    const count = u.pins.size;
+    announce = `Restored ${count} pinned ${count === 1 ? 'entry' : 'entries'}`;
+    const ae = document.activeElement;
+    const lostFocus = !ae || ae === document.body || ae === undoBtn;
+    await tick();
+    if (lostFocus) releaseBtn?.focus(); // the Undo button has just gone
+    // Saved directly, in batches the backend accepts: the shared saver gives up on an oversized batch.
+    saver.cancel();
+    const positions = [...u.pins].map(([node_key, p]) => ({ node_key, x: p.x, y: p.y }));
+    try {
+      for (let i = 0; i < positions.length; i += 500) await data.saveViewLayout(u.world, 'graph', positions.slice(i, i + 500));
+    } catch (e) {
+      error = `The restored positions could not be saved: ${e}`;
+    }
+  }
+
+  const NON_TEXT_INPUT = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image']);
+  function onWindowKey(ev: KeyboardEvent) {
+    if (!undoRelease || ev.defaultPrevented || ev.altKey || ev.shiftKey || !(ev.ctrlKey || ev.metaKey) || (ev.code !== 'KeyZ' && ev.key.toLowerCase() !== 'z')) return;
+    const t = ev.target;
+    if (t instanceof HTMLElement && (t.isContentEditable || t.tagName === 'TEXTAREA' ||
+        (t instanceof HTMLInputElement && !NON_TEXT_INPUT.has(t.type)))) return;
+    ev.preventDefault();
+    void undoReleasePins();
   }
 
   // The whole graph on first show, and on the Fit button.
@@ -241,6 +303,8 @@
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const rowSpan = (s: string | null, e: string | null) => spanText(s, e, chapterById, multiBook);
 </script>
+
+<svelte:window onkeydown={onWindowKey} />
 
 <main>
   <h2>Connections</h2>
@@ -311,7 +375,10 @@
     <PanZoomCanvas bind:this={canvas} bind:view={stage} fit={fitGraph} onbackground={() => { if (focusId !== null) setFocus(null); }}
                    label="Connection graph. Tab moves between entries; arrow keys move the focused entry, Shift for larger steps; Space or click focuses an entry and shows its connections; Enter or double-click opens it. With the canvas focused, arrow keys pan and plus, minus and 0 zoom. The List view has the same information as a table.">
       {#snippet actions()}
-        <button type="button" onclick={releasePins} disabled={pins.size === 0}>Release pins{pins.size ? ` (${pins.size})` : ''}</button>
+        <button type="button" bind:this={releaseBtn} onclick={releasePins} disabled={pins.size === 0}>Release pins{pins.size ? ` (${pins.size})` : ''}</button>
+        {#if undoRelease}
+          <button type="button" bind:this={undoBtn} onclick={undoReleasePins} aria-label="Undo release">Undo</button>
+        {/if}
       {/snippet}
       <defs>
         <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
@@ -346,6 +413,13 @@
              onfocus={() => { kbdId = n.id; focused(n.id); }} onkeydown={(ev) => nodeKey(ev, n.id)}>
             <path d={shapePath(NODE_SHAPE[n.type], r)} class="shape" class:open={NODE_SHAPE[n.type] === 'ring'}
                   style="--c: var({NODE_COLOR_VAR[n.type]})" />
+            {#if n.profile_asset_id && portraits[n.profile_asset_id]}
+              {@const ext = r * 1.2}
+              <clipPath id="clip-{n.id}"><path d={shapePath(NODE_SHAPE[n.type], r)} /></clipPath>
+              <image href={portraits[n.profile_asset_id]} x={-ext} y={-ext} width={ext * 2} height={ext * 2}
+                     preserveAspectRatio="xMidYMid slice" clip-path="url(#clip-{n.id})" pointer-events="none" aria-hidden="true" />
+              <path d={shapePath(NODE_SHAPE[n.type], r)} class="shape outline" class:open={NODE_SHAPE[n.type] === 'ring'} style="--c: var({NODE_COLOR_VAR[n.type]})" />
+            {/if}
             {#if pinned}<circle class="pin" cx={r * 0.75} cy={-r * 0.75} r="4" aria-hidden="true" />{/if}
             <text y={r + 14} text-anchor="middle" class="nlabel">{n.name}</text>
           </g>
@@ -403,7 +477,9 @@
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0; margin: 0.5rem 0; font-size: 0.85rem; }
   .legend li { display: flex; align-items: center; gap: 0.3rem; }
   .shape { fill: color-mix(in srgb, var(--c) 30%, var(--bg)); stroke: var(--c); stroke-width: 2.5; }
+  .shape.outline { fill: none; pointer-events: none; }
   .shape.open { fill: var(--bg); stroke-dasharray: 3 2; }
+  .shape.outline.open { fill: none; }
   .pin { fill: var(--fg); stroke: var(--surface); stroke-width: 1.5; pointer-events: none; }
   .node { cursor: grab; }
   .node:focus-visible { outline: none; }

@@ -2,6 +2,9 @@ import { data } from '$lib/data';
 import { mergePatch } from '$lib/breakdown';
 import type { BookInfo, BookSummary, BookUpdate, BreakdownUpdate, Chapter, ChapterKind, ChapterMeta, ChapterSummary } from '$lib/types';
 
+/** Shown when a book is switched or deleted while a whole-book Find and Replace is writing. */
+const REPLACE_RUNNING = 'A replace is still running. Try again when it has finished.';
+
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'error';
 
 class Manuscript {
@@ -16,6 +19,8 @@ class Manuscript {
   /** Bumped when a breakdown save is rejected, so the panel can resync its inputs. */
   breakdownRejected = $state(0);
   saveState = $state<SaveState>('saved');
+  /** True while a whole-book replace is writing and reloading: opening another chapter then would race the reload, so `open` refuses. */
+  replacing = $state(false);
   error = $state<string | null>(null);
 
   totalWords = $derived(this.chapters.reduce((n, c) => n + c.word_count, 0));
@@ -68,6 +73,10 @@ class Manuscript {
   /** Switches the active book (remembered across launches). Unsaved text is saved first. */
   async switchBook(bookId: string) {
     if (this.book?.book_id === bookId) return;
+    if (this.replacing) {
+      this.error = REPLACE_RUNNING;
+      return;
+    }
     await this.flush();
     this.error = null;
     try {
@@ -104,6 +113,7 @@ class Manuscript {
 
   /** Deletes a book. When it was the active one the neighbour the backend chose is loaded. */
   async deleteBook(bookId: string) {
+    if (this.replacing) throw new Error(REPLACE_RUNNING);
     await this.flush();
     const wasActive = this.book?.book_id === bookId;
     const report = await data.deleteBook(bookId, true);
@@ -117,6 +127,7 @@ class Manuscript {
    * timeline, search...) makes that book the active one first, so the outline and the editor agree.
    */
   async open(id: string) {
+    if (this.replacing) return;
     await this.flush();
     const ch = await data.getChapter(id);
     if (this.book && ch.book_id && ch.book_id !== this.book.book_id) {
@@ -257,6 +268,31 @@ class Manuscript {
     if (this.current?.id === id) {
       if (this.chapters.length) await this.open(this.chapters[0].id);
       else this.current = null;
+    }
+  }
+
+  /** After a whole-book replace changed chapters in the database: relists them and re-opens the current one so the editor remounts with the new text. */
+  async reloadAfterReplace() {
+    if (!this.book || !this.current) return;
+    // anything still queued is the editor's old text; saving it now would overwrite the replaced chapter
+    if (this.#timer) clearTimeout(this.#timer);
+    this.#timer = null;
+    this.#pending = null;
+    const id = this.current.id;
+    this.chapters = await data.listChapters(this.book.book_id);
+    let fresh: Chapter | null = null;
+    try {
+      fresh = await data.getChapter(id);
+    } catch {
+      if (this.chapters.length) fresh = await data.getChapter(this.chapters[0].id);
+    }
+    if (fresh) await this.#show(fresh);
+    else this.current = null;
+    // the book's word count changed too; a failure here must not make the reload look failed
+    try {
+      await this.refreshBooks();
+    } catch {
+      // the totals catch up on the next refresh
     }
   }
 

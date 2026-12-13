@@ -22,6 +22,8 @@ class Settings {
   chaptersPov = $state<PovFilter>('all');
   /** Home page: the bookshelf or the manage list. */
   homeView = $state<HomeView>('shelf');
+  /** The one-time "click an underlined word" hint has been shown. */
+  spellHintSeen = $state(false);
   loaded = $state(false);
 
   async load() {
@@ -30,6 +32,7 @@ class Settings {
       this.lastPages = parseLastPages(all[LAST_PAGES_SETTING]);
       this.tabIndent = all.tab_indent !== 'false';
       this.spellcheck = all.spellcheck !== 'false';
+      this.spellHintSeen = all.spell_hint_seen === 'true';
       this.navCollapsed = all.nav_collapsed === 'true';
       this.readMode = parseReadMode(all.read_mode);
       this.chaptersLayout = parseLayout(all.chapters_layout);
@@ -83,6 +86,11 @@ class Settings {
     if (next === this.lastPages) return;
     this.lastPages = next;
     try { await data.setSetting(LAST_PAGES_SETTING, JSON.stringify(next)); } catch { /* keep the in-memory value */ }
+  }
+
+  async markSpellHintSeen() {
+    this.spellHintSeen = true;
+    try { await data.setSetting('spell_hint_seen', 'true'); } catch { /* keep the in-memory value */ }
   }
 
   async setSpellcheck(v: boolean) {

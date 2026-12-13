@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { page } from '$app/state';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import EntryDetail from '$lib/components/EntryDetail.svelte';
   import AmbiguousReview from '$lib/components/AmbiguousReview.svelte';
-  import { ENTRY_TYPES, groupEntries } from '$lib/world';
+  import { ENTRY_TYPES, canReorder, dropInList, groupEntries, moveInList } from '$lib/world';
   import { allTemplates, templateFor, templatesForType } from '$lib/templates';
   import type { AmbiguousReviewItem, EntrySummary, EntryType, TemplateRecord } from '$lib/types';
 
@@ -25,6 +25,100 @@
   let custom = $state<TemplateRecord[]>([]);
 
   const groups = $derived(groupEntries(entries, filter, search));
+  const reorderOk = $derived(canReorder(filter, search));
+  const showFilterNote = $derived(!reorderOk && groups.some((g) => g.entries.length > 1));
+
+  let dragId = $state<string | null>(null);
+  let dragType = $state<EntryType | null>(null);
+  let overId = $state<string | null>(null);
+  let announcement = $state('');
+  let announceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function announce(text: string) {
+    announcement = '';
+    clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => (announcement = text), 50);
+  }
+
+  let busy = false;
+
+  function failure(err: unknown): string {
+    const msg = String(err);
+    return msg.includes('reorder list must contain every entry') ? 'The list changed. It has been refreshed — try again.' : msg;
+  }
+
+  /** Replaces one type's entries with the returned ones, keeping any the backend did not return. */
+  function mergeType(type: EntryType, updated: EntrySummary[]) {
+    const returned = new Set(updated.map((e) => e.id));
+    entries = [...entries.filter((e) => e.type !== type || !returned.has(e.id)), ...updated];
+  }
+
+  /** Saves a new order for one type; the backend returns that type's entries, which replace the old ones. */
+  async function applyOrder(type: EntryType, ids: string[], movedId?: string) {
+    const wid = worldId;
+    if (!wid || busy) return;
+    busy = true;
+    try {
+      const updated = await data.reorderEntries(wid, type, ids);
+      if (worldId !== wid) return;
+      error = null;
+      mergeType(type, updated);
+      if (movedId) {
+        const moved = updated.find((e) => e.id === movedId);
+        const pos = updated.findIndex((e) => e.id === movedId) + 1;
+        if (moved) announce(`${moved.name} moved to position ${pos} of ${updated.length}`);
+        await refocus(movedId);
+      }
+    } catch (err) {
+      error = failure(err);
+      await refresh();
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function refocus(id: string) {
+    await tick();
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-entry="${id}"]`)?.focus());
+  }
+
+  function key(e: KeyboardEvent, g: { type: EntryType; entries: EntrySummary[] }, id: string) {
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault();
+    if (!reorderOk) return;
+    const next = moveInList(g.entries.map((x) => x.id), id, e.key === 'ArrowUp' ? -1 : 1);
+    if (next) void applyOrder(g.type, next, id);
+  }
+
+  function drop(g: { type: EntryType; entries: EntrySummary[] }, targetId: string) {
+    const from = dragId;
+    const same = dragType === g.type;
+    dragId = dragType = overId = null;
+    if (!reorderOk || !from || !same) return;
+    const next = dropInList(g.entries.map((x) => x.id), from, targetId);
+    if (next) void applyOrder(g.type, next);
+  }
+
+  async function sortAlpha(type: EntryType, label: string) {
+    const wid = worldId;
+    if (!wid || busy || !reorderOk) return;
+    busy = true;
+    try {
+      const updated = await data.clearEntryOrder(wid, type);
+      if (worldId !== wid) return;
+      error = null;
+      mergeType(type, updated);
+      announce(`${label} sorted A to Z`);
+      await tick();
+      requestAnimationFrame(() => document.getElementById(`g-${type}`)?.focus());
+    } catch (err) {
+      error = failure(err);
+      await refresh();
+    } finally {
+      busy = false;
+    }
+  }
+
   const worldId = $derived(manuscript.book?.world_id ?? null);
   const newOptions = $derived(templatesForType(newType, custom));
 
@@ -126,11 +220,26 @@
 
   {#each groups as g (g.type)}
     <section aria-labelledby="g-{g.type}">
-      <h3 id="g-{g.type}">{g.label}</h3>
+      <div class="ghead">
+        <h3 id="g-{g.type}" tabindex="-1">{g.label}</h3>
+        {#if g.entries.some((e) => e.sort_order != null)}
+          <button type="button" class="sort" aria-label="Sort {g.label} A to Z" disabled={!reorderOk} onclick={() => sortAlpha(g.type, g.label)}>Sort A–Z</button>
+        {/if}
+      </div>
       <ul>
         {#each g.entries as e (e.id)}
-          <li>
-            <button type="button" class:active={selectedId === e.id && view === 'entries'}
+          <li class:over={overId === e.id} draggable={reorderOk}
+              ondragstart={(ev) => {
+                if (!reorderOk) return;
+                dragId = e.id; dragType = g.type;
+                if (ev.dataTransfer) { ev.dataTransfer.setData('text/plain', e.id); ev.dataTransfer.effectAllowed = 'move'; }
+              }}
+              ondragover={(ev) => { if (reorderOk && dragId && dragType === g.type) { ev.preventDefault(); overId = e.id; } }}
+              ondragleave={() => (overId = null)}
+              ondrop={(ev) => { ev.preventDefault(); drop(g, e.id); }}
+              ondragend={() => (dragId = dragType = overId = null)}>
+            <button type="button" data-entry={e.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                    onkeydown={(ev) => key(ev, g, e.id)} class:active={selectedId === e.id && view === 'entries'}
                     aria-current={selectedId === e.id && view === 'entries' ? 'true' : undefined}
                     onclick={() => select(e.id)}>
               {e.name}
@@ -143,6 +252,12 @@
   {:else}
     <p class="empty">{entries.length ? 'No entries match.' : 'No entries yet. Create one with “New entry”.'}</p>
   {/each}
+  {#if showFilterNote}
+    <p class="tip">Clear the filter and search to reorder.</p>
+  {:else if groups.some((g) => g.entries.length > 1)}
+    <p class="tip">Drag to reorder, or focus an entry and press Alt+↑ / Alt+↓.</p>
+  {/if}
+  <div class="sr-only" role="status" aria-live="polite">{announcement}</div>
 </aside>
 
 <main>
@@ -163,6 +278,7 @@
   main { flex: 1; min-width: 0; overflow: auto; }
   .head { display: flex; justify-content: space-between; align-items: center; }
   h2 { margin: 0; font-size: 1rem; }
+  h3:focus { outline: none; }
   h3 { margin: 0.5rem 0 0.2rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
   input, select { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.4rem; color: var(--fg); }
@@ -175,6 +291,11 @@
   li button:hover { background: var(--hover); }
   li button.active { background: var(--accent-soft); border-color: var(--accent); }
   .flag { color: var(--accent); margin-left: 0.3rem; }
+  .ghead { display: flex; justify-content: space-between; align-items: center; }
+  .sort { font-size: 0.75rem; padding: 0.1rem 0.5rem; }
+  li.over { box-shadow: 0 -2px 0 var(--accent); }
+  .tip { font-size: 0.7rem; color: var(--muted); margin: 0; }
+  .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .tpl-link { font-size: 0.85rem; color: var(--accent); }
   .empty { color: var(--muted); font-size: 0.9rem; }
   .pad { padding: 1.5rem; }
