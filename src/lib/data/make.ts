@@ -214,8 +214,8 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     updatePartnership: (id, update) => invoke('update_partnership_cmd', { id, update }),
     deletePartnership: (id) => invoke('delete_partnership_cmd', { id }),
     listEntryPartnerships: (entryId) => invoke('list_entry_partnerships_cmd', { entryId }),
-    getFamilyGraph: (entryId, ancestors, descendants, includeSpouseFamilies, asOfChapterId = null) =>
-      invoke('get_family_graph_cmd', { entryId, ancestors, descendants, includeSpouseFamilies, asOfChapterId }),
+    getFamilyGraph: (entryId, ancestors, descendants, includeSpouseFamilies, wholeFamily = false, asOfChapterId = null) =>
+      invoke('get_family_graph_cmd', { entryId, ancestors, descendants, includeSpouseFamilies, wholeFamily, asOfChapterId }),
     characterRelatives: (entryId) => invoke('character_relatives_cmd', { entryId }),
     exportFamilyImage: (destPath, format, data) =>
       isWebSave(destPath) ? writeWeb('export_family_image_cmd', { format, data }, destPath) : invoke('export_family_image_cmd', { destPath, format, data }),

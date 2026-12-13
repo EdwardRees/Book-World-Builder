@@ -745,9 +745,12 @@ pub fn get_family_graph_cmd(
     ancestors: u8,
     descendants: u8,
     include_spouse_families: bool,
+    whole_family: Option<bool>,
     as_of_chapter_id: Option<String>,
 ) -> DbResult<FamilyGraph> {
-    db.with(|c| family::get_family_graph(c, &entry_id, ancestors, descendants, include_spouse_families, as_of_chapter_id.as_deref()))
+    db.with(|c| {
+        family::get_family_graph(c, &entry_id, ancestors, descendants, include_spouse_families, whole_family.unwrap_or(false), as_of_chapter_id.as_deref())
+    })
 }
 
 pub fn character_relatives_cmd(db: State<Db>, entry_id: String) -> DbResult<CharacterRelatives> {

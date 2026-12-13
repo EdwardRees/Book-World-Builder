@@ -319,7 +319,8 @@ export interface DataAdapter {
    * chapter (null = whole story). Partners are always included; spouses' own families only on request.
    */
   getFamilyGraph(
-    entryId: string, ancestors: number, descendants: number, includeSpouseFamilies: boolean, asOfChapterId?: string | null
+    entryId: string, ancestors: number, descendants: number, includeSpouseFamilies: boolean, wholeFamily?: boolean,
+    asOfChapterId?: string | null
   ): Promise<FamilyGraph>;
   /** Computed relatives (siblings, half-siblings, grandparents, cousins, in-laws...) for the infobox. */
   characterRelatives(entryId: string): Promise<CharacterRelatives>;

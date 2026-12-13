@@ -108,7 +108,7 @@
     if (!id) { graph = null; return; }
     let live = true;
     loading = true;
-    data.getFamilyGraph(id, clampGen(up), clampGen(down), sp, at).then(
+    data.getFamilyGraph(id, clampGen(up), clampGen(down), sp, false, at).then(
       (g) => { if (live) { graph = g; error = null; } },
       (e) => { if (live) { error = String(e); graph = null; } }
     ).finally(() => { if (live) loading = false; });
