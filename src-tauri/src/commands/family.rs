@@ -563,11 +563,20 @@ impl FamilyData {
         self.walk(id, generations, |x| self.child_ids(x))
     }
 
+    /// Like `descendants`, but allowing up to twice `MAX_GENERATIONS` (an ancestor's whole line); still cycle-safe.
+    fn descendants_deep(&self, id: &str, generations: u8) -> Vec<(String, u8)> {
+        self.walk_to(id, generations, 2 * MAX_GENERATIONS, |x| self.child_ids(x))
+    }
+
     fn walk(&self, start: &str, generations: u8, next: impl Fn(&str) -> Ids) -> Vec<(String, u8)> {
+        self.walk_to(start, generations, MAX_GENERATIONS, next)
+    }
+
+    fn walk_to(&self, start: &str, generations: u8, cap: u8, next: impl Fn(&str) -> Ids) -> Vec<(String, u8)> {
         let mut seen: Ids = [start.to_string()].into();
         let mut level: Vec<String> = vec![start.to_string()];
         let mut out = Vec::new();
-        for depth in 1..=generations.min(MAX_GENERATIONS) {
+        for depth in 1..=generations.min(cap) {
             let mut upcoming = Vec::new();
             for x in &level {
                 for n in next(x) {
@@ -665,8 +674,10 @@ fn load_node(conn: &Connection, id: &str) -> DbResult<FamilyNode> {
 /// The most people a whole-family tree shows; a bigger family is cut to the nearest.
 pub const MAX_TREE_PEOPLE: usize = 150;
 
-/// Keeps the focus, then the people nearest to them (by steps up, then steps down, then name), each with their
-/// partners and any co-parents who are not blood relatives of their own. Couples may take it a little over the cap.
+/// Keeps the focus, then the people nearest to them (by total steps up and down, ties favouring descendants over
+/// ancestors' lines, then lowercase name, then id), each with their partners and any co-parents who are not
+/// blood relatives of their own. People with no rank (a spouse's own family) come only through those, so no card
+/// floats unconnected. Couples may take it a little over the cap.
 fn nearest_people(conn: &Connection, data: &FamilyData, shown: &Ids, rank: &HashMap<String, (u8, u8)>, focus: &str) -> DbResult<Ids> {
     let far = (u8::MAX, u8::MAX);
     let mut order: Vec<((u8, u8), String, &String)> = Vec::with_capacity(shown.len());
@@ -695,6 +706,9 @@ fn nearest_people(conn: &Connection, data: &FamilyData, shown: &Ids, rank: &Hash
         if kept.len() >= MAX_TREE_PEOPLE {
             break;
         }
+        if !rank.contains_key(id) {
+            continue;
+        }
         keep(&mut kept, id);
     }
     Ok(kept)
@@ -717,7 +731,7 @@ pub fn get_family_graph(
     let (up, down) = (ancestors.min(MAX_GENERATIONS), descendants.min(MAX_GENERATIONS));
 
     let mut shown: Ids = [entry_id.to_string()].into();
-    // Closeness to the focus, (steps up to the common ancestor, steps down from it); only used to cut a whole family.
+    // Distance from the focus as (steps up + steps down, steps up); only used to cut a whole family.
     let mut rank: HashMap<String, (u8, u8)> = HashMap::from([(entry_id.to_string(), (0, 0))]);
     let mut descendant_set = Ids::new();
     if whole_family {
@@ -725,12 +739,13 @@ pub fn get_family_graph(
         let mut roots = vec![(entry_id.to_string(), 0u8)];
         roots.extend(data.ancestors(entry_id, up));
         for (root, k) in roots {
-            let r = rank.entry(root.clone()).or_insert((k, 0));
-            *r = (*r).min((k, 0));
+            let r = rank.entry(root.clone()).or_insert((k, k));
+            *r = (*r).min((k, k));
             shown.insert(root.clone());
-            for (d, j) in data.descendants(&root, k.saturating_add(down)) {
-                let r = rank.entry(d.clone()).or_insert((k, j));
-                *r = (*r).min((k, j));
+            for (d, j) in data.descendants_deep(&root, k.saturating_add(down)) {
+                let key = (k.saturating_add(j), k);
+                let r = rank.entry(d.clone()).or_insert(key);
+                *r = (*r).min(key);
                 descendant_set.insert(d.clone());
                 shown.insert(d);
             }
@@ -1697,6 +1712,72 @@ mod tests {
         // a family at or under the cap is not marked
         let small = get_family_graph(&f.conn, &focus, 1, 0, false, true, None).unwrap();
         assert_eq!(small.truncated_from, None);
+    }
+
+    #[test]
+    fn whole_family_cap_keeps_close_relatives_before_a_crowd_of_grandchildren() {
+        let f = fx();
+        let (gp, parent, focus, sibling, child) = (f.person("Gp"), f.person("Parent"), f.person("Focus"), f.person("Sibling"), f.person("Child"));
+        f.bio(&gp, &parent);
+        f.bio(&parent, &focus);
+        f.bio(&parent, &sibling);
+        f.bio(&focus, &child);
+        for i in 0..160 {
+            let g = f.person(&format!("Grand{i:03}"));
+            f.bio(&child, &g);
+        }
+        let g = get_family_graph(&f.conn, &focus, 2, 2, false, true, None).unwrap();
+        assert!(g.truncated_from.is_some());
+        let names = node_names(&g);
+        assert!(names.contains(&"Parent".to_string()) && names.contains(&"Child".to_string()), "distance 1 always kept");
+        // at distance 2 descendants win ties over the sibling and grandparent (expected)
+        assert!(!names.contains(&"Sibling".to_string()) && !names.contains(&"Gp".to_string()));
+    }
+
+    #[test]
+    fn whole_family_cap_never_leaves_a_floating_card() {
+        let f = fx();
+        let (parent, focus, zelda, zack, abby) = (f.person("Parent"), f.person("Focus"), f.person("Zelda"), f.person("Zack"), f.person("Abby"));
+        f.bio(&parent, &focus);
+        f.partner(&focus, &zelda, "marriage", None, None).unwrap();
+        f.bio(&zack, &zelda);
+        f.bio(&abby, &zelda);
+        // the spouse's children by someone else: far more than the cap, none of them blood relatives
+        for i in 0..160 {
+            let k = f.person(&format!("Aa{i:03}"));
+            f.bio(&zelda, &k);
+        }
+        let g = get_family_graph(&f.conn, &focus, 1, 1, true, true, None).unwrap();
+        assert!(g.truncated_from.is_some());
+        let mut reached: std::collections::HashSet<String> = [focus.clone()].into();
+        loop {
+            let before = reached.len();
+            for l in &g.links {
+                if reached.contains(&l.parent_id) || reached.contains(&l.child_id) { reached.insert(l.parent_id.clone()); reached.insert(l.child_id.clone()); }
+            }
+            for p in &g.partnerships {
+                if reached.contains(&p.entry_a_id) || reached.contains(&p.entry_b_id) { reached.insert(p.entry_a_id.clone()); reached.insert(p.entry_b_id.clone()); }
+            }
+            if reached.len() == before { break; }
+        }
+        for n in &g.nodes {
+            assert!(reached.contains(&n.id), "{} is not connected to the focus", n.name);
+        }
+        assert!(g.nodes.len() < 10, "only the focus's own people remain, not an alphabetical fill: {}", g.nodes.len());
+    }
+
+    #[test]
+    fn whole_family_descent_reaches_past_twelve_generations() {
+        let f = fx();
+        // an ancestor 8 up has a side line 16 generations deep; with down=8 it is within k + down
+        let chain: Vec<String> = (0..9).map(|i| f.person(&format!("A{i}"))).collect();
+        for w in chain.windows(2) { f.bio(&w[0], &w[1]); }
+        let side: Vec<String> = (1..=17).map(|i| f.person(&format!("S{i:02}"))).collect();
+        f.bio(&chain[0], &side[0]);
+        for w in side.windows(2) { f.bio(&w[0], &w[1]); }
+        let g = get_family_graph(&f.conn, &chain[8], 8, 8, false, true, None).unwrap();
+        let names = node_names(&g);
+        assert!(names.contains(&"S16".to_string()) && !names.contains(&"S17".to_string()), "{names:?}");
     }
 
     #[test]

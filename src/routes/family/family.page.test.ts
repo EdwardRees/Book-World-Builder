@@ -261,7 +261,7 @@ describe('family page: whole family option', () => {
   it('shows the cap note in the summary line when the graph was cut', async () => {
     api.getFamilyGraph.mockImplementation(async () => ({ ...structuredClone(family), truncated_from: 212 }));
     await open();
-    expect(summary()).toContain('Showing the nearest 150 of 212 people');
+    expect(summary()).toContain(`Showing the nearest ${family.nodes.length} of 212 people`);
     expect(document.querySelector('.summary')!.getAttribute('role')).toBe('status');
   });
 

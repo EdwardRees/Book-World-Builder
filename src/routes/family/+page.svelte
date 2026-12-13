@@ -231,7 +231,7 @@
       // the whole drawing as arranged (moved cards included), whatever part is on screen now
       const svgText = standaloneSvg(serializeSvg(svg), { x: layout.x, y: layout.y, width: layout.width, height: layout.height }, {
         title: `Family tree of ${focusName}`,
-        description: `Family tree centred on ${focusName}: ${graph.nodes.length} people, ${graph.links.length} parent links, ${graph.partnerships.length} partnerships. ${asOf.label}.`,
+        description: `Family tree centred on ${focusName}: ${graph.nodes.length} people, ${graph.links.length} parent links, ${graph.partnerships.length} partnerships. ${asOf.label}.${capNote}`,
         background: cssVariable('--bg') ?? '#ffffff',
         resolve: cssVariable
       });
@@ -246,10 +246,10 @@
     }
   }
 
-  const FAMILY_CAP = 150; // the most people the backend keeps (nearest first) when the whole family is asked for
+  const capNote = $derived(graph?.truncated_from ? ` Showing the nearest ${graph.nodes.length} of ${graph.truncated_from} people.` : '');
   const sentence = $derived(
     graph
-      ? `${graph.nodes.length} ${graph.nodes.length === 1 ? 'person' : 'people'}, ${graph.links.length} parent ${graph.links.length === 1 ? 'link' : 'links'}, ${graph.partnerships.length} ${graph.partnerships.length === 1 ? 'partnership' : 'partnerships'}. ${asOf.label}.${graph.truncated_from ? ` Showing the nearest ${FAMILY_CAP} of ${graph.truncated_from} people.` : ''}`
+      ? `${graph.nodes.length} ${graph.nodes.length === 1 ? 'person' : 'people'}, ${graph.links.length} parent ${graph.links.length === 1 ? 'link' : 'links'}, ${graph.partnerships.length} ${graph.partnerships.length === 1 ? 'partnership' : 'partnerships'}. ${asOf.label}.${capNote}`
       : ''
   );
   const nodeLabel = (n: { name: string; born: string | null; died: string | null }, isFocus: boolean, moved: boolean) =>
