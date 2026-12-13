@@ -31,6 +31,7 @@
   let ancestors = $state(2);
   let descendants = $state(2);
   let spouseFamilies = $state(false);
+  let wholeFamily = $state(false);
   let slider = $state(0);
   let view = $state<'tree' | 'list'>('tree');
   let graph = $state<FamilyGraph | null>(null);
@@ -104,11 +105,11 @@
 
   // The tree itself: reloaded when the focus or any control changes.
   $effect(() => {
-    const id = focusId, up = ancestors, down = descendants, sp = spouseFamilies, at = asOf.id;
+    const id = focusId, up = ancestors, down = descendants, sp = spouseFamilies, whole = wholeFamily, at = asOf.id;
     if (!id) { graph = null; return; }
     let live = true;
     loading = true;
-    data.getFamilyGraph(id, clampGen(up), clampGen(down), sp, false, at).then(
+    data.getFamilyGraph(id, clampGen(up), clampGen(down), sp, whole, at).then(
       (g) => { if (live) { graph = g; error = null; } },
       (e) => { if (live) { error = String(e); graph = null; } }
     ).finally(() => { if (live) loading = false; });
@@ -245,9 +246,10 @@
     }
   }
 
+  const FAMILY_CAP = 150; // the most people the backend keeps (nearest first) when the whole family is asked for
   const sentence = $derived(
     graph
-      ? `${graph.nodes.length} ${graph.nodes.length === 1 ? 'person' : 'people'}, ${graph.links.length} parent ${graph.links.length === 1 ? 'link' : 'links'}, ${graph.partnerships.length} ${graph.partnerships.length === 1 ? 'partnership' : 'partnerships'}. ${asOf.label}.`
+      ? `${graph.nodes.length} ${graph.nodes.length === 1 ? 'person' : 'people'}, ${graph.links.length} parent ${graph.links.length === 1 ? 'link' : 'links'}, ${graph.partnerships.length} ${graph.partnerships.length === 1 ? 'partnership' : 'partnerships'}. ${asOf.label}.${graph.truncated_from ? ` Showing the nearest ${FAMILY_CAP} of ${graph.truncated_from} people.` : ''}`
       : ''
   );
   const nodeLabel = (n: { name: string; born: string | null; died: string | null }, isFocus: boolean, moved: boolean) =>
@@ -272,6 +274,7 @@
       <input id="gen-down" type="number" min="0" max="12" step="1" value={descendants} onchange={(e) => setGen('down', e.currentTarget.value)} />
     </div>
     <label class="chk"><input type="checkbox" bind:checked={spouseFamilies} /> Include spouses’ families</label>
+    <label class="chk"><input type="checkbox" bind:checked={wholeFamily} /> Whole family</label>
 
     <div class="slider">
       <label for="asof">Story point</label>

@@ -225,3 +225,52 @@ describe('family page: zoom and the list alternative', () => {
     expect(document.querySelector('ul.outline')!.textContent).toContain('Mira');
   });
 });
+
+describe('family page: whole family option', () => {
+  const box = () => [...document.querySelectorAll<HTMLInputElement>('label.chk input')].find((i) => i.parentElement!.textContent!.trim() === 'Whole family')!;
+  const summary = () => document.querySelector('.summary')!.textContent!;
+
+  it('is unchecked by default and asks for the ordinary tree', async () => {
+    await open();
+    expect(box().checked).toBe(false);
+    expect(api.getFamilyGraph).toHaveBeenLastCalledWith('k', 2, 2, false, false, null);
+    expect(summary()).not.toContain('Showing the nearest');
+  });
+
+  it('checking it reloads with wholeFamily=true and keeps focus on the checkbox', async () => {
+    await open();
+    api.getFamilyGraph.mockClear();
+    box().focus();
+    box().click();
+    await settle();
+    expect(api.getFamilyGraph).toHaveBeenCalledTimes(1);
+    expect(api.getFamilyGraph).toHaveBeenLastCalledWith('k', 2, 2, false, true, null);
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('still reloads with the spouses option on top, and keeps saved offsets', async () => {
+    saved = [{ node_key: 'k', x: 120, y: 30 }];
+    await open();
+    box().click();
+    document.querySelector<HTMLInputElement>('label.chk input')!.click();
+    await settle();
+    expect(api.getFamilyGraph).toHaveBeenLastCalledWith('k', 2, 2, true, true, null);
+    expect(person('k').getAttribute('aria-label')).toContain('moved from its computed place');
+  });
+
+  it('shows the cap note in the summary line when the graph was cut', async () => {
+    api.getFamilyGraph.mockImplementation(async () => ({ ...structuredClone(family), truncated_from: 212 }));
+    await open();
+    expect(summary()).toContain('Showing the nearest 150 of 212 people');
+    expect(document.querySelector('.summary')!.getAttribute('role')).toBe('status');
+  });
+
+  it('shows nothing extra when truncated_from is null or absent, and the list view still works', async () => {
+    api.getFamilyGraph.mockImplementation(async () => ({ ...structuredClone(family), truncated_from: null }));
+    await open();
+    expect(summary()).not.toContain('Showing the nearest');
+    button('List').click();
+    flushSync();
+    expect(document.querySelector('ul.outline')!.textContent).toContain('Mira');
+  });
+});

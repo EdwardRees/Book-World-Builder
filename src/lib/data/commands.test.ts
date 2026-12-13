@@ -46,4 +46,7 @@ describe('Tauri command registration', () => {
   it('includes the timeline commands', () => {
     for (const n of ['list_calendars_cmd', 'list_timeline_cmd', 'set_life_dates_cmd', 'entry_age_cmd']) expect(registered.has(n)).toBe(true);
   });
+  it('passes the whole-family flag to the family graph command as wholeFamily', () => {
+    expect(adapter).toMatch(/invoke\('get_family_graph_cmd', \{[^}]*\bwholeFamily\b[^}]*\}/);
+  });
 });
