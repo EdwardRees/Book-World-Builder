@@ -224,7 +224,7 @@ export interface WorldChapter {
   title: string; position: number;
 }
 export type EdgeSource = 'relationship' | 'membership';
-export interface GraphNode { id: string; name: string; type: EntryType; degree: number }
+export interface GraphNode { id: string; name: string; type: EntryType; degree: number; profile_asset_id?: string | null }
 export interface GraphEdge {
   id: string; source: EdgeSource; from: string; to: string; kind: string; label: string | null;
   directional: boolean; start_chapter_id: string | null; end_chapter_id: string | null;
