@@ -2,6 +2,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { data } from '$lib/data';
+  import { assetUrl } from '$lib/assets';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import PanZoomCanvas from '$lib/components/PanZoomCanvas.svelte';
   import {
@@ -47,6 +48,18 @@
   const focus = $derived(focusSets(graph, focusId));
   const focusEdges = $derived(focus ? graph.edges.filter((e) => focus.edges.has(e.id)) : []);
   $effect(() => { if (focusId !== null && !focus) { focusId = null; announce = 'Focus cleared'; } });
+
+  // Portrait display URLs, fetched once per asset id and kept across filter/slider changes. A failure just leaves the plain shape.
+  let portraits = $state<Record<string, string>>({});
+  const requested = new Set<string>();
+  $effect(() => {
+    for (const n of raw.nodes) {
+      const a = n.profile_asset_id;
+      if (!a || requested.has(a)) continue;
+      requested.add(a);
+      assetUrl(a).then((u) => { portraits[a] = u; }, () => {});
+    }
+  });
 
   // ---- data ----
   $effect(() => {
@@ -346,6 +359,13 @@
              onfocus={() => { kbdId = n.id; focused(n.id); }} onkeydown={(ev) => nodeKey(ev, n.id)}>
             <path d={shapePath(NODE_SHAPE[n.type], r)} class="shape" class:open={NODE_SHAPE[n.type] === 'ring'}
                   style="--c: var({NODE_COLOR_VAR[n.type]})" />
+            {#if n.profile_asset_id && portraits[n.profile_asset_id]}
+              {@const ext = r * 1.2}
+              <clipPath id="clip-{n.id}"><path d={shapePath(NODE_SHAPE[n.type], r)} /></clipPath>
+              <image href={portraits[n.profile_asset_id]} x={-ext} y={-ext} width={ext * 2} height={ext * 2}
+                     preserveAspectRatio="xMidYMid slice" clip-path="url(#clip-{n.id})" pointer-events="none" aria-hidden="true" />
+              <path d={shapePath(NODE_SHAPE[n.type], r)} class="shape outline" style="--c: var({NODE_COLOR_VAR[n.type]})" />
+            {/if}
             {#if pinned}<circle class="pin" cx={r * 0.75} cy={-r * 0.75} r="4" aria-hidden="true" />{/if}
             <text y={r + 14} text-anchor="middle" class="nlabel">{n.name}</text>
           </g>
@@ -403,6 +423,7 @@
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0; margin: 0.5rem 0; font-size: 0.85rem; }
   .legend li { display: flex; align-items: center; gap: 0.3rem; }
   .shape { fill: color-mix(in srgb, var(--c) 30%, var(--bg)); stroke: var(--c); stroke-width: 2.5; }
+  .shape.outline { fill: none; pointer-events: none; }
   .shape.open { fill: var(--bg); stroke-dasharray: 3 2; }
   .pin { fill: var(--fg); stroke: var(--surface); stroke-width: 1.5; pointer-events: none; }
   .node { cursor: grab; }

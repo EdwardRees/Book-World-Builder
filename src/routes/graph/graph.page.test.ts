@@ -13,6 +13,8 @@ const api = vi.hoisted(() => ({
 }));
 const goto = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('$lib/data', () => ({ data: api }));
+const assets = vi.hoisted(() => ({ assetUrl: vi.fn() }));
+vi.mock('$lib/assets', () => assets);
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$lib/stores/manuscript.svelte', () => ({ manuscript: { book: { world_id: 'w' } } }));
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -448,5 +450,57 @@ describe('graph page: hover and keyboard focus are separate', () => {
     flushSync();
     expect(edges()[0].classList.contains('showlabel')).toBe(true);
     expect(edges()[1].classList.contains('showlabel')).toBe(true);
+  });
+});
+
+describe('graph page: portraits', () => {
+  const withPortrait = (ids: Record<string, string>): Graph => ({
+    ...graph,
+    nodes: graph.nodes.map((n) => (ids[n.id] ? { ...n, profile_asset_id: ids[n.id] } : n))
+  });
+  beforeEach(() => { assets.assetUrl.mockReset(); });
+
+  it('clips a portrait to the node shape, keeps the outline on top, and leaves other nodes plain', async () => {
+    assets.assetUrl.mockImplementation(async (id: string) => `data:image/png;base64,${id}`);
+    api.getGraph.mockImplementation(async () => structuredClone(withPortrait({ a: 'pa', c: 'pc' })));
+    await open();
+    expect(node('a').querySelectorAll('image')).toHaveLength(1);
+    expect(node('b').querySelector('image')).toBeNull();
+    expect(node('b').querySelectorAll('path.shape')).toHaveLength(1);
+    const img = node('a').querySelector('image')!;
+    expect(img.getAttribute('href')).toBe('data:image/png;base64,pa');
+    expect(img.getAttribute('preserveAspectRatio')).toBe('xMidYMid slice');
+    const clipId = img.getAttribute('clip-path')!.match(/url\(#(.+)\)/)![1];
+    expect(clipId).toBe('clip-a');
+    expect(document.getElementById('clip-c')).not.toBeNull();
+    expect(node('a').querySelector('clipPath#clip-a path')).not.toBeNull();
+    const last = [...node('a').children].filter((c) => c.matches('path.shape')).pop()!;
+    expect(last.classList.contains('outline')).toBe(true);
+    expect(node('a').getAttribute('aria-label')).not.toContain('portrait');
+  });
+
+  it('draws no image when the portrait fails to load, and shows no error', async () => {
+    assets.assetUrl.mockRejectedValue(new Error('missing'));
+    api.getGraph.mockImplementation(async () => structuredClone(withPortrait({ a: 'gone' })));
+    await open();
+    expect(document.querySelector('image')).toBeNull();
+    expect(node('a').querySelectorAll('path.shape')).toHaveLength(1);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('dims a portrait node that is outside the focus', async () => {
+    assets.assetUrl.mockResolvedValue('data:image/png;base64,x');
+    api.getGraph.mockImplementation(async () => structuredClone(withPortrait({ c: 'pc' })));
+    await open();
+    key(node('a'), ' ');
+    expect(node('c').classList.contains('dim')).toBe(true);
+    expect(node('c').querySelector('image')).not.toBeNull();
+  });
+
+  it('fetches each asset once, and none for nodes without one', async () => {
+    assets.assetUrl.mockResolvedValue('data:image/png;base64,x');
+    api.getGraph.mockImplementation(async () => structuredClone(withPortrait({ a: 'pa', b: 'pa' })));
+    await open();
+    expect(assets.assetUrl).toHaveBeenCalledTimes(1);
   });
 });
