@@ -2,7 +2,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { data } from '$lib/data';
-  import { assetUrl } from '$lib/assets';
+  import { thumbUrl } from '$lib/assets';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import PanZoomCanvas from '$lib/components/PanZoomCanvas.svelte';
   import {
@@ -32,6 +32,8 @@
   let groupByType = $state(true);
   let focusId = $state<string | null>(null);
   let hoverId = $state<string | null>(null);
+  /** The edge under the pointer; only edges that are showing their label have the label in the page at all. */
+  let hoverEdge = $state<string | null>(null);
   /** The entry that has keyboard focus. Kept apart from `hoverId` so the pointer leaving one never clears the other. */
   let kbdId = $state<string | null>(null);
 
@@ -49,15 +51,18 @@
   const focusEdges = $derived(focus ? graph.edges.filter((e) => focus.edges.has(e.id)) : []);
   $effect(() => { if (focusId !== null && !focus) { focusId = null; announce = 'Focus cleared'; } });
 
-  // Portrait display URLs, fetched once per asset id and kept across filter/slider changes. A failure just leaves the plain shape.
+  // Portrait display URLs (small copies, not the original files), fetched once per asset id and kept across filter/slider
+  // changes. They start only once the graph has been laid out, so the shapes appear first and portraits fill in after.
+  // A failure just leaves the plain shape.
   let portraits = $state<Record<string, string>>({});
   const requested = new Set<string>();
   $effect(() => {
+    if (!simNodes.length) return;
     for (const n of raw.nodes) {
       const a = n.profile_asset_id;
       if (!a || requested.has(a)) continue;
       requested.add(a);
-      assetUrl(a).then((u) => { portraits[a] = u; }, () => {});
+      thumbUrl(a).then((u) => { portraits[a] = u; }, () => {});
     }
   });
 
@@ -168,10 +173,16 @@
     untrack(() => buildLayout(g, regroup));
   });
 
-  /** A short, self-stopping wake-up so neighbours make room; d3's timer ends when alpha decays. */
-  function reheat(alpha = 0.2) {
+  /** A short wake-up so neighbours make room: it stops itself after SETTLE_TICKS, not when alpha has fully decayed (about 230 ticks, each one redrawing the graph). */
+  const SETTLE_TICKS = 40;
+  function reheat(alpha = 0.1) {
     const s = sim;
-    if (s) s.on('tick', () => (simNodes = [...simNodes])).alpha(Math.max(s.alpha(), alpha)).restart();
+    if (!s) return;
+    let ticks = 0;
+    s.on('tick', () => {
+      simNodes = [...simNodes];
+      if (++ticks >= SETTLE_TICKS) { s.stop(); s.on('tick', null); }
+    }).alpha(Math.max(s.alpha(), alpha)).restart();
   }
 
   // ---- moving: pointer drag and arrow keys end in the same place ----
@@ -179,7 +190,8 @@
   let stage = $state<View>({ zoom: 1, cx: 450, cy: 300 });
   const nodeAt = (id: string) => simNodes.find((n) => n.id === id);
 
-  function pinNode(id: string, x: number, y: number) {
+  /** Moves a node and pins it. `settle: false` (mid-drag) moves only that node; the others make room once it is dropped. */
+  function pinNode(id: string, x: number, y: number, settle = true) {
     const n = nodeAt(id);
     if (!n) return;
     layoutEpoch++; undoRelease = null;
@@ -187,15 +199,33 @@
     pins = new Map(pins).set(id, { x, y });
     simNodes = [...simNodes];
     saver.set(id, x, y);
-    reheat();
+    if (settle) reheat();
   }
+
+  // Pointer moves can arrive faster than the screen redraws; apply only the latest one per frame.
+  let dragFrame = 0;
+  let dragLatest: { id: string; x: number; y: number } | null = null;
+  const dropDragFrame = () => { if (dragFrame) cancelAnimationFrame(dragFrame); dragFrame = 0; dragLatest = null; };
+  onDestroy(dropDragFrame);
 
   const drag = createNodeDrag({
     pos: (id) => { const n = nodeAt(id); return n ? { x: n.x, y: n.y } : null; },
     zoom: () => stage.zoom,
     move: (id, x, y, commit) => {
+      if (!commit) {
+        dragLatest = { id, x, y };
+        if (!dragFrame) dragFrame = requestAnimationFrame(() => {
+          dragFrame = 0;
+          const d = dragLatest;
+          dragLatest = null;
+          if (d) pinNode(d.id, d.x, d.y, false);
+        });
+        return;
+      }
+      dropDragFrame();
       pinNode(id, x, y);
-      if (commit) { announce = moveSentence(nodeById.get(id)?.name ?? 'Entry', x, y); void flushSave(); }
+      announce = moveSentence(nodeById.get(id)?.name ?? 'Entry', x, y);
+      void flushSave();
     },
     click: (id) => setFocus(focusId === id ? null : id)
   });
@@ -392,11 +422,14 @@
           {@const p = parallel.get(e.id)}
           {@const geo = edgeGeometry(a, b, radius.get(e.from) ?? 12, radius.get(e.to) ?? 12, p?.index, p?.count)}
           {@const hot = !!focus?.edges.has(e.id)}
+          {@const showLabel = hot || hoverEdge === e.id || (!focus && ((hoverId !== null && (e.from === hoverId || e.to === hoverId)) || (kbdId !== null && (e.from === kbdId || e.to === kbdId))))}
+          <!-- svelte-ignore a11y_no_static_element_interactions -- hover only reveals the label sooner; the <title>, the focus bar and the List view carry the same text -->
           <g class="edge" class:membership={e.source === 'membership'} class:hot class:dim={!!focus && !hot}
-             class:showlabel={hot || (!focus && ((hoverId !== null && (e.from === hoverId || e.to === hoverId)) || (kbdId !== null && (e.from === kbdId || e.to === kbdId))))}>
+             class:showlabel={showLabel}
+             onpointerenter={() => (hoverEdge = e.id)} onpointerleave={() => { if (hoverEdge === e.id) hoverEdge = null; }}>
             <title>{edgeSentence(e, nodeById)}</title>
             <path d={geo.path} fill="none" marker-end={e.directional ? 'url(#arrow)' : undefined} />
-            <text x={geo.labelX} y={geo.labelY} text-anchor="middle" class="elabel">{edgeText(e)}</text>
+            {#if showLabel}<text x={geo.labelX} y={geo.labelY} text-anchor="middle" class="elabel">{edgeText(e)}</text>{/if}
           </g>
         {/if}
       {/each}
@@ -493,8 +526,6 @@
   .edge.dim { opacity: 0.1; }
   .edge.dim:hover { opacity: 1; }
   .edge.hot path { stroke-width: 2.6; }
-  .elabel { display: none; }
-  .showlabel .elabel, .edge:hover .elabel { display: block; }
   .focusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; padding: 0.4rem 0.75rem; margin: 0.5rem 0; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: var(--radius); font-size: 0.9rem; }
   .focusbar ul { flex-basis: 100%; margin: 0; padding-left: 1.2rem; max-height: 10rem; overflow: auto; }
   .elabel { fill: var(--muted); font-size: 11px; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
