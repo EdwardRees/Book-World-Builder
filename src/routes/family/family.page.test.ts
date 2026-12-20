@@ -18,7 +18,7 @@ vi.mock('$lib/data', () => ({ data: api }));
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/family?entry=k') } }));
 vi.mock('$lib/stores/manuscript.svelte', () => ({ manuscript: { book: { world_id: 'w' } } }));
-vi.mock('$lib/assets', () => ({ assetUrl: async () => 'data:image/png;base64,AAAA' }));
+vi.mock('$lib/assets', () => ({ thumbUrl: async () => 'data:image/png;base64,AAAA' }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn() }));
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 import Page from './+page.svelte';

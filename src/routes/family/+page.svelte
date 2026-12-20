@@ -5,7 +5,7 @@
   import { save } from '$lib/dialogs';
   import { ensureExt, savedWhere } from '$lib/files';
   import { data } from '$lib/data';
-  import { assetUrl } from '$lib/assets';
+  import { thumbUrl } from '$lib/assets';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import EntryPicker from '$lib/components/EntryPicker.svelte';
   import PanZoomCanvas from '$lib/components/PanZoomCanvas.svelte';
@@ -121,7 +121,7 @@
     for (const n of graph?.nodes ?? []) {
       const a = n.profile_asset_id;
       if (!a || images[a]) continue;
-      assetUrl(a).then((u) => (images = { ...images, [a]: u }), () => {});
+      thumbUrl(a).then((u) => (images = { ...images, [a]: u }), () => {});
     }
   });
 
