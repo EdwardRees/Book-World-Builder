@@ -517,6 +517,17 @@ mod tests {
     }
 
     #[test]
+    fn a_sibling_link_counts_as_a_connection() {
+        let (conn, b) = setup();
+        let lone = entry(&conn, &b, "character", "Lone");
+        let a = entry(&conn, &b, "character", "Ann");
+        let s = entry(&conn, &b, "character", "Sib");
+        create_sibling_link(&conn, SiblingLinkInput { entry_a_id: a, entry_b_id: s, kind: None, notes: None }).unwrap();
+        let f = findings(&conn, &b, "isolated_entry");
+        assert_eq!(keys(&f), vec![lone], "{f:?}");
+    }
+
+    #[test]
     fn systems_without_limits_are_warned_about() {
         let (conn, b) = setup();
         let bare = entry(&conn, &b, "system", "Bare");
