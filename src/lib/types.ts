@@ -650,6 +650,10 @@ export interface EntryPartnership extends Partnership { other_entry_id: string; 
 export interface FamilyNode { id: string; name: string; slug: string; profile_asset_id: string | null; born: string | null; died: string | null }
 export type SiblingKind = 'full' | 'half' | 'step';
 export interface SiblingLink { id: string; entry_a_id: string; entry_b_id: string; kind: SiblingKind; notes: string | null }
+export interface SiblingLinkInput { entry_a_id: string; entry_b_id: string; kind?: SiblingKind; notes?: string | null }
+export interface SiblingLinkUpdate { kind?: SiblingKind; notes?: string | null }
+export interface EntrySiblingLink extends SiblingLink { other_entry_id: string; other_name: string }
+export interface SiblingSuggestion { entry_id: string; name: string; slug: string; kind: SiblingKind }
 export interface FamilyGraph { focus_id: string; nodes: FamilyNode[]; links: FamilyLink[]; partnerships: Partnership[]; sibling_links: SiblingLink[]; truncated_from?: number | null }
 export interface Relative { id: string; name: string; slug: string }
 export interface LinkedRelative extends Relative { kind: FamilyLinkKind; link_id: string }
