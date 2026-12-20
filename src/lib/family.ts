@@ -204,6 +204,8 @@ export interface FamilyBase {
   partnerships: Partnership[];
   links: FamilyLink[];
   siblings: SiblingLink[];
+  /** The sibling links that get a connector: those whose two people share no parent among the shown links (the shared parent's connectors already join the rest). */
+  drawnSiblings: SiblingLink[];
   /** Computed card positions, already shifted to start at the margin. */
   people: Map<string, PlacedPerson>;
   g: DagreGraph;
@@ -256,12 +258,15 @@ export function baseFamilyLayout(graph: FamilyGraph): FamilyBase | null {
   // dagre can't honour (across generations, inside a cycle) just loosens that pull; the connector is still drawn.
   const parentsOf = new Map<string, Set<string>>();
   for (const l of links) (parentsOf.get(l.child_id) ?? parentsOf.set(l.child_id, new Set()).get(l.child_id)!).add(l.parent_id);
+  const sharesParent = (s: SiblingLink) => {
+    const pa = parentsOf.get(s.entry_a_id), pb = parentsOf.get(s.entry_b_id);
+    return !!pa && !!pb && [...pa].some((p) => pb.has(p));
+  };
+  const drawnSiblings = siblings.filter((s) => !sharesParent(s));
   let virtual = 0;
-  for (const s of siblings) {
+  for (const s of drawnSiblings) {
     const ua = unitOf.get(s.entry_a_id)!, ub = unitOf.get(s.entry_b_id)!;
     if (ua === ub) continue;
-    const pa = parentsOf.get(s.entry_a_id), pb = parentsOf.get(s.entry_b_id);
-    if (pa && pb && [...pa].some((p) => pb.has(p))) continue;
     const v = `s${virtual++}`;
     g.setNode(v, { width: 0, height: 0 });
     g.setEdge(v, unitName(ua), { weight: 1, minlen: 1 });
@@ -287,7 +292,7 @@ export function baseFamilyLayout(graph: FamilyGraph): FamilyBase | null {
   const minY = Math.min(...[...people.values()].map((p) => p.y));
   const shiftY = virtual && minY > MARGIN ? MARGIN - minY : 0;
   if (shiftY) for (const p of people.values()) { p.y += shiftY; p.by += shiftY; }
-  return { nodes, partnerships, links, siblings, people, g, unitName, unitOf, shiftX, shiftY };
+  return { nodes, partnerships, links, siblings, drawnSiblings, people, g, unitName, unitOf, shiftX, shiftY };
 }
 
 /**
@@ -297,7 +302,7 @@ export function baseFamilyLayout(graph: FamilyGraph): FamilyBase | null {
  */
 export function routeFamily(base: FamilyBase | null, offsets?: ReadonlyMap<string, Offset>): FamilyLayout {
   if (!base) return EMPTY_LAYOUT;
-  const { partnerships, links, siblings, g, unitName, unitOf, shiftX, shiftY } = base;
+  const { partnerships, links, drawnSiblings, g, unitName, unitOf, shiftX, shiftY } = base;
   const people = new Map<string, PlacedPerson>();
   const shifted = new Set<string>();
   for (const [id, p] of base.people) {
@@ -374,7 +379,8 @@ export function routeFamily(base: FamilyBase | null, offsets?: ReadonlyMap<strin
   }
 
   // ---- sibling connectors: up from each card (inset toward the other, clear of the parent drop) and across ----
-  const siblingLines: SiblingLine[] = siblings.map((s) => {
+  // Siblings who share a shown parent are already joined by that parent's connectors and get none.
+  const siblingLines: SiblingLine[] = drawnSiblings.map((s) => {
     const a = people.get(s.entry_a_id)!, b = people.get(s.entry_b_id)!;
     const [l, r] = a.x <= b.x ? [a, b] : [b, a];
     const x1 = l.x + (CARD_W * 3) / 4, x2 = r.x + CARD_W / 4, top = Math.min(l.y, r.y) - SIBLING_RISE;

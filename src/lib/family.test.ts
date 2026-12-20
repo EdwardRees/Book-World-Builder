@@ -271,10 +271,16 @@ describe('layout: sibling links', () => {
   });
 
   it('siblings with a shared parent are not drawn twice', () => {
+    // the shared parent's connectors already show them as siblings: no extra sibling line
     const l = layoutFamily(graph(['p', 'a', 'b'], [link('p', 'a'), link('p', 'b')], [], 'p', [sibling('a', 'b', 'half')]));
-    expect(l.siblingLines).toHaveLength(1);
-    expect(l.siblingLines[0]).toMatchObject({ aId: 'a', bId: 'b', kind: 'half' });
+    expect(l.siblingLines).toEqual([]);
     expect(overlaps(l)).toBeNull();
+  });
+
+  it('a parentless sibling pair gets a line of each kind', () => {
+    const l = layoutFamily(graph(['a', 'b', 'c', 'd', 'e', 'f'], [], [], 'a',
+      [sibling('a', 'b', 'full'), sibling('c', 'd', 'half'), sibling('e', 'f', 'step')]));
+    expect(l.siblingLines.map((s) => [s.aId, s.bId, s.kind])).toEqual([['a', 'b', 'full'], ['c', 'd', 'half'], ['e', 'f', 'step']]);
   });
 
   it('sibling link across generations does not throw', () => {
