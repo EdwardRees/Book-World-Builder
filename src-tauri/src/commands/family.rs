@@ -25,6 +25,7 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
 pub const LINK_KINDS: &[&str] = &["biological", "adoptive", "step", "foster", "guardian"];
+pub const SIBLING_KINDS: &[&str] = &["full", "half", "step"];
 pub const PARTNER_KINDS: &[&str] = &["marriage", "partnership", "betrothal", "other"];
 pub const END_REASONS: &[&str] = &["divorce", "death", "separation", "annulment", "other"];
 /// The most generations a focus graph will walk in either direction.
@@ -78,6 +79,41 @@ pub struct EntryFamilyLink {
     pub other_name: String,
     /// True when this entry is the parent (the other end is the child).
     pub entry_is_parent: bool,
+}
+
+/// A recorded sibling pair, stored in a fixed order (`entry_a_id` < `entry_b_id`).
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SiblingLink {
+    pub id: String,
+    pub entry_a_id: String,
+    pub entry_b_id: String,
+    pub kind: String,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SiblingLinkInput {
+    pub entry_a_id: String,
+    pub entry_b_id: String,
+    /// Defaults to `full`.
+    pub kind: Option<String>,
+    pub notes: Option<String>,
+}
+
+/// Omitted keys are unchanged; null clears the notes. The two ends are fixed.
+#[derive(Debug, Deserialize, Default)]
+pub struct SiblingLinkUpdate {
+    pub kind: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub notes: Option<Option<String>>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct EntrySiblingLink {
+    #[serde(flatten)]
+    pub link: SiblingLink,
+    pub other_entry_id: String,
+    pub other_name: String,
 }
 
 /// A partnership. The pair is stored in a fixed order (`entry_a_id` < `entry_b_id`), so the same two people
@@ -149,6 +185,11 @@ fn check_link_kind(k: &str) -> DbResult<String> {
 fn check_partner_kind(k: &str) -> DbResult<String> {
     let t = k.trim().to_lowercase();
     if PARTNER_KINDS.contains(&t.as_str()) { Ok(t) } else { Err(DbError::Invalid(format!("A partnership kind must be one of: {}.", PARTNER_KINDS.join(", ")))) }
+}
+
+fn check_sibling_kind(k: &str) -> DbResult<String> {
+    let t = k.trim().to_lowercase();
+    if SIBLING_KINDS.contains(&t.as_str()) { Ok(t) } else { Err(DbError::Invalid(format!("A sibling kind must be one of: {}.", SIBLING_KINDS.join(", ")))) }
 }
 
 fn check_end_reason(r: Option<String>) -> DbResult<Option<String>> {
@@ -298,6 +339,82 @@ pub fn list_entry_family_links(conn: &Connection, entry_id: &str) -> DbResult<Ve
     }
     // parents (entry is the child) before children
     out.sort_by_key(|l| l.entry_is_parent);
+    Ok(out)
+}
+
+// ---------------------------------------------------------------
+// Sibling links
+// ---------------------------------------------------------------
+
+const SIBLING_COLS: &str = "id, entry_a_id, entry_b_id, kind, notes";
+
+fn row_sibling(r: &rusqlite::Row) -> rusqlite::Result<SiblingLink> {
+    Ok(SiblingLink { id: r.get(0)?, entry_a_id: r.get(1)?, entry_b_id: r.get(2)?, kind: r.get(3)?, notes: r.get(4)? })
+}
+
+pub fn get_sibling_link(conn: &Connection, id: &str) -> DbResult<SiblingLink> {
+    conn.query_row(&format!("SELECT {SIBLING_COLS} FROM sibling_links WHERE id=?1"), [id], row_sibling)
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("sibling link {id}")))
+}
+
+pub fn create_sibling_link(conn: &Connection, i: SiblingLinkInput) -> DbResult<SiblingLink> {
+    if i.entry_a_id == i.entry_b_id {
+        return Err(DbError::Invalid("A character can't be their own sibling.".into()));
+    }
+    let kind = check_sibling_kind(i.kind.as_deref().unwrap_or("full"))?;
+    let aw = character_world(conn, &i.entry_a_id)?;
+    let bw = character_world(conn, &i.entry_b_id)?;
+    if aw != bw {
+        return Err(DbError::Invalid("Both siblings must belong to the same world.".into()));
+    }
+    let (a, b) = if i.entry_a_id <= i.entry_b_id { (i.entry_a_id, i.entry_b_id) } else { (i.entry_b_id, i.entry_a_id) };
+    let dup: i64 = conn.query_row("SELECT count(*) FROM sibling_links WHERE entry_a_id=?1 AND entry_b_id=?2", params![a, b], |r| r.get(0))?;
+    if dup > 0 {
+        return Err(DbError::Invalid("They are already recorded as siblings.".into()));
+    }
+    let id = new_id();
+    conn.execute(
+        "INSERT INTO sibling_links (id, entry_a_id, entry_b_id, kind, notes) VALUES (?1,?2,?3,?4,?5)",
+        params![id, a, b, kind, clean_opt(i.notes)],
+    )?;
+    get_sibling_link(conn, &id)
+}
+
+pub fn update_sibling_link(conn: &Connection, id: &str, u: SiblingLinkUpdate) -> DbResult<SiblingLink> {
+    let cur = get_sibling_link(conn, id)?;
+    let kind = match u.kind {
+        Some(k) => check_sibling_kind(&k)?,
+        None => cur.kind,
+    };
+    let notes = match u.notes {
+        Some(v) => clean_opt(v),
+        None => cur.notes,
+    };
+    conn.execute("UPDATE sibling_links SET kind=?1, notes=?2 WHERE id=?3", params![kind, notes, id])?;
+    get_sibling_link(conn, id)
+}
+
+pub fn delete_sibling_link(conn: &Connection, id: &str) -> DbResult<()> {
+    let n = conn.execute("DELETE FROM sibling_links WHERE id=?1", [id])?;
+    if n == 0 {
+        return Err(DbError::NotFound(format!("sibling link {id}")));
+    }
+    Ok(())
+}
+
+/// Every sibling link the character is part of, ordered by the other person's name.
+pub fn list_entry_sibling_links(conn: &Connection, entry_id: &str) -> DbResult<Vec<EntrySiblingLink>> {
+    entry_info(conn, entry_id)?;
+    let mut stmt = conn.prepare(&format!("SELECT {SIBLING_COLS} FROM sibling_links WHERE entry_a_id=?1 OR entry_b_id=?1"))?;
+    let links = stmt.query_map([entry_id], row_sibling)?.collect::<Result<Vec<_>, _>>()?;
+    let mut out = Vec::new();
+    for l in links {
+        let other = if l.entry_a_id == entry_id { l.entry_b_id.clone() } else { l.entry_a_id.clone() };
+        let other_name = entry_name(conn, &other)?;
+        out.push(EntrySiblingLink { link: l, other_entry_id: other, other_name });
+    }
+    out.sort_by(|x, y| (x.other_name.to_lowercase(), &x.link.id).cmp(&(y.other_name.to_lowercase(), &y.link.id)));
     Ok(out)
 }
 
@@ -1843,5 +1960,69 @@ mod tests {
         names.sort();
         assert_eq!(names, vec!["tree.PNG", "tree.svg"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---------- sibling links ----------
+
+    fn sib(f: &Fx, a: &str, b: &str, kind: Option<&str>) -> DbResult<SiblingLink> {
+        create_sibling_link(
+            &f.conn,
+            SiblingLinkInput { entry_a_id: a.into(), entry_b_id: b.into(), kind: kind.map(String::from), notes: None },
+        )
+    }
+
+    #[test]
+    fn sibling_link_create_list_update_delete() {
+        let f = fx();
+        let (a, b) = (f.person("Ada"), f.person("Bo"));
+        let l = sib(&f, &a, &b, Some("full")).unwrap();
+        assert_eq!(l.kind, "full");
+        let la = list_entry_sibling_links(&f.conn, &a).unwrap();
+        let lb = list_entry_sibling_links(&f.conn, &b).unwrap();
+        assert_eq!((la.len(), lb.len()), (1, 1));
+        assert_eq!(la[0].other_name, "Bo");
+        assert_eq!(lb[0].other_name, "Ada");
+        let u = update_sibling_link(&f.conn, &l.id, SiblingLinkUpdate { kind: Some("half".into()), notes: Some(Some("x".into())) }).unwrap();
+        assert_eq!((u.kind.as_str(), u.notes.as_deref()), ("half", Some("x")));
+        delete_sibling_link(&f.conn, &l.id).unwrap();
+        assert!(matches!(delete_sibling_link(&f.conn, &l.id), Err(DbError::NotFound(_))));
+        assert!(list_entry_sibling_links(&f.conn, &a).unwrap().is_empty());
+    }
+
+    #[test]
+    fn sibling_link_order_is_normalised_and_duplicates_refused() {
+        let f = fx();
+        let (a, b) = (f.person("Ada"), f.person("Bo"));
+        let first = sib(&f, &b, &a, None).unwrap();
+        assert!(first.entry_a_id < first.entry_b_id);
+        assert_eq!(first.kind, "full");
+        assert!(matches!(sib(&f, &a, &b, None), Err(DbError::Invalid(_))));
+        assert!(matches!(sib(&f, &b, &a, None), Err(DbError::Invalid(_))));
+    }
+
+    #[test]
+    fn sibling_link_validation() {
+        let f = fx();
+        let (a, b) = (f.person("Ada"), f.person("Bo"));
+        assert!(matches!(sib(&f, &a, &a, None), Err(DbError::Invalid(_))));
+        conn_world2(&f);
+        let alien: String = f.conn.query_row("SELECT id FROM entries WHERE world_id='w2'", [], |r| r.get(0)).unwrap();
+        assert!(matches!(sib(&f, &a, &alien, None), Err(DbError::Invalid(_))));
+        let place = create_entry(&f.conn, &f.world, "place", "Marsh").unwrap().summary.id;
+        assert!(matches!(sib(&f, &a, &place, None), Err(DbError::Invalid(_))));
+        assert!(matches!(sib(&f, &a, &b, Some("cousin")), Err(DbError::Invalid(_))));
+        let l = sib(&f, &a, &b, None).unwrap();
+        let bad = update_sibling_link(&f.conn, &l.id, SiblingLinkUpdate { kind: Some("cousin".into()), notes: None });
+        assert!(matches!(bad, Err(DbError::Invalid(_))));
+    }
+
+    #[test]
+    fn sibling_link_cascades_when_a_person_is_deleted() {
+        let f = fx();
+        let (a, b) = (f.person("Ada"), f.person("Bo"));
+        sib(&f, &a, &b, None).unwrap();
+        f.conn.execute("DELETE FROM entries WHERE id=?1", [&a]).unwrap();
+        let n: i64 = f.conn.query_row("SELECT count(*) FROM sibling_links", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
     }
 }

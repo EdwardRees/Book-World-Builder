@@ -16,6 +16,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0012_asset_blobs", include_str!("migrations/0012_asset_blobs.sql")),
     ("0013_app_themes", include_str!("migrations/0013_app_themes.sql")),
     ("0014_entry_order", include_str!("migrations/0014_entry_order.sql")),
+    ("0015_sibling_links", include_str!("migrations/0015_sibling_links.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
