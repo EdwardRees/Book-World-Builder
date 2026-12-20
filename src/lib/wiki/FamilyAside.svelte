@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
    * A character's family in the side column, under the infobox: parents, partners, children, siblings and
-   * half-siblings, plus any house they belong to. Everything is computed from parent links and partnerships.
+   * half-siblings, plus any house they belong to. Siblings are recorded directly (sibling links); the rest is
+   * computed from parent links, partnerships and those sibling links.
    * Non-biological links and ended partnerships are named in words, never shown by styling alone.
    */
   import type { CharacterMembership, CharacterRelatives, LinkedRelative, PartnerRelative } from '$lib/types';
