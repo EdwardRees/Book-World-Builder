@@ -12,7 +12,7 @@
   import { sliderAsOf, spanText, isMultiBook } from '$lib/graph';
   import { wikiHref } from '$lib/wiki';
   import {
-    CARD_H, CARD_W, baseFamilyLayout, buildOutline, exportFileName, initials, lifeSpan, linkKindLabel, parentsText, partnershipText,
+    CARD_H, CARD_W, baseFamilyLayout, buildOutline, exportFileName, familyCountsText, initials, lifeSpan, linkKindLabel, parentsText, partnershipText,
     routeFamily, siblingDash, standaloneSvg, truncate
   } from '$lib/family';
   import { cssVariable, serializeSvg, svgToPngBase64 } from '$lib/familyExport';
@@ -249,7 +249,7 @@
   const capNote = $derived(graph?.truncated_from ? ` Showing the nearest ${graph.nodes.length} of ${graph.truncated_from} people.` : '');
   const sentence = $derived(
     graph
-      ? `${graph.nodes.length} ${graph.nodes.length === 1 ? 'person' : 'people'}, ${graph.links.length} parent ${graph.links.length === 1 ? 'link' : 'links'}, ${graph.partnerships.length} ${graph.partnerships.length === 1 ? 'partnership' : 'partnerships'}. ${asOf.label}.${capNote}`
+      ? `${familyCountsText(graph)}. ${asOf.label}.${capNote}`
       : ''
   );
   const nodeLabel = (n: { name: string; born: string | null; died: string | null }, isFocus: boolean, moved: boolean) =>
@@ -408,13 +408,20 @@
               {#if it.reference}
                 <p class="detail muted">Also a child of another person in this list; described in full <a href="#person-{it.node.id}">under their other parent</a>.</p>
               {:else}
-                {#if it.parents.length || it.partners.length}
+                {#if it.parents.length || it.partners.length || it.siblings.length}
                   <dl class="detail">
                     {#if it.parents.length}<div><dt>Parents</dt><dd>{parentsText(it.parents)}</dd></div>{/if}
                     {#if it.partners.length}
                       <div><dt>Partners</dt>
                         <dd>
                           {#each it.partners as p, i}{i ? '; ' : ''}<a href={wikiHref(p.node.slug)}>{p.node.name}</a> ({p.text})
+                          {/each}
+                        </dd></div>
+                    {/if}
+                    {#if it.siblings.length}
+                      <div><dt>Siblings</dt>
+                        <dd>
+                          {#each it.siblings as sb, i}{i ? '; ' : ''}<a href={wikiHref(sb.node.slug)}>{sb.node.name}</a> ({sb.text})
                           {/each}
                         </dd></div>
                     {/if}
