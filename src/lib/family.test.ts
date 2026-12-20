@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CARD_H, CARD_W, buildOutline, exportFileName, inlineCssVars, initials, layoutFamily, lifeSpan, linkKindLabel, parentsText,
-  partnerClusters, partnershipText, shiftPath, siblingDash, standaloneSvg, truncate
+  CARD_H, CARD_W, buildOutline, exportFileName, familyCountsText, inlineCssVars, initials, layoutFamily, lifeSpan, linkKindLabel, parentsText,
+  SIBLING_KINDS, partnerClusters, partnershipText, shiftPath, siblingDash, siblingKindLabel, standaloneSvg, truncate
 } from './family';
 import type { FamilyGraph, FamilyLink, FamilyLinkKind, FamilyNode, Partnership, PartnershipKind, SiblingKind, SiblingLink } from './types';
 
@@ -355,6 +355,14 @@ describe('outline (the list view)', () => {
     const all = (items: typeof o): string[] => items.flatMap((i) => [...(i.reference ? [] : [i.node.id]), ...all(i.children)]);
     expect(all(o).sort()).toEqual(['adopted', 'alex', 'dad', 'gran', 'mum']);
   });
+  it('lists a person\'s siblings by kind, from either end of the link, only when both are in the graph', () => {
+    const sg = graph(['a', 'b', 'c'], [], [], 'a', [sibling('a', 'b', 'half'), sibling('c', 'a', 'step'), sibling('b', 'zz')]);
+    const items = buildOutline(sg);
+    const of = (id: string) => items.find((i) => i.node.id === id)!;
+    expect(of('a').siblings.map((s) => [s.node.id, s.kind, s.text])).toEqual([['b', 'half', 'Half-sibling'], ['c', 'step', 'Step-sibling']]);
+    expect(of('b').siblings.map((s) => [s.node.id, s.kind])).toEqual([['a', 'half']]);
+    expect(of('c').siblings.map((s) => [s.node.id, s.kind])).toEqual([['a', 'step']]);
+  });
   it('lists everyone even in a data cycle', () => {
     const c = buildOutline(graph(['a', 'b'], [link('a', 'b'), link('b', 'a')], []));
     const all = (items: typeof c): string[] => items.flatMap((i) => [i.node.id, ...all(i.children)]);
@@ -528,5 +536,21 @@ describe('layout of a big whole-family graph', () => {
   it('is deterministic', () => {
     const g = build();
     expect(layoutFamily(g)).toEqual(layoutFamily(g));
+  });
+});
+
+describe('sibling kinds', () => {
+  it('offers full, half and step with readable labels', () => {
+    expect(SIBLING_KINDS).toEqual(['full', 'half', 'step']);
+    expect(SIBLING_KINDS.map(siblingKindLabel)).toEqual(['Full sibling', 'Half-sibling', 'Step-sibling']);
+  });
+});
+
+describe('summary counts', () => {
+  it('reads as before without sibling links and adds them only when there are some', () => {
+    expect(familyCountsText(graph(['a', 'b'], [link('a', 'b')], []))).toBe('2 people, 1 parent link, 0 partnerships');
+    expect(familyCountsText(graph(['a'], [], [], 'a'))).toBe('1 person, 0 parent links, 0 partnerships');
+    expect(familyCountsText(graph(['a', 'b'], [], [], 'a', [sibling('a', 'b')]))).toBe('2 people, 0 parent links, 0 partnerships, 1 sibling link');
+    expect(familyCountsText(graph(['a', 'b', 'c'], [], [], 'a', [sibling('a', 'b'), sibling('b', 'c')]))).toContain(', 2 sibling links');
   });
 });

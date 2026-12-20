@@ -42,6 +42,9 @@ export const isDashed = (k: FamilyLinkKind) => k !== 'biological';
 /** Sibling connectors: full siblings solid, half siblings dashed, step-siblings dotted (an SVG stroke-dasharray, or null for solid). */
 export const siblingDash = (k: SiblingKind): string | null => (k === 'half' ? '6 4' : k === 'step' ? '2 3' : null);
 
+export const SIBLING_KINDS: SiblingKind[] = ['full', 'half', 'step'];
+export const siblingKindLabel = (k: SiblingKind): string => (k === 'half' ? 'Half-sibling' : k === 'step' ? 'Step-sibling' : 'Full sibling');
+
 /** "marriage, ended (divorce)" / "betrothal" */
 export function partnershipText(p: { kind: PartnershipKind; end_chapter_id: string | null; end_reason: EndReason | null }): string {
   const ended = p.end_chapter_id !== null || p.end_reason !== null;
@@ -438,12 +441,14 @@ export function shiftPath(d: string, dx: number): string {
 
 export interface OutlineParent { node: FamilyNode; kind: FamilyLinkKind }
 export interface OutlinePartner { node: FamilyNode; kind: PartnershipKind; ended: boolean; endReason: EndReason | null; text: string }
+export interface OutlineSibling { node: FamilyNode; kind: SiblingKind; text: string }
 export interface OutlineItem {
   node: FamilyNode;
   /** Link kind to the person this item is listed under (null for top-level people). */
   kindUnder: FamilyLinkKind | null;
   parents: OutlineParent[];
   partners: OutlinePartner[];
+  siblings: OutlineSibling[];
   /** Children listed under this person. A child already listed elsewhere appears again as a reference. */
   children: OutlineItem[];
   /** True when this person is already described in full elsewhere in the outline. */
@@ -468,16 +473,23 @@ export function buildOutline(graph: FamilyGraph): OutlineItem[] {
       kind: p.kind, ended: p.end_chapter_id !== null || p.end_reason !== null, endReason: p.end_reason, text: partnershipText(p)
     })).sort((a, b) => Number(a.ended) - Number(b.ended));
 
+  const siblingLinks = (graph.sibling_links ?? []).filter((s) => nodes.has(s.entry_a_id) && nodes.has(s.entry_b_id));
+  const siblingsOf = (id: string): OutlineSibling[] =>
+    siblingLinks.filter((s) => s.entry_a_id === id || s.entry_b_id === id).map((s) => ({
+      node: nodes.get(s.entry_a_id === id ? s.entry_b_id : s.entry_a_id)!, kind: s.kind, text: siblingKindLabel(s.kind)
+    }));
+
   const described = new Set<string>();
   const item = (id: string, kindUnder: FamilyLinkKind | null, depth: number): OutlineItem => {
     const node = nodes.get(id)!;
     const reference = described.has(id);
-    if (reference) return { node, kindUnder, parents: [], partners: [], children: [], reference };
+    if (reference) return { node, kindUnder, parents: [], partners: [], siblings: [], children: [], reference };
     described.add(id);
     return {
       node, kindUnder, reference,
       parents: parentsOf(id).map((l) => ({ node: nodes.get(l.parent_id)!, kind: l.kind })),
       partners: partnersOf(id),
+      siblings: siblingsOf(id),
       children: depth > 40 ? [] : childLinks(id).map((l) => item(l.child_id, l.kind, depth + 1))
     };
   };
@@ -489,6 +501,13 @@ export function buildOutline(graph: FamilyGraph): OutlineItem[] {
   // Anything not reached from a root (only possible in a cycle) is still listed.
   for (const n of graph.nodes) if (!described.has(n.id)) out.push(item(n.id, null, 0));
   return out;
+}
+
+/** The counts in the screen-reader summary. Sibling links are mentioned only when there are some. */
+export function familyCountsText(graph: FamilyGraph): string {
+  const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  const siblings = graph.sibling_links?.length ?? 0;
+  return `${n(graph.nodes.length, 'person', 'people')}, ${n(graph.links.length, 'parent link', 'parent links')}, ${n(graph.partnerships.length, 'partnership', 'partnerships')}${siblings ? `, ${n(siblings, 'sibling link', 'sibling links')}` : ''}`;
 }
 
 /** One-line description of a person's parents, for outlines and labels: "Mira (biological), Joss (step)". */
