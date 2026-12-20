@@ -284,4 +284,27 @@ mod tests {
         let st = dispatch(&c, "get_book_layout_cmd", &json!({"bookId": book_id})).unwrap();
         assert_eq!(st["settings"]["body"]["para_defaults"], json!({"indentFirst": 18.0, "align": "justify"}));
     }
+
+    #[test]
+    fn dispatch_runs_the_sibling_link_commands() {
+        let c = ctx();
+        let book = dispatch(&c, "get_book", &json!({})).unwrap();
+        let world_id = book["world_id"].as_str().unwrap().to_string();
+        let mut ids = vec![];
+        for name in ["Ann", "Bo"] {
+            let e = dispatch(&c, "create_entry_cmd", &json!({ "worldId": world_id, "entryType": "character", "name": name })).unwrap();
+            ids.push(e["id"].as_str().unwrap().to_string());
+        }
+        let link = dispatch(&c, "create_sibling_link_cmd", &json!({ "input": { "entry_a_id": ids[0], "entry_b_id": ids[1], "kind": "half" } })).unwrap();
+        assert_eq!(link["kind"], "half");
+        let listed = dispatch(&c, "list_entry_sibling_links_cmd", &json!({ "entryId": ids[0] })).unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["other_name"], "Bo");
+        let id = link["id"].as_str().unwrap();
+        let upd = dispatch(&c, "update_sibling_link_cmd", &json!({ "id": id, "update": { "kind": "step" } })).unwrap();
+        assert_eq!(upd["kind"], "step");
+        assert_eq!(dispatch(&c, "suggest_entry_siblings_cmd", &json!({ "entryId": ids[0] })).unwrap(), json!([]));
+        dispatch(&c, "delete_sibling_link_cmd", &json!({ "id": id })).unwrap();
+        assert!(dispatch(&c, "list_entry_sibling_links_cmd", &json!({ "entryId": ids[0] })).unwrap().as_array().unwrap().is_empty());
+    }
 }

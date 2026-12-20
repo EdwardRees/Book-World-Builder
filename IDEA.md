@@ -388,7 +388,7 @@ The goal: one app handles the whole world-building process across multiple books
 | Maps | Smallest useful version first (image + pins/regions); confirm client expectations. |
 | Spoilers | Schema fields exist from V1 (`visibility`, `reveal_chapter_id`); filtering logic arrives with publishing in V2. |
 | Data loss | The app holds the only copy of the manuscript: use autosave, revisions, and an export/backup option. |
-| Family trees | Parent links and partnerships are stored; siblings, cousins, and in-laws are computed. Layout needs a DAG or family-tree library (evaluate dagre, ELK, or a dedicated family-chart library). |
+| Family trees | Parent links, partnerships and sibling links are stored (siblings are entered directly, with suggestions from shared parents); grandparents, aunts/uncles, cousins, and in-laws are computed. Layout needs a DAG or family-tree library (evaluate dagre, ELK, or a dedicated family-chart library). |
 | Place hierarchy | One containment tree via `entries.parent_id`; block cycles; maps attach to places via pins, regions, and `maps.entry_id`. |
 | Wiki scope | V1 wiki is author-only: templates, links, backlinks, tags, search, family tree, places, and a lite audit. Systems, timelines, canvas, and story lens are deferred. |
 | Offline-first | No network dependency; V1 has a manual local backup only. Cloud backup/sync is V3 or V4. |
@@ -1047,7 +1047,7 @@ CREATE TABLE settings (
 - **"As of chapter N":** compare chapter order using the same `(series_order, position)` ordering; `NULL` start means "from the beginning," `NULL` end means "ongoing."
 - **Entry deletion:** foreign keys on chapter breakdowns, pins, and regions use `ON DELETE SET NULL` so deleting an entry never deletes manuscript content.
 - **Full-text search:** add an FTS5 index over `chapters.plain_text` and `entries.name/summary` in a later migration.
-- **Family tree queries:** load a character's `family_links` and `partnerships` with a recursive CTE to a depth limit, then compute siblings, cousins, and in-laws in Rust. Reject links that would make someone their own ancestor.
+- **Family tree queries:** load a character's `family_links`, `partnerships` and `sibling_links` with a recursive CTE to a depth limit, then compute grandparents, aunts/uncles, cousins, and in-laws in Rust (siblings are stored, not computed). Reject links that would make someone their own ancestor.
 - **Place hierarchy:** `entries.parent_id` forms the containment tree; use a recursive CTE for breadcrumbs and "contains" lists, and reject cycles on save.
 - **Wiki links:** rebuild an entry's `entry_links` rows whenever its `body` is saved. Resolve `[[text]]` through names, aliases, and slug redirects; unresolved links keep a NULL target and show up in the audit.
 - **Tags** are world-level. **Audit dismissals** let the author silence one specific finding.

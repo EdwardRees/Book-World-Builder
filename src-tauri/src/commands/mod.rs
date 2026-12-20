@@ -31,7 +31,7 @@ use chapters::*;
 use entries::*;
 use family::{
     CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
-    PartnershipInput, PartnershipUpdate,
+    PartnershipInput, PartnershipUpdate, SiblingLink, SiblingLinkInput, SiblingLinkUpdate, EntrySiblingLink, SiblingSuggestion,
 };
 use glossary::*;
 use maps::{
@@ -721,6 +721,26 @@ pub fn delete_family_link_cmd(db: State<Db>, id: String) -> DbResult<()> {
 
 pub fn list_entry_family_links_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<EntryFamilyLink>> {
     db.with(|c| family::list_entry_family_links(c, &entry_id))
+}
+
+pub fn create_sibling_link_cmd(db: State<Db>, input: SiblingLinkInput) -> DbResult<SiblingLink> {
+    db.with(|c| family::create_sibling_link(c, input))
+}
+
+pub fn update_sibling_link_cmd(db: State<Db>, id: String, update: SiblingLinkUpdate) -> DbResult<SiblingLink> {
+    db.with(|c| family::update_sibling_link(c, &id, update))
+}
+
+pub fn delete_sibling_link_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| family::delete_sibling_link(c, &id))
+}
+
+pub fn list_entry_sibling_links_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<EntrySiblingLink>> {
+    db.with(|c| family::list_entry_sibling_links(c, &entry_id))
+}
+
+pub fn suggest_entry_siblings_cmd(db: State<Db>, entry_id: String) -> DbResult<Vec<SiblingSuggestion>> {
+    db.with(|c| family::suggest_entry_siblings(c, &entry_id))
 }
 
 pub fn create_partnership_cmd(db: State<Db>, input: PartnershipInput) -> DbResult<Partnership> {
