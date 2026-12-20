@@ -6,7 +6,7 @@
    * Rules are enforced by the backend (same world, characters only, no loops, no duplicates); its message
    * is shown as-is when a change is refused.
    */
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { data } from '$lib/data';
   import EntryPicker from '$lib/components/EntryPicker.svelte';
@@ -60,7 +60,10 @@
       await reload();
       return true;
     } catch (e) {
-      error = String(e);
+      // reload anyway (part of the change may have gone through, e.g. "Add selected"), then show the refusal
+      const msg = String(e);
+      await reload();
+      error = msg;
       return false;
     }
   }
@@ -151,7 +154,7 @@
     error = null;
     try {
       suggested = (await data.suggestEntrySiblings(entryId)).map((s) => ({ s, checked: false }));
-      await Promise.resolve();
+      await tick();
       suggestEl?.focus();
     } catch (e) {
       error = String(e);
