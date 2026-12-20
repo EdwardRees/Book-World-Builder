@@ -1,17 +1,19 @@
-//! Family lines (IDEA.md 4.9.1): parent -> child links, partnerships, computed relatives and the
-//! focus-mode family graph.
+//! Family lines (IDEA.md 4.9.1): parent -> child links, partnerships, sibling links, computed relatives and
+//! the focus-mode family graph.
 //!
-//! Only parent links and partnerships are stored. Siblings, half-siblings, grandparents, aunts and uncles,
-//! cousins and in-laws are computed from those rows by the pure functions on `FamilyData`.
+//! Parent links, partnerships and sibling links are stored. Siblings, half-siblings and step-siblings are
+//! recorded by the user (`sibling_links`); the parent-based rule below is only a suggestion
+//! (`FamilyData::suggested_siblings`). Grandparents, aunts and uncles, cousins and in-laws are computed from
+//! those rows by the pure functions on `FamilyData`.
 //!
 //! Conventions
-//! - A "core" parent link is `biological` or `adoptive`. Derived blood-or-legal relatives (siblings,
-//!   grandparents, aunts/uncles, cousins) follow core links only. `step`, `foster` and `guardian` links are
+//! - A "core" parent link is `biological` or `adoptive`. Derived blood-or-legal relatives (grandparents,
+//!   aunts/uncles, cousins) and the sibling suggestion follow core links only. `step`, `foster` and `guardian` links are
 //!   shown as parents/children but don't make anyone a sibling, grandparent or cousin.
-//! - Full siblings have identical core parent sets (so two children of the same single recorded parent
+//! - Suggested full siblings have identical core parent sets (so two children of the same single recorded parent
 //!   count as full siblings: there is no evidence otherwise); half-siblings share at least one parent but
-//!   not all of them.
-//! - Step-siblings are the core children of a person's step-parents: parents linked with kind `step`, plus
+//!   not all of them. Sibling links have no chapter range: they are always active, even with "as of chapter".
+//! - Suggested step-siblings are the core children of a person's step-parents: parents linked with kind `step`, plus
 //!   anyone who has a partnership with one of the person's core parents without being a core parent
 //!   themselves. People who are already full or half siblings are never listed as step-siblings.
 //! - Time ("as of chapter") uses the graph module's rule: a span is active when start <= chapter <= end in
@@ -25,6 +27,7 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
 pub const LINK_KINDS: &[&str] = &["biological", "adoptive", "step", "foster", "guardian"];
+pub const SIBLING_KINDS: &[&str] = &["full", "half", "step"];
 pub const PARTNER_KINDS: &[&str] = &["marriage", "partnership", "betrothal", "other"];
 pub const END_REASONS: &[&str] = &["divorce", "death", "separation", "annulment", "other"];
 /// The most generations a focus graph will walk in either direction.
@@ -78,6 +81,41 @@ pub struct EntryFamilyLink {
     pub other_name: String,
     /// True when this entry is the parent (the other end is the child).
     pub entry_is_parent: bool,
+}
+
+/// A recorded sibling pair, stored in a fixed order (`entry_a_id` < `entry_b_id`).
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SiblingLink {
+    pub id: String,
+    pub entry_a_id: String,
+    pub entry_b_id: String,
+    pub kind: String,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SiblingLinkInput {
+    pub entry_a_id: String,
+    pub entry_b_id: String,
+    /// Defaults to `full`.
+    pub kind: Option<String>,
+    pub notes: Option<String>,
+}
+
+/// Omitted keys are unchanged; null clears the notes. The two ends are fixed.
+#[derive(Debug, Deserialize, Default)]
+pub struct SiblingLinkUpdate {
+    pub kind: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub notes: Option<Option<String>>,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct EntrySiblingLink {
+    #[serde(flatten)]
+    pub link: SiblingLink,
+    pub other_entry_id: String,
+    pub other_name: String,
 }
 
 /// A partnership. The pair is stored in a fixed order (`entry_a_id` < `entry_b_id`), so the same two people
@@ -149,6 +187,11 @@ fn check_link_kind(k: &str) -> DbResult<String> {
 fn check_partner_kind(k: &str) -> DbResult<String> {
     let t = k.trim().to_lowercase();
     if PARTNER_KINDS.contains(&t.as_str()) { Ok(t) } else { Err(DbError::Invalid(format!("A partnership kind must be one of: {}.", PARTNER_KINDS.join(", ")))) }
+}
+
+fn check_sibling_kind(k: &str) -> DbResult<String> {
+    let t = k.trim().to_lowercase();
+    if SIBLING_KINDS.contains(&t.as_str()) { Ok(t) } else { Err(DbError::Invalid(format!("A sibling kind must be one of: {}.", SIBLING_KINDS.join(", ")))) }
 }
 
 fn check_end_reason(r: Option<String>) -> DbResult<Option<String>> {
@@ -302,6 +345,82 @@ pub fn list_entry_family_links(conn: &Connection, entry_id: &str) -> DbResult<Ve
 }
 
 // ---------------------------------------------------------------
+// Sibling links
+// ---------------------------------------------------------------
+
+const SIBLING_COLS: &str = "id, entry_a_id, entry_b_id, kind, notes";
+
+fn row_sibling(r: &rusqlite::Row) -> rusqlite::Result<SiblingLink> {
+    Ok(SiblingLink { id: r.get(0)?, entry_a_id: r.get(1)?, entry_b_id: r.get(2)?, kind: r.get(3)?, notes: r.get(4)? })
+}
+
+pub fn get_sibling_link(conn: &Connection, id: &str) -> DbResult<SiblingLink> {
+    conn.query_row(&format!("SELECT {SIBLING_COLS} FROM sibling_links WHERE id=?1"), [id], row_sibling)
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("sibling link {id}")))
+}
+
+pub fn create_sibling_link(conn: &Connection, i: SiblingLinkInput) -> DbResult<SiblingLink> {
+    if i.entry_a_id == i.entry_b_id {
+        return Err(DbError::Invalid("A character can't be their own sibling.".into()));
+    }
+    let kind = check_sibling_kind(i.kind.as_deref().unwrap_or("full"))?;
+    let aw = character_world(conn, &i.entry_a_id)?;
+    let bw = character_world(conn, &i.entry_b_id)?;
+    if aw != bw {
+        return Err(DbError::Invalid("Both siblings must belong to the same world.".into()));
+    }
+    let (a, b) = if i.entry_a_id <= i.entry_b_id { (i.entry_a_id, i.entry_b_id) } else { (i.entry_b_id, i.entry_a_id) };
+    let dup: i64 = conn.query_row("SELECT count(*) FROM sibling_links WHERE entry_a_id=?1 AND entry_b_id=?2", params![a, b], |r| r.get(0))?;
+    if dup > 0 {
+        return Err(DbError::Invalid("They are already recorded as siblings.".into()));
+    }
+    let id = new_id();
+    conn.execute(
+        "INSERT INTO sibling_links (id, entry_a_id, entry_b_id, kind, notes) VALUES (?1,?2,?3,?4,?5)",
+        params![id, a, b, kind, clean_opt(i.notes)],
+    )?;
+    get_sibling_link(conn, &id)
+}
+
+pub fn update_sibling_link(conn: &Connection, id: &str, u: SiblingLinkUpdate) -> DbResult<SiblingLink> {
+    let cur = get_sibling_link(conn, id)?;
+    let kind = match u.kind {
+        Some(k) => check_sibling_kind(&k)?,
+        None => cur.kind,
+    };
+    let notes = match u.notes {
+        Some(v) => clean_opt(v),
+        None => cur.notes,
+    };
+    conn.execute("UPDATE sibling_links SET kind=?1, notes=?2 WHERE id=?3", params![kind, notes, id])?;
+    get_sibling_link(conn, id)
+}
+
+pub fn delete_sibling_link(conn: &Connection, id: &str) -> DbResult<()> {
+    let n = conn.execute("DELETE FROM sibling_links WHERE id=?1", [id])?;
+    if n == 0 {
+        return Err(DbError::NotFound(format!("sibling link {id}")));
+    }
+    Ok(())
+}
+
+/// Every sibling link the character is part of, ordered by the other person's name.
+pub fn list_entry_sibling_links(conn: &Connection, entry_id: &str) -> DbResult<Vec<EntrySiblingLink>> {
+    entry_info(conn, entry_id)?;
+    let mut stmt = conn.prepare(&format!("SELECT {SIBLING_COLS} FROM sibling_links WHERE entry_a_id=?1 OR entry_b_id=?1"))?;
+    let links = stmt.query_map([entry_id], row_sibling)?.collect::<Result<Vec<_>, _>>()?;
+    let mut out = Vec::new();
+    for l in links {
+        let other = if l.entry_a_id == entry_id { l.entry_b_id.clone() } else { l.entry_a_id.clone() };
+        let other_name = entry_name(conn, &other)?;
+        out.push(EntrySiblingLink { link: l, other_entry_id: other, other_name });
+    }
+    out.sort_by(|x, y| (x.other_name.to_lowercase(), &x.link.id).cmp(&(y.other_name.to_lowercase(), &y.link.id)));
+    Ok(out)
+}
+
+// ---------------------------------------------------------------
 // Partnerships
 // ---------------------------------------------------------------
 
@@ -437,6 +556,8 @@ pub fn list_entry_partnerships(conn: &Connection, entry_id: &str) -> DbResult<Ve
 pub struct FamilyData {
     pub links: Vec<FamilyLink>,
     pub partnerships: Vec<Partnership>,
+    /// Stored sibling pairs; never filtered by chapter.
+    pub sibling_links: Vec<SiblingLink>,
 }
 
 type Ids = BTreeSet<String>;
@@ -469,8 +590,28 @@ impl FamilyData {
             .collect()
     }
 
-    /// (full siblings, half-siblings): people sharing a core parent; full when the core parent sets are identical.
+    /// Stored siblings of `id` with the given link kind.
+    fn linked(&self, id: &str, kind: &str) -> Ids {
+        self.sibling_links
+            .iter()
+            .filter(|l| l.kind == kind && (l.entry_a_id == id || l.entry_b_id == id))
+            .map(|l| if l.entry_a_id == id { l.entry_b_id.clone() } else { l.entry_a_id.clone() })
+            .collect()
+    }
+
+    /// (full siblings, half-siblings) recorded for `id`.
     pub fn siblings(&self, id: &str) -> (Ids, Ids) {
+        (self.linked(id, "full"), self.linked(id, "half"))
+    }
+
+    /// Step-siblings recorded for `id`.
+    pub fn step_siblings(&self, id: &str) -> Ids {
+        self.linked(id, "step")
+    }
+
+    /// Suggestion only (nothing reads it back): (full, half, step) by the parent-based rule. People sharing a
+    /// core parent are full when the core parent sets are identical, else half; step come through step-parents.
+    pub fn suggested_siblings(&self, id: &str) -> (Ids, Ids, Ids) {
         let mine = self.core_parent_ids(id);
         let (mut full, mut half) = (Ids::new(), Ids::new());
         for p in &mine {
@@ -483,11 +624,12 @@ impl FamilyData {
         }
         // a person reached through two shared parents is full, never also half
         half.retain(|h| !full.contains(h));
-        (full, half)
+        let step = self.suggested_step(id, &full, &half);
+        (full, half, step)
     }
 
     /// Core children of the person's step-parents; see the module notes.
-    pub fn step_siblings(&self, id: &str) -> Ids {
+    fn suggested_step(&self, id: &str, full: &Ids, half: &Ids) -> Ids {
         let core = self.core_parent_ids(id);
         let mut step_parents: Ids = self.links.iter().filter(|l| l.child_id == id && l.kind == "step").map(|l| l.parent_id.clone()).collect();
         for p in &core {
@@ -497,7 +639,6 @@ impl FamilyData {
                 }
             }
         }
-        let (full, half) = self.siblings(id);
         let mut out = Ids::new();
         for sp in step_parents {
             for c in self.core_child_ids(&sp) {
@@ -623,7 +764,84 @@ fn load_family(conn: &Connection, world_id: &str, as_of: Option<&str>) -> DbResu
         .into_iter()
         .filter(|p| on(&p.start_chapter_id, &p.end_chapter_id))
         .collect();
-    Ok(FamilyData { links, partnerships })
+    // sibling links have no chapter range: always loaded, whatever `as_of` says
+    let mut stmt = conn.prepare(
+        "SELECT s.id, s.entry_a_id, s.entry_b_id, s.kind, s.notes
+         FROM sibling_links s JOIN entries e ON e.id = s.entry_a_id WHERE e.world_id = ?1 ORDER BY s.rowid",
+    )?;
+    let sibling_links = stmt.query_map([world_id], row_sibling)?.collect::<Result<Vec<_>, _>>()?;
+    Ok(FamilyData { links, partnerships, sibling_links })
+}
+
+// ---------------------------------------------------------------
+// Sibling seed and suggestions
+// ---------------------------------------------------------------
+
+/// One-off, run by the migration that adds `sibling_links`: stores a row for every pair the old parent-based rule
+/// (`suggested_siblings`) finds, in every world, so existing trees keep showing the same siblings. Chapter ranges
+/// are ignored; a pair found as more than one kind is stored once, full over half over step. Existing rows are
+/// kept (`INSERT OR IGNORE`), so running it again adds nothing. Returns the number of rows added.
+pub fn seed_sibling_links(conn: &Connection) -> DbResult<usize> {
+    let worlds: Vec<String> = conn.prepare("SELECT id FROM worlds ORDER BY rowid")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let rank = |k: &str| SIBLING_KINDS.iter().position(|x| *x == k).unwrap_or(usize::MAX);
+    let mut added = 0;
+    for w in worlds {
+        // only parent links and partnerships drive the rule; stored sibling rows must not
+        let data = FamilyData { sibling_links: Vec::new(), ..load_family(conn, &w, None)? };
+        let children: Ids = data.links.iter().map(|l| l.child_id.clone()).collect();
+        let mut pairs: std::collections::BTreeMap<(String, String), &str> = std::collections::BTreeMap::new();
+        for p in &children {
+            let (full, half, step) = data.suggested_siblings(p);
+            for (kind, set) in [("full", full), ("half", half), ("step", step)] {
+                for q in set {
+                    let key = if *p < q { (p.clone(), q) } else { (q, p.clone()) };
+                    let cur = pairs.entry(key).or_insert(kind);
+                    if rank(kind) < rank(cur) {
+                        *cur = kind;
+                    }
+                }
+            }
+        }
+        for ((a, b), kind) in pairs {
+            added += conn.execute(
+                "INSERT OR IGNORE INTO sibling_links (id, entry_a_id, entry_b_id, kind) VALUES (?1,?2,?3,?4)",
+                params![new_id(), a, b, kind],
+            )?;
+        }
+    }
+    Ok(added)
+}
+
+/// Someone the parent-based rule says is a sibling of the entry, not yet recorded.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct SiblingSuggestion {
+    pub entry_id: String,
+    pub name: String,
+    pub slug: String,
+    pub kind: String,
+}
+
+/// `suggested_siblings` for the entry (ignoring chapter ranges), minus anyone already linked to it as a sibling of
+/// any kind, sorted by name (case-insensitive) then id. Nothing is stored.
+pub fn suggest_entry_siblings(conn: &Connection, entry_id: &str) -> DbResult<Vec<SiblingSuggestion>> {
+    let (world, _) = entry_info(conn, entry_id)?;
+    let data = load_family(conn, &world, None)?;
+    let (f, h) = data.siblings(entry_id);
+    let linked: Ids = f.into_iter().chain(h).chain(data.step_siblings(entry_id)).collect();
+    let (full, half, step) = data.suggested_siblings(entry_id);
+    let mut out = Vec::new();
+    for (kind, set) in [("full", full), ("half", half), ("step", step)] {
+        for id in set {
+            if linked.contains(&id) {
+                continue;
+            }
+            let (name, slug): (String, String) =
+                conn.query_row("SELECT name, slug FROM entries WHERE id=?1", [&id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            out.push(SiblingSuggestion { entry_id: id, name, slug, kind: kind.into() });
+        }
+    }
+    out.sort_by(|x, y| (x.name.to_lowercase(), &x.entry_id).cmp(&(y.name.to_lowercase(), &y.entry_id)));
+    Ok(out)
 }
 
 // ---------------------------------------------------------------
@@ -648,6 +866,8 @@ pub struct FamilyGraph {
     /// Parent -> child edges between the nodes.
     pub links: Vec<FamilyLink>,
     pub partnerships: Vec<Partnership>,
+    /// Stored sibling links between the nodes.
+    pub sibling_links: Vec<SiblingLink>,
     /// With `whole_family`, the number of people the tree would have had before it was cut to `MAX_TREE_PEOPLE`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated_from: Option<usize>,
@@ -721,7 +941,9 @@ fn nearest_people(conn: &Connection, data: &FamilyData, shown: &Ids, rank: &Hash
 /// descendants (a child's other parent, married or not); and the partners of everyone shown (so couples are
 /// complete). With `include_spouse_families`, each partner's own ancestors and descendants (same limits) are
 /// shown too. Siblings, uncles and cousins are not drawn unless they fall in those sets: they are listed
-/// by `character_relatives`. Generations are capped at `MAX_GENERATIONS`.
+/// by `character_relatives`. With `whole_family`, the stored siblings of the focus and of each ancestor shown
+/// (one step, any kind) join as extra roots at the same generation, with their descendants, when they have no
+/// recorded parent of their own. Generations are capped at `MAX_GENERATIONS`.
 pub fn get_family_graph(
     conn: &Connection, entry_id: &str, ancestors: u8, descendants: u8, include_spouse_families: bool, whole_family: bool,
     as_of_chapter_id: Option<&str>,
@@ -736,14 +958,28 @@ pub fn get_family_graph(
     let mut descendant_set = Ids::new();
     if whole_family {
         // everyone descended from the focus or from any of their ancestors, k steps up reaching k + `down` steps down
-        let mut roots = vec![(entry_id.to_string(), 0u8)];
-        roots.extend(data.ancestors(entry_id, up));
-        for (root, k) in roots {
-            let r = rank.entry(root.clone()).or_insert((k, k));
-            *r = (*r).min((k, k));
+        // each root is (person, k steps up, rank); a root reaches k + `down` steps down
+        let mut roots = vec![(entry_id.to_string(), 0u8, (0u8, 0u8))];
+        roots.extend(data.ancestors(entry_id, up).into_iter().map(|(a, k)| (a, k, (k, k))));
+        // A root's stored sibling (any kind) is a root too, one step only, at the same generation, but only when it
+        // has no recorded parent: one with parents is already reached through them (or deliberately not, when they
+        // are past the generation limit). Its rank is its real distance, a child of the shared ancestor k + 1 up.
+        let mut siblings = Vec::new();
+        for (root, k, _) in &roots {
+            let (full, half) = data.siblings(root);
+            for s in full.into_iter().chain(half).chain(data.step_siblings(root)) {
+                if data.parent_ids(&s).is_empty() {
+                    siblings.push((s, *k, (k.saturating_add(2), k.saturating_add(1))));
+                }
+            }
+        }
+        roots.extend(siblings);
+        for (root, k, root_rank) in roots {
+            let r = rank.entry(root.clone()).or_insert(root_rank);
+            *r = (*r).min(root_rank);
             shown.insert(root.clone());
             for (d, j) in data.descendants_deep(&root, k.saturating_add(down)) {
-                let key = (k.saturating_add(j), k);
+                let key = (root_rank.0.saturating_add(j), root_rank.1);
                 let r = rank.entry(d.clone()).or_insert(key);
                 *r = (*r).min(key);
                 descendant_set.insert(d.clone());
@@ -788,7 +1024,9 @@ pub fn get_family_graph(
     let links = data.links.into_iter().filter(|l| shown.contains(&l.parent_id) && shown.contains(&l.child_id)).collect();
     let partnerships =
         data.partnerships.into_iter().filter(|p| shown.contains(&p.entry_a_id) && shown.contains(&p.entry_b_id)).collect();
-    Ok(FamilyGraph { focus_id: entry_id.into(), nodes, links, partnerships, truncated_from })
+    let sibling_links =
+        data.sibling_links.into_iter().filter(|l| shown.contains(&l.entry_a_id) && shown.contains(&l.entry_b_id)).collect();
+    Ok(FamilyGraph { focus_id: entry_id.into(), nodes, links, partnerships, sibling_links, truncated_from })
 }
 
 // ---------------------------------------------------------------
@@ -823,7 +1061,7 @@ pub struct PartnerRelative {
     pub partnership_id: String,
 }
 
-/// Everything about a character's family the infobox shows. All of it is computed, none stored.
+/// Everything about a character's family the infobox shows. Parents, partners, children and siblings are stored rows; grandparents, aunts/uncles, cousins and in-laws are computed from them.
 #[derive(Debug, Serialize, Clone, PartialEq, Default)]
 pub struct CharacterRelatives {
     pub parents: Vec<LinkedRelative>,
@@ -1284,23 +1522,24 @@ mod tests {
         f.partner(&mum, &dad, "marriage", None, None).unwrap();
         f.partner(&dad, &wife2, "marriage", Some(2), None).unwrap();
         f.partner(&mum, &ex, "partnership", Some(0), Some(1)).unwrap();
+        seed_sibling_links(&f.conn).unwrap();
         Tree { f, gran, grandpa, mum, dad, alex, bea, cal, ex, dee, wife2, uncle, cuz, aunt, cuz2 }
     }
 
     #[test]
-    fn full_and_half_siblings() {
+    fn suggested_siblings_follow_the_old_rules() {
         let t = tree();
         let d = t.f.data();
-        let (full, half) = d.siblings(&t.alex);
+        let (full, half, _) = d.suggested_siblings(&t.alex);
         assert_eq!(t.f.names(&full), vec!["Bea"]);
         assert_eq!(t.f.names(&half), vec!["Cal", "Dee"]);
-        let (full, half) = d.siblings(&t.cal);
+        let (full, half, _) = d.suggested_siblings(&t.cal);
         assert!(full.is_empty());
         assert_eq!(t.f.names(&half), vec!["Alex", "Bea"]);
         // Mum's own full sibling
-        assert_eq!(t.f.names(&d.siblings(&t.mum).0), vec!["Uncle"]);
+        assert_eq!(t.f.names(&d.suggested_siblings(&t.mum).0), vec!["Uncle"]);
         // no parents, no siblings
-        assert_eq!(d.siblings(&t.gran), (Ids::new(), Ids::new()));
+        assert_eq!(d.suggested_siblings(&t.gran), (Ids::new(), Ids::new(), Ids::new()));
     }
 
     #[test]
@@ -1311,12 +1550,12 @@ mod tests {
         f.bio(&m, &b);
         let d = f.data();
         // both have the same single recorded parent: nothing says they differ, so they are full siblings
-        assert_eq!(f.names(&d.siblings(&a).0), vec!["B"]);
+        assert_eq!(f.names(&d.suggested_siblings(&a).0), vec!["B"]);
         // once one of them gets a second parent, they become half-siblings
         let dad = f.person("Dad");
         f.bio(&dad, &b);
         let d = f.data();
-        let (full, half) = d.siblings(&a);
+        let (full, half, _) = d.suggested_siblings(&a);
         assert!(full.is_empty());
         assert_eq!(f.names(&half), vec!["B"]);
         let _ = c;
@@ -1333,8 +1572,8 @@ mod tests {
         f.link(&p, &ward, "guardian").unwrap();
         f.link(&p, &stepchild, "step").unwrap();
         let d = f.data();
-        assert_eq!(f.names(&d.siblings(&bio).0), vec!["Adopted"]);
-        assert!(d.siblings(&fostered).0.is_empty() && d.siblings(&ward).0.is_empty() && d.siblings(&stepchild).0.is_empty());
+        assert_eq!(f.names(&d.suggested_siblings(&bio).0), vec!["Adopted"]);
+        assert!(d.suggested_siblings(&fostered).0.is_empty() && d.suggested_siblings(&ward).0.is_empty() && d.suggested_siblings(&stepchild).0.is_empty());
         // all five are P's children; only the core two are core children
         assert_eq!(d.child_ids(&p).len(), 5);
         assert_eq!(f.names(&d.core_child_ids(&p)), vec!["Adopted", "Bio"]);
@@ -1356,14 +1595,14 @@ mod tests {
         // Mum's partner is Kid's step-parent even with no explicit link
         f.partner(&mum, &stepdad, "marriage", None, None).unwrap();
         let d = f.data();
-        assert_eq!(f.names(&d.step_siblings(&kid)), vec!["Stepkid"]);
-        assert_eq!(f.names(&d.step_siblings(&stepkid)), vec!["BioSib", "Kid"]);
-        assert!(d.siblings(&kid).1.is_empty(), "step-siblings aren't half-siblings");
+        assert_eq!(f.names(&d.suggested_siblings(&kid).2), vec!["Stepkid"]);
+        assert_eq!(f.names(&d.suggested_siblings(&stepkid).2), vec!["BioSib", "Kid"]);
+        assert!(d.suggested_siblings(&kid).1.is_empty(), "step-siblings aren't half-siblings");
         // an explicit step link counts too (no partnership recorded)
         let (lone, step_parent, sk2) = (f.person("Lone"), f.person("Sp"), f.person("Sk2"));
         f.link(&step_parent, &lone, "step").unwrap();
         f.bio(&step_parent, &sk2);
-        assert_eq!(f.names(&f.data().step_siblings(&lone)), vec!["Sk2"]);
+        assert_eq!(f.names(&f.data().suggested_siblings(&lone).2), vec!["Sk2"]);
     }
 
     #[test]
@@ -1411,6 +1650,7 @@ mod tests {
         f.bio(&first, &child1);
         f.bio(&a, &child2);
         f.bio(&second, &child2);
+        seed_sibling_links(&f.conn).unwrap();
         let r = character_relatives(&f.conn, &a).unwrap();
         assert_eq!(r.partners.iter().map(|p| (p.name.as_str(), p.ended, p.end_reason.as_deref())).collect::<Vec<_>>(),
                    vec![("Second", false, None), ("First", true, Some("death"))]);
@@ -1843,5 +2083,281 @@ mod tests {
         names.sort();
         assert_eq!(names, vec!["tree.PNG", "tree.svg"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---------- sibling links ----------
+
+    fn sib(f: &Fx, a: &str, b: &str, kind: Option<&str>) -> DbResult<SiblingLink> {
+        create_sibling_link(
+            &f.conn,
+            SiblingLinkInput { entry_a_id: a.into(), entry_b_id: b.into(), kind: kind.map(String::from), notes: None },
+        )
+    }
+
+    #[test]
+    fn sibling_link_create_list_update_delete() {
+        let f = fx();
+        let (a, b) = (f.person("Ada"), f.person("Bo"));
+        let l = sib(&f, &a, &b, Some("full")).unwrap();
+        assert_eq!(l.kind, "full");
+        let la = list_entry_sibling_links(&f.conn, &a).unwrap();
+        let lb = list_entry_sibling_links(&f.conn, &b).unwrap();
+        assert_eq!((la.len(), lb.len()), (1, 1));
+        assert_eq!(la[0].other_name, "Bo");
+        assert_eq!(lb[0].other_name, "Ada");
+        let u = update_sibling_link(&f.conn, &l.id, SiblingLinkUpdate { kind: Some("half".into()), notes: Some(Some("x".into())) }).unwrap();
+        assert_eq!((u.kind.as_str(), u.notes.as_deref()), ("half", Some("x")));
+        delete_sibling_link(&f.conn, &l.id).unwrap();
+        assert!(matches!(delete_sibling_link(&f.conn, &l.id), Err(DbError::NotFound(_))));
+        assert!(list_entry_sibling_links(&f.conn, &a).unwrap().is_empty());
+    }
+
+    #[test]
+    fn sibling_link_order_is_normalised_and_duplicates_refused() {
+        let f = fx();
+        let (a, b) = (f.person("Ada"), f.person("Bo"));
+        let first = sib(&f, &b, &a, None).unwrap();
+        assert!(first.entry_a_id < first.entry_b_id);
+        assert_eq!(first.kind, "full");
+        assert!(matches!(sib(&f, &a, &b, None), Err(DbError::Invalid(_))));
+        assert!(matches!(sib(&f, &b, &a, None), Err(DbError::Invalid(_))));
+    }
+
+    #[test]
+    fn sibling_link_validation() {
+        let f = fx();
+        let (a, b) = (f.person("Ada"), f.person("Bo"));
+        assert!(matches!(sib(&f, &a, &a, None), Err(DbError::Invalid(_))));
+        conn_world2(&f);
+        let alien: String = f.conn.query_row("SELECT id FROM entries WHERE world_id='w2'", [], |r| r.get(0)).unwrap();
+        assert!(matches!(sib(&f, &a, &alien, None), Err(DbError::Invalid(_))));
+        let place = create_entry(&f.conn, &f.world, "place", "Marsh").unwrap().summary.id;
+        assert!(matches!(sib(&f, &a, &place, None), Err(DbError::Invalid(_))));
+        assert!(matches!(sib(&f, &a, &b, Some("cousin")), Err(DbError::Invalid(_))));
+        let l = sib(&f, &a, &b, None).unwrap();
+        let bad = update_sibling_link(&f.conn, &l.id, SiblingLinkUpdate { kind: Some("cousin".into()), notes: None });
+        assert!(matches!(bad, Err(DbError::Invalid(_))));
+    }
+
+    #[test]
+    fn sibling_link_cascades_when_a_person_is_deleted() {
+        let f = fx();
+        let (a, b) = (f.person("Ada"), f.person("Bo"));
+        sib(&f, &a, &b, None).unwrap();
+        f.conn.execute("DELETE FROM entries WHERE id=?1", [&a]).unwrap();
+        let n: i64 = f.conn.query_row("SELECT count(*) FROM sibling_links", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn graph_lists_sibling_links_between_shown_people() {
+        let f = fx();
+        let (p, k, s) = (f.person("P"), f.person("K"), f.person("S"));
+        f.bio(&p, &k);
+        sib(&f, &k, &s, Some("full")).unwrap();
+        let g = get_family_graph(&f.conn, &k, 1, 0, false, false, None).unwrap();
+        assert_eq!(node_names(&g), vec!["K", "P"]);
+        assert!(g.sibling_links.is_empty());
+        // once S is shown (as the child of the focus's partner... here, of the parent) the link appears
+        f.bio(&p, &s);
+        let g = get_family_graph(&f.conn, &p, 0, 1, false, false, None).unwrap();
+        assert_eq!(node_names(&g), vec!["K", "P", "S"]);
+        assert_eq!(g.sibling_links.len(), 1);
+        assert_eq!(g.sibling_links[0].kind, "full");
+    }
+
+    #[test]
+    fn whole_family_follows_a_parents_stored_sibling() {
+        let f = fx();
+        let (p, k, u, c) = (f.person("P"), f.person("K"), f.person("U"), f.person("UKid"));
+        f.bio(&p, &k);
+        f.bio(&u, &c);
+        sib(&f, &p, &u, Some("full")).unwrap();
+        let grand = f.person("UGrand");
+        f.bio(&c, &grand);
+        // U sits at the parents' generation, so its children are one step down (like cousins)
+        let g = get_family_graph(&f.conn, &k, 1, 0, false, true, None).unwrap();
+        assert_eq!(node_names(&g), vec!["K", "P", "U", "UKid"]);
+        let g = get_family_graph(&f.conn, &k, 1, 1, false, true, None).unwrap();
+        assert_eq!(node_names(&g), vec!["K", "P", "U", "UGrand", "UKid"]);
+        assert_eq!(g.sibling_links.len(), 1);
+        let l = &g.sibling_links[0];
+        assert!([&l.entry_a_id, &l.entry_b_id].contains(&&p) && [&l.entry_a_id, &l.entry_b_id].contains(&&u));
+        // not followed without whole_family
+        let g = get_family_graph(&f.conn, &k, 1, 1, false, false, None).unwrap();
+        assert_eq!(node_names(&g), vec!["K", "P"]);
+    }
+
+    #[test]
+    fn whole_family_does_not_add_seeded_siblings_who_have_parents() {
+        let t = tree();
+        assert!(!t.f.data().sibling_links.is_empty());
+        let views = |t: &Tree| -> Vec<Vec<String>> {
+            [(0, 0), (0, 2), (1, 0), (1, 1), (2, 0), (2, 2)]
+                .iter()
+                .flat_map(|&(up, down)| [t.alex.clone(), t.cal.clone(), t.dee.clone()].map(|p| node_names(&whole(t, &p, up, down, false))))
+                .collect()
+        };
+        let with_links = views(&t);
+        t.f.conn.execute("DELETE FROM sibling_links", []).unwrap();
+        assert_eq!(with_links, views(&t));
+    }
+
+    #[test]
+    fn whole_family_ranks_a_sibling_root_as_a_child_of_the_shared_parent() {
+        // a parentless stored sibling is two steps away (up to the shared parent, down to them), one step up:
+        // grandchildren (two steps, none up) come first when the tree is cut
+        let f = fx();
+        let (focus, s, child) = (f.person("Focus"), f.person("Sibling"), f.person("Child"));
+        sib(&f, &focus, &s, Some("full")).unwrap();
+        f.bio(&focus, &child);
+        for i in 0..160 {
+            let g = f.person(&format!("Grand{i:03}"));
+            f.bio(&child, &g);
+        }
+        let g = get_family_graph(&f.conn, &focus, 0, 2, false, true, None).unwrap();
+        assert!(g.truncated_from.is_some());
+        let names = node_names(&g);
+        assert!(names.contains(&"Child".to_string()) && !names.contains(&"Sibling".to_string()), "{names:?}");
+        // with room to spare the sibling is there
+        let small = fx();
+        let (a, b) = (small.person("A"), small.person("B"));
+        sib(&small, &a, &b, None).unwrap();
+        assert_eq!(node_names(&get_family_graph(&small.conn, &a, 0, 0, false, true, None).unwrap()), vec!["A", "B"]);
+    }
+
+    #[test]
+    fn sibling_triangle_terminates() {
+        let f = fx();
+        let (a, b, c) = (f.person("A"), f.person("B"), f.person("C"));
+        sib(&f, &a, &b, Some("full")).unwrap();
+        sib(&f, &b, &c, Some("half")).unwrap();
+        sib(&f, &a, &c, Some("step")).unwrap();
+        let g = get_family_graph(&f.conn, &a, 0, 0, false, true, None).unwrap();
+        assert_eq!(node_names(&g), vec!["A", "B", "C"]);
+        assert_eq!(g.sibling_links.len(), 3);
+    }
+
+    #[test]
+    fn deleted_person_leaves_no_sibling_edge() {
+        let f = fx();
+        let (a, b, c) = (f.person("A"), f.person("B"), f.person("C"));
+        sib(&f, &a, &b, None).unwrap();
+        sib(&f, &a, &c, None).unwrap();
+        f.conn.execute("DELETE FROM entries WHERE id=?1", [&b]).unwrap();
+        let g = get_family_graph(&f.conn, &a, 0, 0, false, true, None).unwrap();
+        assert_eq!(node_names(&g), vec!["A", "C"]);
+        assert_eq!(g.sibling_links.len(), 1);
+    }
+
+    #[test]
+    fn aunt_uncle_without_a_grandparent() {
+        let f = fx();
+        let (p, k, u, c) = (f.person("P"), f.person("K"), f.person("U"), f.person("UKid"));
+        f.bio(&p, &k);
+        f.bio(&u, &c);
+        sib(&f, &p, &u, Some("full")).unwrap();
+        let d = f.data();
+        assert!(d.grandparents(&k).is_empty());
+        assert_eq!(f.names(&d.aunts_uncles(&k)), vec!["U"]);
+        assert_eq!(f.names(&d.cousins(&k)), vec!["UKid"]);
+    }
+
+    #[test]
+    fn stored_links_not_parents_decide_siblings() {
+        let f = fx();
+        let (m, a, b) = (f.person("Mum"), f.person("A"), f.person("B"));
+        f.bio(&m, &a);
+        f.bio(&m, &b);
+        let d = f.data();
+        assert_eq!(d.siblings(&a), (Ids::new(), Ids::new()));
+        assert!(d.step_siblings(&a).is_empty());
+        sib(&f, &a, &b, Some("half")).unwrap();
+        let d = f.data();
+        assert_eq!(f.names(&d.siblings(&a).1), vec!["B"]);
+        assert_eq!(f.names(&d.siblings(&b).1), vec!["A"]);
+        assert!(d.siblings(&a).0.is_empty());
+    }
+
+    #[test]
+    fn step_links_do_not_appear_as_full_or_half() {
+        let f = fx();
+        let (a, b) = (f.person("A"), f.person("B"));
+        sib(&f, &a, &b, Some("step")).unwrap();
+        let d = f.data();
+        assert_eq!(d.siblings(&a), (Ids::new(), Ids::new()));
+        assert_eq!(f.names(&d.step_siblings(&a)), vec!["B"]);
+        assert_eq!(f.names(&d.step_siblings(&b)), vec!["A"]);
+    }
+
+    #[test]
+    fn sibling_links_ignore_as_of_chapter() {
+        let f = fx();
+        let (a, b) = (f.person("A"), f.person("B"));
+        sib(&f, &a, &b, Some("full")).unwrap();
+        let d = load_family(&f.conn, &f.world, Some(&f.ch[0])).unwrap();
+        assert_eq!(f.names(&d.siblings(&a).0), vec!["B"]);
+    }
+
+    fn stored(f: &Fx) -> Vec<(String, String, String)> {
+        let mut st = f.conn.prepare("SELECT entry_a_id, entry_b_id, kind FROM sibling_links ORDER BY entry_a_id, entry_b_id").unwrap();
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        rows.into_iter().map(|(a, b, k): (String, String, String)| (entry_name(&f.conn, &a).unwrap(), entry_name(&f.conn, &b).unwrap(), k)).collect()
+    }
+
+    #[test]
+    fn seed_prefers_full_over_half_over_step() {
+        let f = fx();
+        let (mum, dad, a, b) = (f.person("Mum"), f.person("Dad"), f.person("A"), f.person("B"));
+        // A and B share Mum (half); Dad is also B's step-parent, which would make A a step-sibling of B
+        f.bio(&mum, &a);
+        f.bio(&dad, &a);
+        f.bio(&mum, &b);
+        f.link(&dad, &b, "step").unwrap();
+        assert_eq!(seed_sibling_links(&f.conn).unwrap(), 1);
+        let rows = stored(&f);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].2, "half");
+        // the seed ignores chapter ranges on parent links and partnerships
+        let (p, x, y) = (f.person("P"), f.person("X"), f.person("Y"));
+        f.link_span(&p, &x, "biological", Some(0), Some(1)).unwrap();
+        f.link_span(&p, &y, "biological", Some(3), None).unwrap();
+        assert_eq!(seed_sibling_links(&f.conn).unwrap(), 1);
+        assert_eq!(seed_sibling_links(&f.conn).unwrap(), 0, "idempotent");
+        assert!(stored(&f).contains(&("X".into(), "Y".into(), "full".into())));
+    }
+
+    #[test]
+    fn seed_includes_step_siblings_through_a_parents_partner() {
+        let f = fx();
+        let (mum, step_dad, a, s) = (f.person("Mum"), f.person("StepDad"), f.person("A"), f.person("S"));
+        f.bio(&mum, &a);
+        f.bio(&step_dad, &s);
+        f.partner(&mum, &step_dad, "marriage", Some(2), None).unwrap();
+        assert_eq!(seed_sibling_links(&f.conn).unwrap(), 1);
+        assert_eq!(stored(&f)[0].2, "step");
+    }
+
+    #[test]
+    fn suggestions_exclude_existing_links_and_self() {
+        let f = fx();
+        let (mum, dad, a, b, c) = (f.person("Mum"), f.person("Dad"), f.person("A"), f.person("bea"), f.person("Cal"));
+        for k in [&a, &b, &c] { f.bio(&mum, k); }
+        f.bio(&dad, &a);
+        f.bio(&dad, &b);
+        let s = suggest_entry_siblings(&f.conn, &a).unwrap();
+        // sorted by lowercase name: "bea" before "Cal"
+        assert_eq!(s.iter().map(|x| (x.name.as_str(), x.kind.as_str())).collect::<Vec<_>>(), vec![("bea", "full"), ("Cal", "half")]);
+        assert_eq!(s[0].entry_id, b);
+        assert_eq!(s[0].slug, entry_slug(&f, &b));
+        sib(&f, &a, &b, Some("step")).unwrap();
+        let s = suggest_entry_siblings(&f.conn, &a).unwrap();
+        assert_eq!(s.iter().map(|x| x.entry_id.as_str()).collect::<Vec<_>>(), vec![c.as_str()]);
+        assert!(s.iter().all(|x| x.entry_id != a));
+        assert!(matches!(suggest_entry_siblings(&f.conn, "nope"), Err(DbError::NotFound(_))));
+    }
+
+    fn entry_slug(f: &Fx, id: &str) -> String {
+        f.conn.query_row("SELECT slug FROM entries WHERE id=?1", [id], |r| r.get(0)).unwrap()
     }
 }

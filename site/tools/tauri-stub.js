@@ -198,10 +198,11 @@
     { id: 'p2', entry_a_id: 'e_edric', entry_b_id: 'e_marit', kind: 'marriage', start_chapter_id: null, end_chapter_id: null, end_reason: 'death', notes: null }
   ];
   const BORN = { e_halvard: ['288 AL', '371 AL'], e_orsa: ['291 AL', null], e_edric: ['361 AL', '417 AL'], e_marit: ['365 AL', null], e_ysolde: ['398 AL', null], e_tobin: ['404 AL', null] };
+  const SIBLING_LINKS = [];
   const familyGraph = (focus) => ({
     focus_id: focus,
     nodes: Object.keys(BORN).map((id) => ({ id, name: byId[id].name, slug: byId[id].slug, profile_asset_id: ASSET_OF[id] ?? null, born: BORN[id][0], died: BORN[id][1] })),
-    links: FAMILY_LINKS, partnerships: PARTNERSHIPS
+    links: FAMILY_LINKS, partnerships: PARTNERSHIPS, sibling_links: SIBLING_LINKS
   });
 
   // ---------------------------------------------------------------- appearances / mentions
@@ -385,6 +386,14 @@
       const isParent = l.parent_id === a.entryId; const other = byId[isParent ? l.child_id : l.parent_id];
       return { ...l, other_entry_id: other.id, other_name: other.name, entry_is_parent: isParent };
     }),
+    create_sibling_link_cmd: (a) => { const l = { id: 'sb' + (SIBLING_LINKS.length + 1), entry_a_id: a.input.entry_a_id, entry_b_id: a.input.entry_b_id, kind: a.input.kind ?? 'full', notes: a.input.notes ?? null }; SIBLING_LINKS.push(l); return l; },
+    update_sibling_link_cmd: (a) => { const l = SIBLING_LINKS.find((x) => x.id === a.id); Object.assign(l, a.update); return l; },
+    delete_sibling_link_cmd: (a) => { const i = SIBLING_LINKS.findIndex((x) => x.id === a.id); if (i >= 0) SIBLING_LINKS.splice(i, 1); return null; },
+    list_entry_sibling_links_cmd: (a) => SIBLING_LINKS.filter((l) => l.entry_a_id === a.entryId || l.entry_b_id === a.entryId).map((l) => {
+      const other = byId[l.entry_a_id === a.entryId ? l.entry_b_id : l.entry_a_id];
+      return { ...l, other_entry_id: other.id, other_name: other.name };
+    }),
+    suggest_entry_siblings_cmd: () => [],
     list_entry_partnerships_cmd: (a) => PARTNERSHIPS.filter((p) => p.entry_a_id === a.entryId || p.entry_b_id === a.entryId).map((p) => {
       const other = byId[p.entry_a_id === a.entryId ? p.entry_b_id : p.entry_a_id];
       return { ...p, other_entry_id: other.id, other_name: other.name };
