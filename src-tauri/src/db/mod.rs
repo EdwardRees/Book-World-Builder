@@ -112,6 +112,10 @@ pub(crate) fn migrate_to(conn: &Connection, target: usize) -> DbResult<()> {
             // Existing entries have bodies but no derived text or link index yet.
             crate::commands::links::backfill_after_wiki_migration(&tx)?;
         }
+        if *name == "0015_sibling_links" {
+            // Siblings used to be computed from shared parents; store them so existing trees look the same.
+            crate::commands::family::seed_sibling_links(&tx)?;
+        }
         tx.pragma_update(None, "user_version", (i + 1) as i64)?;
         tx.commit()?;
     }
@@ -478,6 +482,39 @@ pub(crate) mod tests {
         conn.execute("DELETE FROM assets WHERE id='a'", []).unwrap();
         assert_eq!(conn.query_row("SELECT count(*) FROM asset_blobs", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "deleting an asset deletes its bytes");
         migrate(&conn).unwrap(); // running again changes nothing
+    }
+
+    #[test]
+    fn sibling_seed_runs_when_migrating_an_old_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrate_to(&conn, 14).unwrap();
+        // A and B share both parents (full); C shares only Mum (half of both).
+        conn.execute_batch(
+            "INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w','World','t','t');
+             INSERT INTO entries (id, world_id, type, name, slug, created_at, updated_at) VALUES
+               ('em','w','character','Mum','mum','t','t'), ('ed','w','character','Dad','dad','t','t'),
+               ('ex','w','character','Ex','ex','t','t'), ('ea','w','character','A','a','t','t'),
+               ('eb','w','character','B','b','t','t'), ('ec','w','character','C','c','t','t');
+             INSERT INTO family_links (id, parent_id, child_id, kind) VALUES
+               ('l1','em','ea','biological'), ('l2','ed','ea','biological'),
+               ('l3','em','eb','biological'), ('l4','ed','eb','biological'),
+               ('l5','em','ec','biological'), ('l6','ex','ec','biological');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let rows: Vec<(String, String, String)> = conn
+            .prepare("SELECT entry_a_id, entry_b_id, kind FROM sibling_links ORDER BY entry_a_id, entry_b_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let want = |a: &str, b: &str, k: &str| (a.to_string(), b.to_string(), k.to_string());
+        assert_eq!(rows, vec![want("ea", "eb", "full"), want("ea", "ec", "half"), want("eb", "ec", "half")]);
+        assert_eq!(crate::commands::family::seed_sibling_links(&conn).unwrap(), 0, "running the seed again adds nothing");
+        migrate(&conn).unwrap(); // running again changes nothing
+        assert_eq!(conn.query_row("SELECT count(*) FROM sibling_links", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
     }
 
     #[test]
