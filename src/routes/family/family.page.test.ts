@@ -31,7 +31,8 @@ const family: FamilyGraph = {
     { id: 'l1', parent_id: 'm', child_id: 'k', kind: 'biological', child_order: null, start_chapter_id: null, end_chapter_id: null, notes: null },
     { id: 'l2', parent_id: 'd', child_id: 'k', kind: 'biological', child_order: null, start_chapter_id: null, end_chapter_id: null, notes: null }
   ],
-  partnerships: [{ id: 'p1', entry_a_id: 'm', entry_b_id: 'd', kind: 'marriage', start_chapter_id: null, end_chapter_id: null, end_reason: null, notes: null }]
+  partnerships: [{ id: 'p1', entry_a_id: 'm', entry_b_id: 'd', kind: 'marriage', start_chapter_id: null, end_chapter_id: null, end_reason: null, notes: null }],
+  sibling_links: []
 };
 
 let app: ReturnType<typeof mount> | undefined;

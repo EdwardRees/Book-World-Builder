@@ -795,6 +795,8 @@ pub struct FamilyGraph {
     /// Parent -> child edges between the nodes.
     pub links: Vec<FamilyLink>,
     pub partnerships: Vec<Partnership>,
+    /// Stored sibling links between the nodes.
+    pub sibling_links: Vec<SiblingLink>,
     /// With `whole_family`, the number of people the tree would have had before it was cut to `MAX_TREE_PEOPLE`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated_from: Option<usize>,
@@ -868,7 +870,8 @@ fn nearest_people(conn: &Connection, data: &FamilyData, shown: &Ids, rank: &Hash
 /// descendants (a child's other parent, married or not); and the partners of everyone shown (so couples are
 /// complete). With `include_spouse_families`, each partner's own ancestors and descendants (same limits) are
 /// shown too. Siblings, uncles and cousins are not drawn unless they fall in those sets: they are listed
-/// by `character_relatives`. Generations are capped at `MAX_GENERATIONS`.
+/// by `character_relatives`. With `whole_family`, the stored siblings of the focus and of each ancestor shown
+/// (one step, any kind) join as extra roots at the same generation, with their descendants. Generations are capped at `MAX_GENERATIONS`.
 pub fn get_family_graph(
     conn: &Connection, entry_id: &str, ancestors: u8, descendants: u8, include_spouse_families: bool, whole_family: bool,
     as_of_chapter_id: Option<&str>,
@@ -885,6 +888,15 @@ pub fn get_family_graph(
         // everyone descended from the focus or from any of their ancestors, k steps up reaching k + `down` steps down
         let mut roots = vec![(entry_id.to_string(), 0u8)];
         roots.extend(data.ancestors(entry_id, up));
+        // each root's stored siblings (any kind) are roots too, one step only, at the same generation
+        let mut siblings = Vec::new();
+        for (root, k) in &roots {
+            let (full, half) = data.siblings(root);
+            for s in full.into_iter().chain(half).chain(data.step_siblings(root)) {
+                siblings.push((s, *k));
+            }
+        }
+        roots.extend(siblings);
         for (root, k) in roots {
             let r = rank.entry(root.clone()).or_insert((k, k));
             *r = (*r).min((k, k));
@@ -935,7 +947,9 @@ pub fn get_family_graph(
     let links = data.links.into_iter().filter(|l| shown.contains(&l.parent_id) && shown.contains(&l.child_id)).collect();
     let partnerships =
         data.partnerships.into_iter().filter(|p| shown.contains(&p.entry_a_id) && shown.contains(&p.entry_b_id)).collect();
-    Ok(FamilyGraph { focus_id: entry_id.into(), nodes, links, partnerships, truncated_from })
+    let sibling_links =
+        data.sibling_links.into_iter().filter(|l| shown.contains(&l.entry_a_id) && shown.contains(&l.entry_b_id)).collect();
+    Ok(FamilyGraph { focus_id: entry_id.into(), nodes, links, partnerships, sibling_links, truncated_from })
 }
 
 // ---------------------------------------------------------------
@@ -1793,9 +1807,10 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), g.nodes.len(), "no duplicate cards");
-        // one generation up reaches siblings but not cousins
+        // one generation up reaches siblings, and the stored siblings of each parent (uncle, aunt) with their children, but no grandparents
         let one = node_names(&whole(&t, &t.alex, 1, 0, false));
-        assert!(one.contains(&"Bea".to_string()) && !one.contains(&"Cuz".to_string()) && !one.contains(&"Uncle".to_string()));
+        assert!(one.contains(&"Bea".to_string()) && one.contains(&"Uncle".to_string()) && one.contains(&"Cuz".to_string()));
+        assert!(!one.contains(&"Gran".to_string()) && one.contains(&"Cuz2".to_string()));
     }
 
     #[test]
@@ -1826,14 +1841,15 @@ mod tests {
     }
 
     #[test]
-    fn whole_family_with_no_ancestors_is_just_the_descendants() {
+    fn whole_family_with_no_ancestors_is_the_siblings_and_descendants() {
         let t = tree();
         let kid = t.f.person("Kid");
         t.f.bio(&t.alex, &kid);
         let on = node_names(&whole(&t, &t.alex, 0, 2, false));
         let off = node_names(&get_family_graph(&t.f.conn, &t.alex, 0, 2, false, false, None).unwrap());
-        assert_eq!(on, off);
-        assert!(on.contains(&"Kid".to_string()) && !on.contains(&"Bea".to_string()));
+        // the focus's stored siblings join (with their children), but no parents or aunts
+        assert_eq!(off, vec!["Alex", "Kid"]);
+        assert_eq!(on, vec!["Alex", "Bea", "Cal", "Dee", "Kid"]);
     }
 
     #[test]
@@ -2079,6 +2095,69 @@ mod tests {
         f.conn.execute("DELETE FROM entries WHERE id=?1", [&a]).unwrap();
         let n: i64 = f.conn.query_row("SELECT count(*) FROM sibling_links", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn graph_lists_sibling_links_between_shown_people() {
+        let f = fx();
+        let (p, k, s) = (f.person("P"), f.person("K"), f.person("S"));
+        f.bio(&p, &k);
+        sib(&f, &k, &s, Some("full")).unwrap();
+        let g = get_family_graph(&f.conn, &k, 1, 0, false, false, None).unwrap();
+        assert_eq!(node_names(&g), vec!["K", "P"]);
+        assert!(g.sibling_links.is_empty());
+        // once S is shown (as the child of the focus's partner... here, of the parent) the link appears
+        f.bio(&p, &s);
+        let g = get_family_graph(&f.conn, &p, 0, 1, false, false, None).unwrap();
+        assert_eq!(node_names(&g), vec!["K", "P", "S"]);
+        assert_eq!(g.sibling_links.len(), 1);
+        assert_eq!(g.sibling_links[0].kind, "full");
+    }
+
+    #[test]
+    fn whole_family_follows_a_parents_stored_sibling() {
+        let f = fx();
+        let (p, k, u, c) = (f.person("P"), f.person("K"), f.person("U"), f.person("UKid"));
+        f.bio(&p, &k);
+        f.bio(&u, &c);
+        sib(&f, &p, &u, Some("full")).unwrap();
+        let grand = f.person("UGrand");
+        f.bio(&c, &grand);
+        // U sits at the parents' generation, so its children are one step down (like cousins)
+        let g = get_family_graph(&f.conn, &k, 1, 0, false, true, None).unwrap();
+        assert_eq!(node_names(&g), vec!["K", "P", "U", "UKid"]);
+        let g = get_family_graph(&f.conn, &k, 1, 1, false, true, None).unwrap();
+        assert_eq!(node_names(&g), vec!["K", "P", "U", "UGrand", "UKid"]);
+        assert_eq!(g.sibling_links.len(), 1);
+        let l = &g.sibling_links[0];
+        assert!([&l.entry_a_id, &l.entry_b_id].contains(&&p) && [&l.entry_a_id, &l.entry_b_id].contains(&&u));
+        // not followed without whole_family
+        let g = get_family_graph(&f.conn, &k, 1, 1, false, false, None).unwrap();
+        assert_eq!(node_names(&g), vec!["K", "P"]);
+    }
+
+    #[test]
+    fn sibling_triangle_terminates() {
+        let f = fx();
+        let (a, b, c) = (f.person("A"), f.person("B"), f.person("C"));
+        sib(&f, &a, &b, Some("full")).unwrap();
+        sib(&f, &b, &c, Some("half")).unwrap();
+        sib(&f, &a, &c, Some("step")).unwrap();
+        let g = get_family_graph(&f.conn, &a, 0, 0, false, true, None).unwrap();
+        assert_eq!(node_names(&g), vec!["A", "B", "C"]);
+        assert_eq!(g.sibling_links.len(), 3);
+    }
+
+    #[test]
+    fn deleted_person_leaves_no_sibling_edge() {
+        let f = fx();
+        let (a, b, c) = (f.person("A"), f.person("B"), f.person("C"));
+        sib(&f, &a, &b, None).unwrap();
+        sib(&f, &a, &c, None).unwrap();
+        f.conn.execute("DELETE FROM entries WHERE id=?1", [&b]).unwrap();
+        let g = get_family_graph(&f.conn, &a, 0, 0, false, true, None).unwrap();
+        assert_eq!(node_names(&g), vec!["A", "C"]);
+        assert_eq!(g.sibling_links.len(), 1);
     }
 
     #[test]
