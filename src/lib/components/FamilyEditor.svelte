@@ -1,18 +1,20 @@
 <script lang="ts">
   /**
-   * A character's family: parents, children and partners, with link kinds, chapter ranges and end reasons.
-   * Everything else (siblings, cousins, in-laws) is computed from these and never entered here.
+   * A character's family: parents, children, partners and siblings, with link kinds, chapter ranges and end reasons.
+   * Siblings are recorded by hand (full, half or step), or suggested from shared parents and added only when ticked.
+   * Everything else (grandparents, aunts and uncles, cousins, in-laws) is computed from these and never entered here.
    * Rules are enforced by the backend (same world, characters only, no loops, no duplicates); its message
    * is shown as-is when a change is refused.
    */
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { data } from '$lib/data';
   import EntryPicker from '$lib/components/EntryPicker.svelte';
   import { chapterOptionLabel, isMultiBook, spanText } from '$lib/graph';
-  import { END_REASONS, LINK_KINDS, PARTNER_KINDS, linkKindLabel, partnershipText } from '$lib/family';
+  import { END_REASONS, LINK_KINDS, PARTNER_KINDS, SIBLING_KINDS, linkKindLabel, partnershipText, siblingKindLabel } from '$lib/family';
   import type {
-    CharacterMembership, EndReason, EntryFamilyLink, EntryPartnership, EntrySummary, FamilyLinkKind, PartnershipKind, WorldChapter
+    CharacterMembership, EndReason, EntryFamilyLink, EntryPartnership, EntrySiblingLink, EntrySummary, FamilyLinkKind, PartnershipKind,
+    SiblingKind, SiblingSuggestion, WorldChapter
   } from '$lib/types';
 
   let { entryId, worldId, allEntries }: { entryId: string; worldId: string; allEntries: EntrySummary[] } = $props();
@@ -20,6 +22,7 @@
   const uid = $props.id();
   let links = $state<EntryFamilyLink[]>([]);
   let partners = $state<EntryPartnership[]>([]);
+  let siblings = $state<EntrySiblingLink[]>([]);
   let houses = $state<CharacterMembership[]>([]);
   let chapters = $state<WorldChapter[]>([]);
   let error = $state<string | null>(null);
@@ -34,10 +37,11 @@
 
   async function reload() {
     try {
-      [links, partners, houses] = await Promise.all([
+      [links, partners, houses, siblings] = await Promise.all([
         data.listEntryFamilyLinks(entryId),
         data.listEntryPartnerships(entryId),
-        data.listCharacterMemberships(entryId)
+        data.listCharacterMemberships(entryId),
+        data.listEntrySiblingLinks(entryId)
       ]);
       houses = houses.filter((h) => h.group_type === 'family');
     } catch (e) {
@@ -56,7 +60,10 @@
       await reload();
       return true;
     } catch (e) {
-      error = String(e);
+      // reload anyway (part of the change may have gone through, e.g. "Add selected"), then show the refusal
+      const msg = String(e);
+      await reload();
+      error = msg;
       return false;
     }
   }
@@ -131,6 +138,37 @@
     if (ok) draft = null;
   }
 
+  // ---------------- siblings: entered by hand, or suggested and confirmed ----------------
+  let sibPick = $state<string | null>(null);
+  let sibKind = $state<SiblingKind>('full');
+  interface Suggested { s: SiblingSuggestion; checked: boolean }
+  let suggested = $state<Suggested[] | null>(null);
+  let suggestEl: HTMLElement | undefined = $state();
+
+  async function addSibling() {
+    if (!sibPick) { error = 'Choose the sibling.'; return; }
+    const other = sibPick, kind = sibKind;
+    if (await run(() => data.createSiblingLink({ entry_a_id: entryId, entry_b_id: other, kind }))) { sibPick = null; sibKind = 'full'; }
+  }
+  async function suggest() {
+    error = null;
+    try {
+      suggested = (await data.suggestEntrySiblings(entryId)).map((s) => ({ s, checked: false }));
+      await tick();
+      suggestEl?.focus();
+    } catch (e) {
+      error = String(e);
+    }
+  }
+  async function addSuggested() {
+    const chosen = (suggested ?? []).filter((x) => x.checked).map((x) => x.s);
+    if (chosen.length === 0) { error = 'Tick at least one person to add.'; return; }
+    const ok = await run(async () => {
+      for (const c of chosen) await data.createSiblingLink({ entry_a_id: entryId, entry_b_id: c.entry_id, kind: c.kind });
+    });
+    if (ok) suggested = null;
+  }
+
   const roleWord = { parent: 'parent', child: 'child', partner: 'partner' } as const;
 </script>
 
@@ -145,7 +183,7 @@
 
 <section aria-labelledby="{uid}-h">
   <h3 id="{uid}-h">Family</h3>
-  <p class="hint">Record parents, children and partners. Siblings, half-siblings, grandparents, cousins and in-laws are worked out from these. <a href="/family?entry={encodeURIComponent(entryId)}">View the family tree</a></p>
+  <p class="hint">Record parents, children, partners and siblings. Grandparents, aunts and uncles, cousins and in-laws are worked out from these. <a href="/family?entry={encodeURIComponent(entryId)}">View the family tree</a></p>
   {#if error}<div class="err" role="alert">{error}</div>{/if}
 
   <h4>Parents</h4>
@@ -201,6 +239,56 @@
         </li>
       {/each}
     </ul>
+  {/if}
+
+  <h4>Siblings</h4>
+  {#if siblings.length === 0}<p class="hint">No siblings recorded.</p>{:else}
+    <ul class="items" aria-label="Siblings">
+      {#each siblings as sb (sb.id)}
+        <li>
+          <div class="line">
+            <button type="button" class="link" onclick={() => open(sb.other_entry_id)}>{sb.other_name}</button>
+            <select aria-label="Kind of sibling for {sb.other_name}" value={sb.kind}
+                    onchange={(e) => { const kind = e.currentTarget.value as SiblingKind; void run(() => data.updateSiblingLink(sb.id, { kind })); }}>
+              {#each SIBLING_KINDS as k}<option value={k}>{siblingKindLabel(k)}</option>{/each}
+            </select>
+            <button type="button" aria-label="Remove {sb.other_name} as a sibling" onclick={() => run(() => data.deleteSiblingLink(sb.id))}>Remove</button>
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+  <div class="form sib" role="group" aria-label="Add a sibling">
+    <div class="grid">
+      <EntryPicker label="Add sibling" entries={candidates} value={sibPick} onchange={(id) => (sibPick = id)} placeholder="Search characters…" />
+      <label>Kind of sibling
+        <select bind:value={sibKind}>{#each SIBLING_KINDS as k}<option value={k}>{siblingKindLabel(k)}</option>{/each}</select>
+      </label>
+    </div>
+    <div class="actions">
+      <button type="button" onclick={addSibling}>Add sibling</button>
+      <button type="button" onclick={suggest}>Suggest from shared parents</button>
+    </div>
+  </div>
+  {#if suggested}
+    <div class="form sib" role="group" aria-label="Suggested siblings" tabindex="-1" bind:this={suggestEl}>
+      {#if suggested.length === 0}
+        <p class="hint" role="status">No people share a parent with them that are not already linked.</p>
+      {:else}
+        <p class="hint">These people share a parent with them. Tick the ones to add; nothing is added until you do.</p>
+        <ul class="items" aria-label="People who share a parent">
+          {#each suggested as x (x.s.entry_id)}
+            <li>
+              <label class="check"><input type="checkbox" bind:checked={x.checked} /> {x.s.name} <span class="badge">{siblingKindLabel(x.s.kind)}</span></label>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      <div class="actions">
+        {#if suggested.length > 0}<button type="button" onclick={addSuggested}>Add selected</button>{/if}
+        <button type="button" onclick={() => (suggested = null)}>Cancel</button>
+      </div>
+    </div>
   {/if}
 
   {#if houses.length}
@@ -283,6 +371,7 @@
   .badge.dashed { border-style: dashed; }
   .form { display: flex; flex-direction: column; gap: calc(0.6rem * var(--density)); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 1.5); padding: calc(0.75rem * var(--density)); margin-top: 0.5rem; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.6rem; align-items: end; }
+  .check { flex-direction: row; align-items: center; gap: 0.4rem; color: var(--fg); font-size: 0.95rem; }
   .fixed { margin: 0; font-size: 0.9rem; }
   .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.4rem; }
   label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--muted); }
