@@ -942,7 +942,8 @@ fn nearest_people(conn: &Connection, data: &FamilyData, shown: &Ids, rank: &Hash
 /// complete). With `include_spouse_families`, each partner's own ancestors and descendants (same limits) are
 /// shown too. Siblings, uncles and cousins are not drawn unless they fall in those sets: they are listed
 /// by `character_relatives`. With `whole_family`, the stored siblings of the focus and of each ancestor shown
-/// (one step, any kind) join as extra roots at the same generation, with their descendants. Generations are capped at `MAX_GENERATIONS`.
+/// (one step, any kind) join as extra roots at the same generation, with their descendants, when they have no
+/// recorded parent of their own. Generations are capped at `MAX_GENERATIONS`.
 pub fn get_family_graph(
     conn: &Connection, entry_id: &str, ancestors: u8, descendants: u8, include_spouse_families: bool, whole_family: bool,
     as_of_chapter_id: Option<&str>,
@@ -957,23 +958,28 @@ pub fn get_family_graph(
     let mut descendant_set = Ids::new();
     if whole_family {
         // everyone descended from the focus or from any of their ancestors, k steps up reaching k + `down` steps down
-        let mut roots = vec![(entry_id.to_string(), 0u8)];
-        roots.extend(data.ancestors(entry_id, up));
-        // each root's stored siblings (any kind) are roots too, one step only, at the same generation
+        // each root is (person, k steps up, rank); a root reaches k + `down` steps down
+        let mut roots = vec![(entry_id.to_string(), 0u8, (0u8, 0u8))];
+        roots.extend(data.ancestors(entry_id, up).into_iter().map(|(a, k)| (a, k, (k, k))));
+        // A root's stored sibling (any kind) is a root too, one step only, at the same generation, but only when it
+        // has no recorded parent: one with parents is already reached through them (or deliberately not, when they
+        // are past the generation limit). Its rank is its real distance, a child of the shared ancestor k + 1 up.
         let mut siblings = Vec::new();
-        for (root, k) in &roots {
+        for (root, k, _) in &roots {
             let (full, half) = data.siblings(root);
             for s in full.into_iter().chain(half).chain(data.step_siblings(root)) {
-                siblings.push((s, *k));
+                if data.parent_ids(&s).is_empty() {
+                    siblings.push((s, *k, (k.saturating_add(2), k.saturating_add(1))));
+                }
             }
         }
         roots.extend(siblings);
-        for (root, k) in roots {
-            let r = rank.entry(root.clone()).or_insert((k, k));
-            *r = (*r).min((k, k));
+        for (root, k, root_rank) in roots {
+            let r = rank.entry(root.clone()).or_insert(root_rank);
+            *r = (*r).min(root_rank);
             shown.insert(root.clone());
             for (d, j) in data.descendants_deep(&root, k.saturating_add(down)) {
-                let key = (k.saturating_add(j), k);
+                let key = (root_rank.0.saturating_add(j), root_rank.1);
                 let r = rank.entry(d.clone()).or_insert(key);
                 *r = (*r).min(key);
                 descendant_set.insert(d.clone());
@@ -1855,10 +1861,9 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), g.nodes.len(), "no duplicate cards");
-        // one generation up reaches siblings, and the stored siblings of each parent (uncle, aunt) with their children, but no grandparents
+        // one generation up reaches siblings but not cousins
         let one = node_names(&whole(&t, &t.alex, 1, 0, false));
-        assert!(one.contains(&"Bea".to_string()) && one.contains(&"Uncle".to_string()) && one.contains(&"Cuz".to_string()));
-        assert!(!one.contains(&"Gran".to_string()) && one.contains(&"Cuz2".to_string()));
+        assert!(one.contains(&"Bea".to_string()) && !one.contains(&"Cuz".to_string()) && !one.contains(&"Uncle".to_string()));
     }
 
     #[test]
@@ -1889,15 +1894,14 @@ mod tests {
     }
 
     #[test]
-    fn whole_family_with_no_ancestors_is_the_siblings_and_descendants() {
+    fn whole_family_with_no_ancestors_is_just_the_descendants() {
         let t = tree();
         let kid = t.f.person("Kid");
         t.f.bio(&t.alex, &kid);
         let on = node_names(&whole(&t, &t.alex, 0, 2, false));
         let off = node_names(&get_family_graph(&t.f.conn, &t.alex, 0, 2, false, false, None).unwrap());
-        // the focus's stored siblings join (with their children), but no parents or aunts
-        assert_eq!(off, vec!["Alex", "Kid"]);
-        assert_eq!(on, vec!["Alex", "Bea", "Cal", "Dee", "Kid"]);
+        assert_eq!(on, off);
+        assert!(on.contains(&"Kid".to_string()) && !on.contains(&"Bea".to_string()));
     }
 
     #[test]
@@ -2182,6 +2186,44 @@ mod tests {
         // not followed without whole_family
         let g = get_family_graph(&f.conn, &k, 1, 1, false, false, None).unwrap();
         assert_eq!(node_names(&g), vec!["K", "P"]);
+    }
+
+    #[test]
+    fn whole_family_does_not_add_seeded_siblings_who_have_parents() {
+        let t = tree();
+        assert!(!t.f.data().sibling_links.is_empty());
+        let views = |t: &Tree| -> Vec<Vec<String>> {
+            [(0, 0), (0, 2), (1, 0), (1, 1), (2, 0), (2, 2)]
+                .iter()
+                .flat_map(|&(up, down)| [t.alex.clone(), t.cal.clone(), t.dee.clone()].map(|p| node_names(&whole(t, &p, up, down, false))))
+                .collect()
+        };
+        let with_links = views(&t);
+        t.f.conn.execute("DELETE FROM sibling_links", []).unwrap();
+        assert_eq!(with_links, views(&t));
+    }
+
+    #[test]
+    fn whole_family_ranks_a_sibling_root_as_a_child_of_the_shared_parent() {
+        // a parentless stored sibling is two steps away (up to the shared parent, down to them), one step up:
+        // grandchildren (two steps, none up) come first when the tree is cut
+        let f = fx();
+        let (focus, s, child) = (f.person("Focus"), f.person("Sibling"), f.person("Child"));
+        sib(&f, &focus, &s, Some("full")).unwrap();
+        f.bio(&focus, &child);
+        for i in 0..160 {
+            let g = f.person(&format!("Grand{i:03}"));
+            f.bio(&child, &g);
+        }
+        let g = get_family_graph(&f.conn, &focus, 0, 2, false, true, None).unwrap();
+        assert!(g.truncated_from.is_some());
+        let names = node_names(&g);
+        assert!(names.contains(&"Child".to_string()) && !names.contains(&"Sibling".to_string()), "{names:?}");
+        // with room to spare the sibling is there
+        let small = fx();
+        let (a, b) = (small.person("A"), small.person("B"));
+        sib(&small, &a, &b, None).unwrap();
+        assert_eq!(node_names(&get_family_graph(&small.conn, &a, 0, 0, false, true, None).unwrap()), vec!["A", "B"]);
     }
 
     #[test]
