@@ -13,7 +13,7 @@ import type {
   BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardLink, BoardLinkRestore, BoardRecord, BoardRestored, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, LinkDirection, LayoutView, NodePosition,
   BookEntryState, BookState, RevealPoint, SeriesBible,
   CharacterKnowledge, Fact, FactEdit, FactKnowers, IronyGap, Knowledge, KnowledgeEdit,
-  CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
+  CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership, SiblingLink, SiblingLinkInput, SiblingLinkUpdate, EntrySiblingLink, SiblingSuggestion,
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
   AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
@@ -309,6 +309,14 @@ export interface DataAdapter {
   deleteFamilyLink(id: string): Promise<void>;
   /** Every parent link the character is in: parents first, then children (with the other end's name). */
   listEntryFamilyLinks(entryId: string): Promise<EntryFamilyLink[]>;
+  /** Two different characters in the same world; the pair is stored once, whichever order it is given in. */
+  createSiblingLink(input: SiblingLinkInput): Promise<SiblingLink>;
+  updateSiblingLink(id: string, update: SiblingLinkUpdate): Promise<SiblingLink>;
+  deleteSiblingLink(id: string): Promise<void>;
+  /** Every sibling the character has recorded, with the other end's name. */
+  listEntrySiblingLinks(entryId: string): Promise<EntrySiblingLink[]>;
+  /** People the parent links imply are siblings but who are not recorded yet. Stores nothing. */
+  suggestEntrySiblings(entryId: string): Promise<SiblingSuggestion[]>;
   /** Two different characters; rejects an overlapping partnership of the same kind between the same two. */
   createPartnership(input: PartnershipInput): Promise<Partnership>;
   updatePartnership(id: string, update: PartnershipUpdate): Promise<Partnership>;
