@@ -648,7 +648,9 @@ export interface PartnershipUpdate {
 }
 export interface EntryPartnership extends Partnership { other_entry_id: string; other_name: string }
 export interface FamilyNode { id: string; name: string; slug: string; profile_asset_id: string | null; born: string | null; died: string | null }
-export interface FamilyGraph { focus_id: string; nodes: FamilyNode[]; links: FamilyLink[]; partnerships: Partnership[]; truncated_from?: number | null }
+export type SiblingKind = 'full' | 'half' | 'step';
+export interface SiblingLink { id: string; entry_a_id: string; entry_b_id: string; kind: SiblingKind; notes: string | null }
+export interface FamilyGraph { focus_id: string; nodes: FamilyNode[]; links: FamilyLink[]; partnerships: Partnership[]; sibling_links: SiblingLink[]; truncated_from?: number | null }
 export interface Relative { id: string; name: string; slug: string }
 export interface LinkedRelative extends Relative { kind: FamilyLinkKind; link_id: string }
 export interface PartnerRelative extends Relative { kind: PartnershipKind; ended: boolean; end_reason: EndReason | null; partnership_id: string }

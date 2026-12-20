@@ -16,7 +16,7 @@ const partner = (a: string, b: string, kind: PartnershipKind = 'marriage', over:
   id: `p${++n}`, entry_a_id: a, entry_b_id: b, kind, start_chapter_id: null, end_chapter_id: null, end_reason: null, notes: null, ...over
 });
 const graph = (ids: string[], links: FamilyLink[], partnerships: Partnership[], focus = ids[0]): FamilyGraph => ({
-  focus_id: focus, nodes: ids.map((i) => node(i)), links, partnerships
+  focus_id: focus, nodes: ids.map((i) => node(i)), links, partnerships, sibling_links: []
 });
 
 const person = (l: ReturnType<typeof layoutFamily>, id: string) => l.people.find((p) => p.id === id)!;
