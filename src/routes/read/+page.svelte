@@ -28,8 +28,8 @@
   let pages = $state(1);
   let areaH = $state(0);
   let pagesEl: HTMLDivElement | undefined = $state();
-  // Fallback chrome until measured: .pages padding 16, strip gap 8, nav row ~31, viewport border 2, scrollbar 17.
-  let chromeH = $state(74);
+  // Fallback chrome until measured: .pages padding 16, strip gap 8, nav row ~31, viewport border 2, scrollbar (measured).
+  let chromeH = $state(57);
 
   const bookId = $derived(manuscript.book?.book_id ?? null);
   const mode = $derived<ReadMode>(parseReadMode(settings.readMode));
@@ -39,6 +39,16 @@
   const zoom = $derived(zoomChoice === 'fit' ? (geometry ? fitZoom(areaH - chromeH, geometry) : 100) : Number(zoomChoice));
   const onLastPage = $derived(!!geometry && pages > 1 && page >= pages - 1);
 
+  /** The platform's horizontal scrollbar height: 0 for overlay scrollbars (macOS), ~15-17px for classic ones. */
+  function scrollbarThickness(): number {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:absolute;visibility:hidden;width:50px;height:50px;overflow:scroll;';
+    document.body.appendChild(probe);
+    const t = probe.offsetHeight - probe.clientHeight;
+    probe.remove();
+    return Math.max(0, t);
+  }
+
   /** Measures the non-page chrome: the area's padding, the strip's gap and nav row, the viewport border and a scrollbar. */
   function measureChrome() {
     const ps = pagesEl?.querySelector<HTMLElement>('.ps');
@@ -46,7 +56,7 @@
     if (!pagesEl || !ps || !vp) return;
     const cs = getComputedStyle(pagesEl);
     const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-    const next = pad + Math.max(0, ps.offsetHeight - vp.offsetHeight) + 2 + 17;
+    const next = pad + Math.max(0, ps.offsetHeight - vp.offsetHeight) + 2 + scrollbarThickness();
     if (next !== chromeH) chromeH = next;
   }
   $effect(() => {

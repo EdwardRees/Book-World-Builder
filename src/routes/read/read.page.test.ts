@@ -137,10 +137,10 @@ describe('Read page', () => {
     const scaleOf = () => /scale\(([\d.]+)\)/.exec(document.querySelector<HTMLElement>('[data-testid="page-sheets"]')!.getAttribute('style')!)![1];
 
     it('fits the page into the area minus the measured chrome', async () => {
-      sizes.pages = 1000; sizes.ps = 500; sizes.vp = 460; // nav + gap = 40; + border 2 + scrollbar 17 = 59
+      sizes.pages = 1000; sizes.ps = 500; sizes.vp = 460; // nav + gap = 40; + border 2 + scrollbar 0 (overlay, as probed here) = 42
       await show();
       const g = readerGeometry(defaultLayout());
-      expect(Number(scaleOf())).toBeCloseTo(fitZoom(1000 - 59, g) / 100, 5);
+      expect(Number(scaleOf())).toBeCloseTo(fitZoom(1000 - 42, g) / 100, 5);
     });
     it('offers Next chapter only on the last page when a next chapter exists', async () => {
       cols.n = 3;
