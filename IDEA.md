@@ -209,11 +209,12 @@ inkally/
 
 **Data model**
 - `family_links`: one row per parent → child link, with a kind (biological, adoptive, step, foster, guardian), an optional child order, and an optional chapter range (e.g. when an adoption happens).
+- `sibling_links`: siblings are recorded by the writer, one row per pair of characters, with a kind (full, half, step) and no chapter range, so they are always active. This lets someone record a sibling (for example a parent's brother or sister) without inventing the parents they share. A "Suggest from shared parents" helper proposes siblings from shared parent links but only adds the ones the writer ticks.
 - `partnerships`: marriages and other partnerships between two characters, with a kind, optional start/end chapter, and an end reason (divorce, death, separation, ...). Remarriage is just another row.
 - Houses, clans, and dynasties are entries of type `family`. Members attach through `memberships`, so a character can belong to a house by blood, marriage, or adoption (the `role` field says which).
 - Birth and death are free-text entry `fields` (`born`, `died`), since fantasy calendars aren't real dates. Structured calendars are a V1.5 item.
 
-**Computed, never stored:** siblings, half-siblings, grandparents, aunts/uncles, cousins, and in-laws are derived from the rows above. Reject links that would make someone their own ancestor.
+**Computed, never stored:** grandparents, aunts/uncles, cousins, and in-laws are derived from the rows above (parent links, partnerships and sibling links), so an uncle needs only a recorded sibling link, not a shared grandparent. Siblings are the exception: they are stored in `sibling_links` (see above), not derived. Reject links that would make someone their own ancestor.
 
 **Tree view**
 - Generational layout: parents above children, partners side by side, children beneath their parents' partnership.
@@ -887,8 +888,8 @@ CREATE INDEX idx_memberships_group   ON memberships(group_id);
 -- ---------------------------------------------------------------
 -- Family structure, tags, wiki links, and audit
 -- ---------------------------------------------------------------
--- One row per parent -> child link. Siblings, grandparents, cousins and
--- in-laws are computed from these rows, never stored.
+-- One row per parent -> child link. Grandparents, cousins and in-laws are
+-- computed from these rows (and sibling_links, below), never stored.
 CREATE TABLE family_links (
   id                TEXT PRIMARY KEY,
   parent_id         TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
@@ -904,6 +905,19 @@ CREATE TABLE family_links (
 );
 CREATE INDEX idx_family_parent ON family_links(parent_id);
 CREATE INDEX idx_family_child  ON family_links(child_id);
+
+-- Siblings are recorded by the writer, one row per unordered pair
+-- (entry_a_id < entry_b_id), always active (no chapter range).
+CREATE TABLE sibling_links (
+  id         TEXT PRIMARY KEY,
+  entry_a_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+  entry_b_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL DEFAULT 'full' CHECK (kind IN ('full','half','step')),
+  notes      TEXT,
+  CHECK (entry_a_id < entry_b_id),
+  UNIQUE (entry_a_id, entry_b_id)
+);
+CREATE INDEX idx_sibling_links_b ON sibling_links(entry_b_id);
 
 -- Marriages and other partnerships. Remarriage is simply another row.
 CREATE TABLE partnerships (
