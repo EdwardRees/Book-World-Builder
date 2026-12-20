@@ -13,7 +13,7 @@ const api = vi.hoisted(() => ({
 }));
 const goto = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('$lib/data', () => ({ data: api }));
-const assets = vi.hoisted(() => ({ assetUrl: vi.fn() }));
+const assets = vi.hoisted(() => ({ thumbUrl: vi.fn() }));
 vi.mock('$lib/assets', () => assets);
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$lib/stores/manuscript.svelte', async () => {
@@ -119,9 +119,13 @@ describe('graph page: moving nodes', () => {
     const [x0, y0] = at('a');
     const view0 = document.querySelector('[aria-label^="Connection graph"] svg')!.getAttribute('viewBox');
     expect(view0).toBeTruthy();
+    const others0 = { b: at('b'), c: at('c') };
     pointer(node('a'), 'pointerdown', 100, 100);
     pointer(node('a'), 'pointermove', 160, 130);
+    expect(at('a')).toEqual([x0, y0]); // moves are applied once per frame, not once per event
+    await vi.advanceTimersByTimeAsync(20);
     const [x1, y1] = at('a');
+    expect({ b: at('b'), c: at('c') }).toEqual(others0); // only the dragged entry moves while dragging
     expect(document.querySelector('[aria-label^="Connection graph"] svg')!.getAttribute('viewBox')).toBe(view0); // the stage did not pan too
     expect(x1).toBeGreaterThan(x0);
     expect(y1).toBeGreaterThan(y0);
@@ -190,8 +194,9 @@ describe('graph page: moving nodes', () => {
     expect(e2.classList.contains('hot')).toBe(false);
     expect(e2.classList.contains('dim')).toBe(true);
     expect(edges().every((x) => x.querySelector('title'))).toBe(true);
-    expect(document.querySelectorAll('.elabel')).toHaveLength(2); // hidden by CSS; the <title> carries each edge for assistive tech
+    expect(document.querySelectorAll('.elabel')).toHaveLength(1); // only a showing label is in the page; the <title> carries every edge for assistive tech
     expect(e1.querySelector('.elabel')!.textContent).toBe('ally');
+    expect(e2.querySelector('.elabel')).toBeNull();
   });
 
   it('clicking the focused entry again, or Clear focus, clears it', async () => {
@@ -599,15 +604,39 @@ describe('graph page: hover and keyboard focus are separate', () => {
   });
 });
 
+describe('graph page: edge labels and settling', () => {
+  it('draws no edge labels until an edge or an entry is hovered', async () => {
+    await open();
+    expect(document.querySelectorAll('.elabel')).toHaveLength(0);
+    const [e1] = [...document.querySelectorAll('.edge')];
+    e1.dispatchEvent(new Event('pointerenter')); flushSync();
+    expect(e1.querySelector('.elabel')).not.toBeNull();
+    e1.dispatchEvent(new Event('pointerleave')); flushSync();
+    expect(document.querySelectorAll('.elabel')).toHaveLength(0);
+  });
+
+  it('after a drop the neighbours settle for a bounded number of ticks, then everything is still', async () => {
+    await open();
+    pointer(node('a'), 'pointerdown', 100, 100);
+    pointer(node('a'), 'pointermove', 160, 130);
+    pointer(node('a'), 'pointerup', 160, 130);
+    await settle();
+    await vi.advanceTimersByTimeAsync(2000); // far longer than 40 ticks of d3's 16 ms timer
+    const rest = [at('a'), at('b'), at('c')];
+    await vi.advanceTimersByTimeAsync(2000);
+    expect([at('a'), at('b'), at('c')]).toEqual(rest);
+  });
+});
+
 describe('graph page: portraits', () => {
   const withPortrait = (ids: Record<string, string>): Graph => ({
     ...graph,
     nodes: graph.nodes.map((n) => (ids[n.id] ? { ...n, profile_asset_id: ids[n.id] } : n))
   });
-  beforeEach(() => { assets.assetUrl.mockReset(); });
+  beforeEach(() => { assets.thumbUrl.mockReset(); });
 
   it('clips a portrait to the node shape, keeps the outline on top, and leaves other nodes plain', async () => {
-    assets.assetUrl.mockImplementation(async (id: string) => `data:image/png;base64,${id}`);
+    assets.thumbUrl.mockImplementation(async (id: string) => `data:image/png;base64,${id}`);
     api.getGraph.mockImplementation(async () => structuredClone(withPortrait({ a: 'pa', c: 'pc' })));
     await open();
     expect(node('a').querySelectorAll('image')).toHaveLength(1);
@@ -626,7 +655,7 @@ describe('graph page: portraits', () => {
   });
 
   it('draws no image when the portrait fails to load, and shows no error', async () => {
-    assets.assetUrl.mockRejectedValue(new Error('missing'));
+    assets.thumbUrl.mockRejectedValue(new Error('missing'));
     api.getGraph.mockImplementation(async () => structuredClone(withPortrait({ a: 'gone' })));
     await open();
     expect(document.querySelector('image')).toBeNull();
@@ -635,7 +664,7 @@ describe('graph page: portraits', () => {
   });
 
   it('dims a portrait node that is outside the focus', async () => {
-    assets.assetUrl.mockResolvedValue('data:image/png;base64,x');
+    assets.thumbUrl.mockResolvedValue('data:image/png;base64,x');
     api.getGraph.mockImplementation(async () => structuredClone(withPortrait({ c: 'pc' })));
     await open();
     key(node('a'), ' ');
@@ -644,9 +673,9 @@ describe('graph page: portraits', () => {
   });
 
   it('fetches each asset once, and none for nodes without one', async () => {
-    assets.assetUrl.mockResolvedValue('data:image/png;base64,x');
+    assets.thumbUrl.mockResolvedValue('data:image/png;base64,x');
     api.getGraph.mockImplementation(async () => structuredClone(withPortrait({ a: 'pa', b: 'pa' })));
     await open();
-    expect(assets.assetUrl).toHaveBeenCalledTimes(1);
+    expect(assets.thumbUrl).toHaveBeenCalledTimes(1);
   });
 });

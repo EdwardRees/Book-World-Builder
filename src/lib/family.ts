@@ -11,7 +11,7 @@
  */
 import dagre from '@dagrejs/dagre';
 import type { Graph as DagreGraph, Point as DagrePoint } from '@dagrejs/dagre';
-import type { EndReason, FamilyGraph, FamilyLink, FamilyLinkKind, FamilyNode, Partnership, PartnershipKind } from './types';
+import type { EndReason, FamilyGraph, FamilyLink, FamilyLinkKind, FamilyNode, Partnership, PartnershipKind, SiblingKind, SiblingLink } from './types';
 
 export const CARD_W = 172;
 export const CARD_H = 64;
@@ -21,6 +21,8 @@ const RANK_SEP = 84;
 const MARGIN = 24;
 /** How far a non-adjacent partner link dips below the cards. */
 const ARC_DROP = 34;
+/** How far a sibling connector rises above the cards it joins. */
+const SIBLING_RISE = 14;
 
 // ---------------------------------------------------------------
 // Labels
@@ -37,6 +39,11 @@ export const linkKindLabel = (k: FamilyLinkKind) => LINK_LABEL[k] ?? k;
 export const partnerKindLabel = (k: PartnershipKind) => (k === 'partnership' ? 'partnership' : k);
 /** Non-biological links are drawn dashed. */
 export const isDashed = (k: FamilyLinkKind) => k !== 'biological';
+/** Sibling connectors: full siblings solid, half siblings dashed, step-siblings dotted (an SVG stroke-dasharray, or null for solid). */
+export const siblingDash = (k: SiblingKind): string | null => (k === 'half' ? '6 4' : k === 'step' ? '2 3' : null);
+
+export const SIBLING_KINDS: SiblingKind[] = ['full', 'half', 'step'];
+export const siblingKindLabel = (k: SiblingKind): string => (k === 'half' ? 'Half-sibling' : k === 'step' ? 'Step-sibling' : 'Full sibling');
 
 /** "marriage, ended (divorce)" / "betrothal" */
 export function partnershipText(p: { kind: PartnershipKind; end_chapter_id: string | null; end_reason: EndReason | null }): string {
@@ -166,6 +173,15 @@ export interface ParentEdge {
   label: { x: number; y: number } | null;
 }
 
+export interface SiblingLine {
+  /** The sibling link drawn. */
+  id: string;
+  aId: string; bId: string;
+  kind: SiblingKind;
+  /** SVG path: up from each card and across above them. */
+  d: string;
+}
+
 export interface FamilyLayout {
   /** Top-left of the drawing and its size: (0, 0) unless a card was moved above or left of the computed layout. */
   x: number;
@@ -175,17 +191,21 @@ export interface FamilyLayout {
   people: PlacedPerson[];
   partnerLines: PartnerLine[];
   parentEdges: ParentEdge[];
+  siblingLines: SiblingLine[];
 }
 
 const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
-const EMPTY_LAYOUT: FamilyLayout = { x: 0, y: 0, width: 0, height: 0, people: [], partnerLines: [], parentEdges: [] };
+const EMPTY_LAYOUT: FamilyLayout = { x: 0, y: 0, width: 0, height: 0, people: [], partnerLines: [], parentEdges: [], siblingLines: [] };
 
 /** The expensive part of a layout (dagre), kept so a drag only re-routes the connectors (see `routeFamily`). */
 export interface FamilyBase {
   nodes: Map<string, FamilyNode>;
   partnerships: Partnership[];
   links: FamilyLink[];
+  siblings: SiblingLink[];
+  /** The sibling links that get a connector: those whose two people share no parent among the shown links (the shared parent's connectors already join the rest). */
+  drawnSiblings: SiblingLink[];
   /** Computed card positions, already shifted to start at the margin. */
   people: Map<string, PlacedPerson>;
   g: DagreGraph;
@@ -193,6 +213,8 @@ export interface FamilyBase {
   unitOf: Map<string, number>;
   /** How far the computed layout was shifted right (applied to dagre's own edge points too). */
   shiftX: number;
+  /** How far the computed layout was shifted up (only when sibling ranking left an empty row on top). */
+  shiftY: number;
 }
 
 /** Lays out a family graph, with optional manual offsets per person. Everything that isn't in the graph's node list is ignored. */
@@ -206,6 +228,7 @@ export function baseFamilyLayout(graph: FamilyGraph): FamilyBase | null {
   const ids = graph.nodes.map((n) => n.id);
   const partnerships = graph.partnerships.filter((p) => nodes.has(p.entry_a_id) && nodes.has(p.entry_b_id) && p.entry_a_id !== p.entry_b_id);
   const links = graph.links.filter((l) => nodes.has(l.parent_id) && nodes.has(l.child_id) && l.parent_id !== l.child_id);
+  const siblings = (graph.sibling_links ?? []).filter((s) => nodes.has(s.entry_a_id) && nodes.has(s.entry_b_id) && s.entry_a_id !== s.entry_b_id);
   if (ids.length === 0) return null;
 
   // ---- units: one dagre node per partner cluster ----
@@ -231,6 +254,24 @@ export function baseFamilyLayout(graph: FamilyGraph): FamilyBase | null {
     weight.set(key, (weight.get(key) ?? 0) + 1);
     g.setEdge(unitName(pu), unitName(cu), { weight: weight.get(key)!, minlen: 1 });
   }
+  // Siblings who share no parent here get a zero-size stand-in parent so dagre ranks them on one row. A link
+  // dagre can't honour (across generations, inside a cycle) just loosens that pull; the connector is still drawn.
+  const parentsOf = new Map<string, Set<string>>();
+  for (const l of links) (parentsOf.get(l.child_id) ?? parentsOf.set(l.child_id, new Set()).get(l.child_id)!).add(l.parent_id);
+  const sharesParent = (s: SiblingLink) => {
+    const pa = parentsOf.get(s.entry_a_id), pb = parentsOf.get(s.entry_b_id);
+    return !!pa && !!pb && [...pa].some((p) => pb.has(p));
+  };
+  const drawnSiblings = siblings.filter((s) => !sharesParent(s));
+  let virtual = 0;
+  for (const s of drawnSiblings) {
+    const ua = unitOf.get(s.entry_a_id)!, ub = unitOf.get(s.entry_b_id)!;
+    if (ua === ub) continue;
+    const v = `s${virtual++}`;
+    g.setNode(v, { width: 0, height: 0 });
+    g.setEdge(v, unitName(ua), { weight: 1, minlen: 1 });
+    g.setEdge(v, unitName(ub), { weight: 1, minlen: 1 });
+  }
   dagre.layout(g);
 
   // ---- people ----
@@ -247,7 +288,11 @@ export function baseFamilyLayout(graph: FamilyGraph): FamilyBase | null {
   const minX = Math.min(...[...people.values()].map((p) => p.x));
   const shiftX = minX < MARGIN ? MARGIN - minX : 0;
   if (shiftX) for (const p of people.values()) { p.x += shiftX; p.bx += shiftX; }
-  return { nodes, partnerships, links, people, g, unitName, unitOf, shiftX };
+  // A stand-in sibling parent can sit on a row of its own above everyone: close that gap.
+  const minY = Math.min(...[...people.values()].map((p) => p.y));
+  const shiftY = virtual && minY > MARGIN ? MARGIN - minY : 0;
+  if (shiftY) for (const p of people.values()) { p.y += shiftY; p.by += shiftY; }
+  return { nodes, partnerships, links, siblings, drawnSiblings, people, g, unitName, unitOf, shiftX, shiftY };
 }
 
 /**
@@ -257,7 +302,7 @@ export function baseFamilyLayout(graph: FamilyGraph): FamilyBase | null {
  */
 export function routeFamily(base: FamilyBase | null, offsets?: ReadonlyMap<string, Offset>): FamilyLayout {
   if (!base) return EMPTY_LAYOUT;
-  const { partnerships, links, g, unitName, unitOf, shiftX } = base;
+  const { partnerships, links, drawnSiblings, g, unitName, unitOf, shiftX, shiftY } = base;
   const people = new Map<string, PlacedPerson>();
   const shifted = new Set<string>();
   for (const [id, p] of base.people) {
@@ -322,16 +367,26 @@ export function routeFamily(base: FamilyBase | null, offsets?: ReadonlyMap<strin
         // children hang from the lower of the two partners' cards, so the drop never starts above a card
         const rowBottom = Math.max(people.get(ls[i].parent_id)!.y, people.get(ls[j].parent_id)!.y) + CARD_H;
         const rerouted = [ls[i].parent_id, ls[j].parent_id, childId].some((id) => shifted.has(id));
-        edges.push(makeEdge(g, unitName, unitOf, [ls[i], ls[j]], line.junction, rowBottom, child, line.junction.y, shiftX, rerouted));
+        edges.push(makeEdge(g, unitName, unitOf, [ls[i], ls[j]], line.junction, rowBottom, child, line.junction.y, shiftX, shiftY, rerouted));
       }
     }
     for (const l of ls) {
       if (used.has(l.id)) continue;
       const p = people.get(l.parent_id)!;
       const rerouted = shifted.has(l.parent_id) || shifted.has(childId);
-      edges.push(makeEdge(g, unitName, unitOf, [l], { x: p.x + CARD_W / 2, y: p.y + CARD_H }, p.y + CARD_H, child, p.y + CARD_H, shiftX, rerouted));
+      edges.push(makeEdge(g, unitName, unitOf, [l], { x: p.x + CARD_W / 2, y: p.y + CARD_H }, p.y + CARD_H, child, p.y + CARD_H, shiftX, shiftY, rerouted));
     }
   }
+
+  // ---- sibling connectors: up from each card (inset toward the other, clear of the parent drop) and across ----
+  // Siblings who share a shown parent are already joined by that parent's connectors and get none.
+  const siblingLines: SiblingLine[] = drawnSiblings.map((s) => {
+    const a = people.get(s.entry_a_id)!, b = people.get(s.entry_b_id)!;
+    const [l, r] = a.x <= b.x ? [a, b] : [b, a];
+    const x1 = l.x + (CARD_W * 3) / 4, x2 = r.x + CARD_W / 4, top = Math.min(l.y, r.y) - SIBLING_RISE;
+    const d = l === a ? `M${x1} ${l.y}V${top}H${x2}V${r.y}` : `M${x2} ${r.y}V${top}H${x1}V${l.y}`;
+    return { id: s.id, aId: s.entry_a_id, bId: s.entry_b_id, kind: s.kind, d };
+  });
 
   const all = [...people.values()];
   const hasArc = [...lines.values()].some((l) => !l.adjacent);
@@ -340,13 +395,13 @@ export function routeFamily(base: FamilyBase | null, offsets?: ReadonlyMap<strin
   const bottom = Math.max(...all.map((p) => p.y + p.h)) + MARGIN + (hasArc ? ARC_DROP : 0);
   return {
     x: x0, y: y0, width: right - x0, height: bottom - y0,
-    people: all, partnerLines: [...lines.values()], parentEdges: edges
+    people: all, partnerLines: [...lines.values()], parentEdges: edges, siblingLines
   };
 }
 
 function makeEdge(
   g: DagreGraph, unitName: (u: number) => string, unitOf: Map<string, number>, ls: FamilyLink[],
-  from: { x: number; y: number }, rowBottom: number, child: PlacedPerson, startY: number, shiftX: number, rerouted: boolean
+  from: { x: number; y: number }, rowBottom: number, child: PlacedPerson, startY: number, shiftX: number, shiftY: number, rerouted: boolean
 ): ParentEdge {
   const tx = child.x + CARD_W / 2, ty = child.y;
   const kind = ls[0].kind;
@@ -359,7 +414,7 @@ function makeEdge(
     // skips a generation: follow the layout's own route around the cards in between
     const pts = g.edge(unitName(unitOf.get(ls[0].parent_id)!), unitName(unitOf.get(ls[0].child_id)!))?.points;
     const mid = (pts ?? []).slice(1, -1);
-    d = `M${from.x} ${startY}` + mid.map((p: DagrePoint) => `L${p.x + shiftX} ${p.y}`).join('') + `L${tx} ${ty}`;
+    d = `M${from.x} ${startY}` + mid.map((p: DagrePoint) => `L${p.x + shiftX} ${p.y + shiftY}`).join('') + `L${tx} ${ty}`;
     if (!mid.length) d = busPath(from.x, startY, rowBottom, tx, ty);
   } else {
     d = busPath(from.x, startY, rowBottom, tx, ty);
@@ -392,12 +447,14 @@ export function shiftPath(d: string, dx: number): string {
 
 export interface OutlineParent { node: FamilyNode; kind: FamilyLinkKind }
 export interface OutlinePartner { node: FamilyNode; kind: PartnershipKind; ended: boolean; endReason: EndReason | null; text: string }
+export interface OutlineSibling { node: FamilyNode; kind: SiblingKind; text: string }
 export interface OutlineItem {
   node: FamilyNode;
   /** Link kind to the person this item is listed under (null for top-level people). */
   kindUnder: FamilyLinkKind | null;
   parents: OutlineParent[];
   partners: OutlinePartner[];
+  siblings: OutlineSibling[];
   /** Children listed under this person. A child already listed elsewhere appears again as a reference. */
   children: OutlineItem[];
   /** True when this person is already described in full elsewhere in the outline. */
@@ -422,16 +479,23 @@ export function buildOutline(graph: FamilyGraph): OutlineItem[] {
       kind: p.kind, ended: p.end_chapter_id !== null || p.end_reason !== null, endReason: p.end_reason, text: partnershipText(p)
     })).sort((a, b) => Number(a.ended) - Number(b.ended));
 
+  const siblingLinks = (graph.sibling_links ?? []).filter((s) => nodes.has(s.entry_a_id) && nodes.has(s.entry_b_id));
+  const siblingsOf = (id: string): OutlineSibling[] =>
+    siblingLinks.filter((s) => s.entry_a_id === id || s.entry_b_id === id).map((s) => ({
+      node: nodes.get(s.entry_a_id === id ? s.entry_b_id : s.entry_a_id)!, kind: s.kind, text: siblingKindLabel(s.kind)
+    }));
+
   const described = new Set<string>();
   const item = (id: string, kindUnder: FamilyLinkKind | null, depth: number): OutlineItem => {
     const node = nodes.get(id)!;
     const reference = described.has(id);
-    if (reference) return { node, kindUnder, parents: [], partners: [], children: [], reference };
+    if (reference) return { node, kindUnder, parents: [], partners: [], siblings: [], children: [], reference };
     described.add(id);
     return {
       node, kindUnder, reference,
       parents: parentsOf(id).map((l) => ({ node: nodes.get(l.parent_id)!, kind: l.kind })),
       partners: partnersOf(id),
+      siblings: siblingsOf(id),
       children: depth > 40 ? [] : childLinks(id).map((l) => item(l.child_id, l.kind, depth + 1))
     };
   };
@@ -443,6 +507,13 @@ export function buildOutline(graph: FamilyGraph): OutlineItem[] {
   // Anything not reached from a root (only possible in a cycle) is still listed.
   for (const n of graph.nodes) if (!described.has(n.id)) out.push(item(n.id, null, 0));
   return out;
+}
+
+/** The counts in the screen-reader summary. Sibling links are mentioned only when there are some. */
+export function familyCountsText(graph: FamilyGraph): string {
+  const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  const siblings = graph.sibling_links?.length ?? 0;
+  return `${n(graph.nodes.length, 'person', 'people')}, ${n(graph.links.length, 'parent link', 'parent links')}, ${n(graph.partnerships.length, 'partnership', 'partnerships')}${siblings ? `, ${n(siblings, 'sibling link', 'sibling links')}` : ''}`;
 }
 
 /** One-line description of a person's parents, for outlines and labels: "Mira (biological), Joss (step)". */

@@ -252,7 +252,7 @@ pub fn date_order(conn: &Connection, world_id: &str) -> DbResult<Vec<Finding>> {
 }
 
 /// Entries with no connection at all. A connection is any of: a relationship, membership, family
-/// link or partnership; a resolved `[[wiki link]]` in either direction (self-links ignored); a map
+/// link, sibling link or partnership; a resolved `[[wiki link]]` in either direction (self-links ignored); a map
 /// pin, region or path (or a map attached to the entry); a place parent or child; being a
 /// chapter's POV or location. Tags and manuscript mentions do not count (mentions have their own
 /// check). No entry type is exempt. Subject: the entry id.
@@ -265,6 +265,7 @@ pub fn isolated_entry(conn: &Connection, world_id: &str) -> DbResult<Vec<Finding
          AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.character_id = e.id OR m.group_id = e.id)
          AND NOT EXISTS (SELECT 1 FROM family_links f WHERE f.parent_id = e.id OR f.child_id = e.id)
          AND NOT EXISTS (SELECT 1 FROM partnerships p WHERE p.entry_a_id = e.id OR p.entry_b_id = e.id)
+         AND NOT EXISTS (SELECT 1 FROM sibling_links s WHERE s.entry_a_id = e.id OR s.entry_b_id = e.id)
          AND NOT EXISTS (SELECT 1 FROM entry_links l WHERE
               (l.source_entry_id = e.id AND l.target_entry_id IS NOT NULL AND l.target_entry_id <> e.id)
               OR (l.target_entry_id = e.id AND l.source_entry_id <> e.id))
