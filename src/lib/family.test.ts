@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   CARD_H, CARD_W, buildOutline, exportFileName, inlineCssVars, initials, layoutFamily, lifeSpan, linkKindLabel, parentsText,
-  partnerClusters, partnershipText, shiftPath, standaloneSvg, truncate
+  partnerClusters, partnershipText, shiftPath, siblingDash, standaloneSvg, truncate
 } from './family';
-import type { FamilyGraph, FamilyLink, FamilyLinkKind, FamilyNode, Partnership, PartnershipKind } from './types';
+import type { FamilyGraph, FamilyLink, FamilyLinkKind, FamilyNode, Partnership, PartnershipKind, SiblingKind, SiblingLink } from './types';
 
 const node = (id: string, over: Partial<FamilyNode> = {}): FamilyNode => ({
   id, name: id.toUpperCase(), slug: id, profile_asset_id: null, born: null, died: null, ...over
@@ -15,8 +15,11 @@ const link = (parent: string, child: string, kind: FamilyLinkKind = 'biological'
 const partner = (a: string, b: string, kind: PartnershipKind = 'marriage', over: Partial<Partnership> = {}): Partnership => ({
   id: `p${++n}`, entry_a_id: a, entry_b_id: b, kind, start_chapter_id: null, end_chapter_id: null, end_reason: null, notes: null, ...over
 });
-const graph = (ids: string[], links: FamilyLink[], partnerships: Partnership[], focus = ids[0]): FamilyGraph => ({
-  focus_id: focus, nodes: ids.map((i) => node(i)), links, partnerships, sibling_links: []
+const sibling = (a: string, b: string, kind: SiblingKind = 'full'): SiblingLink => ({
+  id: `s${++n}`, entry_a_id: a, entry_b_id: b, kind, notes: null
+});
+const graph = (ids: string[], links: FamilyLink[], partnerships: Partnership[], focus = ids[0], siblings: SiblingLink[] = []): FamilyGraph => ({
+  focus_id: focus, nodes: ids.map((i) => node(i)), links, partnerships, sibling_links: siblings
 });
 
 const person = (l: ReturnType<typeof layoutFamily>, id: string) => l.people.find((p) => p.id === id)!;
@@ -105,7 +108,7 @@ describe('layout: the basic family', () => {
 
 describe('layout: hard cases', () => {
   it('handles an empty graph and a lone person', () => {
-    expect(layoutFamily(graph([], [], []))).toEqual({ x: 0, y: 0, width: 0, height: 0, people: [], partnerLines: [], parentEdges: [] });
+    expect(layoutFamily(graph([], [], []))).toEqual({ x: 0, y: 0, width: 0, height: 0, people: [], partnerLines: [], parentEdges: [], siblingLines: [] });
     const one = layoutFamily(graph(['a'], [], []));
     expect(one.people).toHaveLength(1);
     expect(one.width).toBeGreaterThan(CARD_W);
@@ -243,6 +246,79 @@ describe('layout: hard cases', () => {
     // the same with two parents who are partners
     const l3 = layoutFamily(graph(['m', 'd', ...kids], kids.flatMap((k, i) => [link('m', k, 'biological', 5 - i), link('d', k, 'biological', 5 - i)]), [partner('m', 'd')]));
     expect([...kids].sort((a, b) => cx(l3, a) - cx(l3, b))).toEqual([...kids].reverse());
+  });
+});
+
+describe('layout: sibling links', () => {
+  it('parentless siblings sit on the same row', () => {
+    const l = layoutFamily(graph(['a', 'b', 'kid'], [link('a', 'kid')], [], 'a', [sibling('a', 'b')]));
+    expect(person(l, 'a').y).toBe(person(l, 'b').y);
+    expect(l.siblingLines).toHaveLength(1);
+    expect(l.siblingLines[0].kind).toBe('full');
+    expect(l.siblingLines[0].d.length).toBeGreaterThan(0);
+    expect(overlaps(l)).toBeNull();
+    // the virtual sibling node adds no empty row above the top generation
+    expect(Math.min(...l.people.map((p) => p.y))).toBe(24);
+  });
+
+  it('a sibling link moves a parentless person down to the row of a sibling whose parent is shown', () => {
+    const g = graph(['a', 'b', 'kid', 'p'], [link('a', 'kid'), link('p', 'b')], [], 'a');
+    expect(person(layoutFamily(g), 'a').y).not.toBe(person(layoutFamily(g), 'b').y);
+    const l = layoutFamily({ ...g, sibling_links: [sibling('a', 'b')] });
+    expect(person(l, 'a').y).toBe(person(l, 'b').y);
+    expect(person(l, 'kid').y).toBeGreaterThan(person(l, 'a').y);
+    expect(overlaps(l)).toBeNull();
+  });
+
+  it('siblings with a shared parent are not drawn twice', () => {
+    const l = layoutFamily(graph(['p', 'a', 'b'], [link('p', 'a'), link('p', 'b')], [], 'p', [sibling('a', 'b', 'half')]));
+    expect(l.siblingLines).toHaveLength(1);
+    expect(l.siblingLines[0]).toMatchObject({ aId: 'a', bId: 'b', kind: 'half' });
+    expect(overlaps(l)).toBeNull();
+  });
+
+  it('sibling link across generations does not throw', () => {
+    const l = layoutFamily(graph(['a', 'm', 'b'], [link('a', 'm'), link('m', 'b')], [], 'a', [sibling('a', 'b')]));
+    expect(l.people.map((p) => p.id).sort()).toEqual(['a', 'b', 'm']);
+    expect(overlaps(l)).toBeNull();
+    expect(l.siblingLines).toHaveLength(1);
+    expect(l.siblingLines[0].d).toMatch(/^M/);
+  });
+
+  it('sibling triangle lays out', () => {
+    const l = layoutFamily(graph(['a', 'b', 'c'], [], [], 'a', [sibling('a', 'b'), sibling('b', 'c'), sibling('a', 'c', 'step')]));
+    expect(l.siblingLines).toHaveLength(3);
+    expect(new Set(['a', 'b', 'c'].map((id) => person(l, id).y)).size).toBe(1);
+    expect(overlaps(l)).toBeNull();
+  });
+
+  it('a sibling cycle with parent links and partners in the same cluster does not throw', () => {
+    const l = layoutFamily(graph(['a', 'b', 'c'], [link('a', 'b'), link('b', 'c')], [partner('a', 'c')], 'a',
+      [sibling('a', 'c'), sibling('c', 'a'), sibling('b', 'ghost'), sibling('a', 'a')]));
+    expect(l.people).toHaveLength(3);
+    expect(overlaps(l)).toBeNull();
+    // links to people outside the graph or to oneself are not drawn; partners are still drawn as siblings
+    expect(l.siblingLines.map((s) => [s.aId, s.bId])).toEqual([['a', 'c'], ['c', 'a']]);
+  });
+
+  it('a graph without sibling links lays out exactly as before', () => {
+    const ids = ['p', 'q', 'x', 'y'];
+    const links = [link('p', 'x'), link('q', 'y')];
+    expect(layoutFamily(graph(ids, links, [], 'p', [sibling('x', 'ghost')])).people).toEqual(layoutFamily(graph(ids, links, [])).people);
+  });
+
+  it('the connector follows a dragged card', () => {
+    const g = graph(['a', 'b'], [], [], 'a', [sibling('a', 'b')]);
+    const before = layoutFamily(g).siblingLines[0].d;
+    const moved = layoutFamily(g, new Map([['b', { x: 120, y: 80 }]]));
+    expect(moved.siblingLines[0].d).not.toBe(before);
+    expect(moved.siblingLines[0].d).toContain(String(person(moved, 'b').y));
+  });
+
+  it('siblingDash: full is solid, half dashed, step dotted', () => {
+    expect(siblingDash('full')).toBeNull();
+    expect(siblingDash('half')).toBe('6 4');
+    expect(siblingDash('step')).toBe('2 3');
   });
 });
 

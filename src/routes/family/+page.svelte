@@ -13,7 +13,7 @@
   import { wikiHref } from '$lib/wiki';
   import {
     CARD_H, CARD_W, baseFamilyLayout, buildOutline, exportFileName, initials, lifeSpan, linkKindLabel, parentsText, partnershipText,
-    routeFamily, standaloneSvg, truncate
+    routeFamily, siblingDash, standaloneSvg, truncate
   } from '$lib/family';
   import { cssVariable, serializeSvg, svgToPngBase64 } from '$lib/familyExport';
   import { MAX_COORD, clamp, visibleRect } from '$lib/boards';
@@ -301,7 +301,7 @@
   {:else if graph && layout}
     <p class="summary" role="status">{loading ? 'Loading…' : sentence}</p>
     <div class="sr moves" role="status" aria-live="polite" aria-atomic="true">{announce}</div>
-    {#if graph.links.length === 0 && graph.partnerships.length === 0}
+    {#if graph.links.length === 0 && graph.partnerships.length === 0 && graph.sibling_links.length === 0}
       <p class="empty">{focusName} has no recorded parents, children or partners{asOf.id ? ' at this point in the story' : ''}. Add them in the Family section of the character in <a href="/world?entry={encodeURIComponent(graph.focus_id)}">World</a>.</p>
     {/if}
 
@@ -313,6 +313,7 @@
         <li><svg width="44" height="14" viewBox="0 0 44 14" aria-hidden="true"><path d="M2 7H42" style="stroke: var(--muted); stroke-width: 1.6" /></svg> partnership</li>
         <li><svg width="44" height="14" viewBox="0 0 44 14" aria-hidden="true"><path d="M2 7H42" style="stroke: var(--muted); stroke-width: 1.6; stroke-dasharray: 2 4" /></svg> betrothal</li>
         <li><svg width="44" height="14" viewBox="0 0 44 14" aria-hidden="true"><path d="M2 7H42" style="stroke: var(--muted); stroke-width: 1.6" /><path d="M18 13L26 1" style="stroke: var(--fg); stroke-width: 2.5" /></svg> ended (slash on the line)</li>
+        <li><svg width="44" height="14" viewBox="0 0 44 14" aria-hidden="true"><path d="M2 13V3H42V13" fill="none" style="stroke: var(--muted); stroke-width: 1.6" /></svg> siblings (half-siblings dashed, step-siblings dotted)</li>
       </ul>
       <p class="hint">
         Tab to a person, then press Enter to open their wiki page, F to centre the tree on them, or the arrow keys to move their card (Shift for larger steps; Esc leaves the card).
@@ -343,6 +344,15 @@
                 <path d="M{l.junction.x - 6} {l.junction.y + 9}L{l.junction.x + 6} {l.junction.y - 9}" fill="none"
                       style="stroke: var(--fg); stroke-width: 2.6; stroke-linecap: round" />
               {/if}
+            </g>
+          {/each}
+
+          {#each layout.siblingLines as s (s.id)}
+            {@const a = graph.nodes.find((n) => n.id === s.aId)}
+            {@const b = graph.nodes.find((n) => n.id === s.bId)}
+            <g>
+              <title>{a?.name} and {b?.name}: {s.kind === 'full' ? 'siblings' : `${s.kind}-siblings`}</title>
+              <path d={s.d} fill="none" stroke-dasharray={siblingDash(s.kind) ?? undefined} style="stroke: var(--muted); stroke-width: 1.8" />
             </g>
           {/each}
 
