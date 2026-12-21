@@ -757,6 +757,15 @@ pub fn list_backups(data_dir: &Path) -> Vec<BackupFile> {
     out
 }
 
+/// Writes `safety-<UTC timestamp>.zip` into the backups folder (before a risky change). `list_backups` and
+/// `rotate` only know the `auto` and `pre-restore` names, so a safety backup is never pruned.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+pub fn safety_backup(live: &Connection, data_dir: &Path, now: chrono::DateTime<chrono::Utc>) -> DbResult<BackupInfo> {
+    std::fs::create_dir_all(backups_dir(data_dir)).map_err(|e| err(format!("Could not create the backups folder: {e}")))?;
+    let dest = unique_backup_path(&backups_dir(data_dir), "safety", now);
+    create_backup(live, data_dir, &dest, "safety")
+}
+
 /// Deletes all but the newest `keep` backups of one kind ('auto' or 'pre-restore'). Other files are never touched.
 pub fn rotate(data_dir: &Path, kind: &str, keep: usize) -> DbResult<usize> {
     let mut removed = 0;

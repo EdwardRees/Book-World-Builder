@@ -10,7 +10,7 @@ const mk = (n: number, over: Partial<BookSummary> = {}): BookSummary => ({
 });
 
 let books: BookSummary[];
-const impact: DeleteImpact = { chapter_count: 4, word_count: 2000, cleared_references: 3 };
+const impact: DeleteImpact = { chapter_count: 4, word_count: 2000, cleared_references: 3, world_deleted: false, entry_count: 0 };
 const cb = {
   oncreate: vi.fn(async (_t: string, _s: string | null, _a: string | null) => {}),
   onupdate: vi.fn(async (_id: string, _u: { title: string; subtitle: string | null; author: string | null }) => {}),
@@ -171,7 +171,7 @@ describe('deleting', () => {
     expect(document.activeElement).toBe(btn('b3', 'delete'));
   });
   it('does not mention links when none are affected', async () => {
-    cb.onimpact.mockImplementationOnce(async () => ({ chapter_count: 0, word_count: 0, cleared_references: 0 }));
+    cb.onimpact.mockImplementationOnce(async () => ({ chapter_count: 0, word_count: 0, cleared_references: 0, world_deleted: false, entry_count: 0 }));
     btn('b3', 'delete').click();
     await settle();
     expect(card('b3').textContent).not.toContain('lose their chapter setting');

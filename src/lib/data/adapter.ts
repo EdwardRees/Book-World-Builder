@@ -17,7 +17,7 @@ import type {
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
   AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
-  Asset, AssetUsage, ThemeList, UserTheme, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, LegacyFound, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterOverview, ChapterSummary, ImportChapterInput, ImportPreview, ParaFormat, ReplaceEdit, ReplaceResult, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, UserTheme, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, ShelfWorld, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, LegacyFound, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterOverview, ChapterSummary, ImportChapterInput, ImportPreview, ParaFormat, ReplaceEdit, ReplaceResult, Revision, SaveResult
 } from '$lib/types';
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -30,6 +30,14 @@ export interface DataAdapter {
   listBooks(worldId: string): Promise<BookSummary[]>;
   /** Appended at the end of the story order. Title is required. */
   createBook(worldId: string, title: string, subtitle?: string | null, author?: string | null): Promise<BookInfo>;
+  /** Every world with its books, oldest world first: standalone books and series. */
+  listShelf(): Promise<ShelfWorld[]>;
+  /** A new book in a world of its own. Title is required. */
+  createStandaloneBook(title: string, subtitle?: string | null, author?: string | null): Promise<BookInfo>;
+  /** Names a world as a series (1 to 80 characters); a one-book world becomes a series too. */
+  nameSeries(worldId: string, name: string): Promise<ShelfWorld>;
+  /** Desktop: writes a safety-<time>.zip into the backups folder, never rotated away. Web: resolves at once (it relies on transactions). */
+  safetyBackup(): Promise<void>;
   /** Must list every book of the world exactly once; renumbers 1..n. */
   reorderBooks(worldId: string, orderedIds: string[]): Promise<BookSummary[]>;
   /** What deleting would remove (for the confirmation). */
