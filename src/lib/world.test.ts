@@ -158,11 +158,16 @@ describe('entry groups', () => {
   });
   it('an unknown group id shows the entry as ungrouped', () => {
     const [sec] = groupEntries([m('x', 'gone', 1)], 'all', '', [g1]);
-    expect(names(sec.blocks)).toEqual([[null, ['x']]]);
+    expect(names(sec.blocks)).toEqual([['g1', []], [null, ['x']]]);
   });
   it('a search keeps matches under their group and hides empty blocks', () => {
     const [sec] = groupEntries(all, 'all', 'b', [g1, g2]);
     expect(names(sec.blocks)).toEqual([['g1', ['b']]]);
+  });
+  it('an empty group stays visible without a search and is hidden with one', () => {
+    const empty = grp('g9', 'Nobody yet', 3);
+    expect(names(groupEntries(all, 'all', '', [g1, g2, empty])[0].blocks)).toEqual([['g1', ['a', 'b']], ['g2', ['c']], ['g9', []], [null, ['d']]]);
+    expect(names(groupEntries(all, 'all', 'a', [g1, g2, empty])[0].blocks)).toEqual([['g1', ['a']]]);
   });
   it('layoutOf lists every group of the type (empty ones too) then the ungrouped slot', () => {
     const [sec] = groupEntries(all, 'all', '', [g1, g2]);

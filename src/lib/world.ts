@@ -59,7 +59,7 @@ export function canReorder(filter: EntryType | 'all', search: string): boolean {
 /**
  * Splits entries into one section per type in canonical order (optionally one type, or a name search; empty sections
  * are dropped). Each section's blocks follow the writer's groups (by their order), members in saved order, with the
- * ungrouped entries last. An entry naming an unknown group counts as ungrouped; blocks with no matches are dropped.
+ * ungrouped entries last. An entry naming an unknown group counts as ungrouped. Empty groups show unless searching.
  */
 export function groupEntries(entries: EntrySummary[], filterType: EntryType | 'all' = 'all', search = '', groups: EntryGroup[] = []): TypeSection[] {
   const q = search.trim().toLowerCase();
@@ -70,7 +70,7 @@ export function groupEntries(entries: EntrySummary[], filterType: EntryType | 'a
       const known = new Set(own.map((g) => g.id));
       const blocks: Block[] = own
         .map((g) => ({ group: g, entries: mine.filter((e) => e.group_id === g.id).sort(compareEntries) }))
-        .filter((b) => b.entries.length > 0);
+        .filter((b) => b.entries.length > 0 || !q);
       const loose = mine.filter((e) => !e.group_id || !known.has(e.group_id)).sort(compareEntries);
       if (loose.length > 0) blocks.push({ group: null, entries: loose });
       return { type: t.type, label: t.plural, entries: blocks.flatMap((b) => b.entries), blocks };
