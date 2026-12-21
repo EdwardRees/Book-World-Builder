@@ -153,10 +153,11 @@ class Manuscript {
 
   /**
    * Joins a standalone book into another world (a series, or another standalone book). The book's old world is
-   * deleted, so when it is the active book its info is re-read first (the new `world_id` bumps `worldEpoch`; the
+   * deleted, so when it is the active book its info is re-read first (world pages follow its new `world_id`; the
    * open chapter stays), and only then is the world list reloaded: listing the old world would fail. When the active
-   * book is in the target world, that world gained entries and a book, so world pages reload too. Refreshes the
-   * shelf. Callers flush edits and take the safety backup first; a refused join rejects and changes nothing here.
+   * book is in the target world, that world gained entries and a book: `worldEpoch` is bumped to record it, but
+   * nothing reads it yet (world pages watch `book.world_id`, which is unchanged here); the book list reloads below. Refreshes the shelf. Callers flush edits, check the join and take
+   * the safety backup first; a refused join rejects and changes nothing here.
    * Once the join has committed this never rejects: a failed re-read falls back to the world the join returned (its
    * id and books), and the shelf catches up on its next refresh, so a committed join never looks failed.
    */
