@@ -23,8 +23,10 @@ vi.mock('$lib/stores/manuscript.svelte', async () => {
   return { manuscript: reactive({ book: { book_id: 'b1', world_id: 'w1' } as { book_id: string; world_id: string } | null }) };
 });
 vi.mock('$lib/components/EntryDetail.svelte', async () => ({ default: (await import('$lib/testing/EntryDetailStub.svelte')).default }));
-import { manuscript } from '$lib/stores/manuscript.svelte';
+import { manuscript as store } from '$lib/stores/manuscript.svelte';
 import Page from './+page.svelte';
+/** The mocked store only carries the active book's ids. */
+const manuscript = store as unknown as { book: { book_id: string; world_id: string } | null };
 
 let app: ReturnType<typeof mount> | undefined;
 const settle = async () => { for (let i = 0; i < 10; i++) { await tick(); await Promise.resolve(); } flushSync(); };
