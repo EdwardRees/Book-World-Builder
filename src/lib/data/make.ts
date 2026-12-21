@@ -74,6 +74,12 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     listEntries: (worldId, entryType = null) => invoke('list_entries_cmd', { worldId, entryType }),
     reorderEntries: (worldId, entryType, orderedIds) => invoke('reorder_entries_cmd', { worldId, entryType, orderedIds }),
     clearEntryOrder: (worldId, entryType) => invoke('clear_entry_order_cmd', { worldId, entryType }),
+    listEntryGroups: (worldId) => invoke('list_entry_groups_cmd', { worldId }),
+    createEntryGroup: (worldId, entryType, name) => invoke('create_entry_group_cmd', { worldId, entryType, name }),
+    renameEntryGroup: (id, name) => invoke('rename_entry_group_cmd', { id, name }),
+    deleteEntryGroup: (id) => invoke('delete_entry_group_cmd', { id }),
+    setEntryGroupCollapsed: (id, collapsed) => invoke('set_entry_group_collapsed_cmd', { id, collapsed }),
+    saveEntryLayout: (worldId, entryType, slots) => invoke('save_entry_layout_cmd', { worldId, entryType, slots }),
     updateEntry: (id, update) => invoke('update_entry_cmd', { id, update }),
     deleteEntry: (id) => invoke('delete_entry_cmd', { id }),
     addAlias: (entryId, alias, kind, caseSensitive, ambiguous) =>
