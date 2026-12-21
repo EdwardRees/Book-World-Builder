@@ -243,9 +243,10 @@ fn clean_series_name(name: Option<String>) -> DbResult<String> {
 }
 
 /// The whole join, inside the caller's transaction. Clashes are resolved while the joining rows are still in the
-/// old world, then every world-scoped row moves in one sweep, then derived data (sort order, search, mentions,
-/// links) is brought up to date and the emptied world is deleted. `failpoint` is a test hook: `before_commit`
-/// fails after all the work, so a test can check that nothing is kept.
+/// old world, then every world-scoped row moves in one sweep, then the writer's merges run (see `merge`), then
+/// derived data (sort order, search, mentions, links) is brought up to date and the emptied world is deleted.
+/// `failpoint` is a test hook: `after_merge` fails right after the merges and `before_commit` after all the work,
+/// so a test can check that nothing is kept.
 fn join_series_in_tx(
     tx: &Connection,
     book_id: &str,
@@ -255,15 +256,7 @@ fn join_series_in_tx(
     failpoint: Option<&str>,
 ) -> DbResult<()> {
     let old = validate_join(tx, book_id, target)?;
-    for c in choices {
-        if c.merge_into.is_some() {
-            return Err(DbError::Invalid("Merging entries is not available yet. Keep them separate for now.".into()));
-        }
-        let n: i64 = tx.query_row("SELECT count(*) FROM entries WHERE id=?1 AND world_id=?2", params![c.incoming_id, old], |r| r.get(0))?;
-        if n == 0 {
-            return Err(DbError::Invalid("A chosen entry isn't in the book being joined.".into()));
-        }
-    }
+    let merges = merge::validate(tx, &old, target, choices)?;
     let standalone = count(tx, "SELECT count(*) FROM books WHERE world_id=?1", target)? == 1
         && count(tx, "SELECT is_series FROM worlds WHERE id=?1", target)? == 0;
     let series_name = if standalone { Some(clean_series_name(new_series_name)?) } else { None };
@@ -329,9 +322,16 @@ fn join_series_in_tx(
         tx.execute("INSERT OR IGNORE INTO slug_redirects (world_id, old_slug, entry_id) VALUES (?1,?2,?3)", params![target, slug, id])?;
     }
 
-    // 3. Derived data. The search triggers don't fire on a world change, so rebuild those rows.
+    // 3. The writer's merges, now that both entries of each are in the target world.
+    let survivors = merge::merge_all(tx, target, &title, &merges)?;
+    if failpoint == Some("after_merge") {
+        return Err(DbError::Invalid("join failed at failpoint after_merge".into()));
+    }
+
+    // 4. Derived data. The search triggers don't fire on a world change, so rebuild those rows (merged-away entries
+    // are gone, so they get none; survivors are rebuilt with their new aliases and text).
     tx.execute("DELETE FROM entries_fts WHERE world_id=?1", [&old])?;
-    for id in &moved_entries {
+    for id in moved_entries.iter().chain(&survivors) {
         tx.execute("DELETE FROM entries_fts WHERE entry_id=?1", [id])?;
         tx.execute(
             "INSERT INTO entries_fts (entry_id, world_id, name, aliases, summary, body)
@@ -353,7 +353,7 @@ fn join_series_in_tx(
     mentions::rescan_world(tx, target)?;
     super::links::rebuild_world_links(tx, target)?;
 
-    // 4. Name the series (Combine), and delete the emptied world.
+    // 5. Name the series (Combine), and delete the emptied world.
     match series_name {
         Some(name) => tx.execute("UPDATE worlds SET name=?1, is_series=1, updated_at=?2 WHERE id=?3", params![name, ts, target])?,
         None => tx.execute("UPDATE worlds SET updated_at=?1 WHERE id=?2", params![ts, target])?,
@@ -391,6 +391,8 @@ pub fn join_series(
 ) -> DbResult<ShelfWorld> {
     join_series_with(conn, book_id, target_world_id, choices, new_series_name, None)
 }
+
+mod merge;
 
 #[cfg(test)]
 mod tests;
