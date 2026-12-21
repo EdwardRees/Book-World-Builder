@@ -50,6 +50,11 @@ describe('shelfItems', () => {
       { kind: 'book', worldId: 'w4', book: shelf[3].books[0] }
     ]);
   });
+  it('puts a series\' books in story order', () => {
+    const [x, y] = [{ ...book('x', 'w'), series_order: 2 }, { ...book('y', 'w'), series_order: 1 }];
+    const [item] = shelfItems([{ world_id: 'w', name: 'S', is_series: true, books: [x, y] }]);
+    expect(item.kind === 'series' && item.books.map((b) => b.book_id)).toEqual(['y', 'x']);
+  });
   it('drops a world with no books and never hides a book', () => {
     expect(shelfItems([{ world_id: 'w', name: 'x', is_series: false, books: [] }])).toEqual([]);
   });

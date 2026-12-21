@@ -101,10 +101,6 @@
     await data.nameSeries(worldId, name);
     await manuscript.refreshShelf();
   }
-  async function rename(bookId: string, update: { title: string; subtitle: string | null; author: string | null }) {
-    await manuscript.updateAnyBook(bookId, update);
-    await manuscript.refreshShelf();
-  }
   /** Takes the safety backup first; when it fails nothing is deleted and the error shows. */
   async function remove(bookId: string) {
     await data.safetyBackup();
@@ -126,8 +122,8 @@
   }
   /** Reorders within the book's own series (any world, not only the active one). */
   async function move(worldId: string, bookId: string, dir: -1 | 1) {
-    const books = [...(manuscript.shelf.find((w) => w.world_id === worldId)?.books ?? [])].sort((a, b) => a.series_order - b.series_order);
-    const ids = books.map((b) => b.book_id);
+    const series = items.find((it) => it.kind === 'series' && it.worldId === worldId);
+    const ids = series?.kind === 'series' ? series.books.map((b) => b.book_id) : [];
     const next = movedOrder(ids, ids.indexOf(bookId), dir);
     if (!next) return;
     await data.reorderBooks(worldId, next);
@@ -155,7 +151,7 @@
       activeId={manuscript.book?.book_id ?? null}
       onopen={open}
       oncreate={create}
-      onupdate={rename}
+      onupdate={(id, u) => manuscript.updateAnyBook(id, u)}
       onmove={move}
       ondelete={remove}
       onimpact={(id) => data.bookDeleteImpact(id)}

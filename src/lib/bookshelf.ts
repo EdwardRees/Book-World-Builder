@@ -50,11 +50,11 @@ export type ShelfItem =
   | { kind: 'series'; worldId: string; name: string; books: BookSummary[] }
   | { kind: 'book'; worldId: string; book: BookSummary };
 
-/** Series stay grouped; any other world shows its book on its own. Order is kept. */
+/** Series stay grouped, their books in story order (`series_order`); any other world shows its book on its own. World order is kept. */
 export function shelfItems(shelf: ShelfWorld[]): ShelfItem[] {
   return shelf.flatMap((w): ShelfItem[] =>
     w.is_series
-      ? [{ kind: 'series', worldId: w.world_id, name: w.name, books: w.books }]
+      ? [{ kind: 'series', worldId: w.world_id, name: w.name, books: [...w.books].sort((a, b) => a.series_order - b.series_order) }]
       : w.books.map((book) => ({ kind: 'book', worldId: w.world_id, book }))
   );
 }

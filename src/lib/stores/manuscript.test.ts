@@ -333,4 +333,19 @@ describe('worlds', () => {
     expect(b?.world_id).toBe('w2');
     expect(api.listShelf).toHaveBeenCalledTimes(1);
   });
+
+  it('renaming a book (the active one or any) refreshes the shelf, so the header switcher shows the new title', async () => {
+    await manuscript.init();
+    const shelfNow = () => [{ world_id: 'w', name: 'My World', is_series: true, books: books.map((b) => ({ ...b })) }];
+    api.listShelf.mockImplementation(async () => shelfNow());
+    await manuscript.refreshShelf();
+    api.updateBook.mockImplementation(async (id: string, u: { title?: string }) => {
+      books = books.map((b) => (b.book_id === id ? { ...b, title: u.title ?? b.title } : b));
+      return { ...info(Number(id.slice(1))), title: u.title ?? '' };
+    });
+    await manuscript.updateBook({ title: 'Renamed' });
+    expect(manuscript.shelf[0].books.find((b) => b.book_id === 'b1')!.title).toBe('Renamed');
+    await manuscript.updateAnyBook('b2', { title: 'Other' });
+    expect(manuscript.shelf[0].books.find((b) => b.book_id === 'b2')!.title).toBe('Other');
+  });
 });

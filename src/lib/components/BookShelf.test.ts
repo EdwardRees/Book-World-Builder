@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { BookSummary } from '$lib/types';
-import type { ShelfItem } from '$lib/bookshelf';
+import { shelfItems, type ShelfItem } from '$lib/bookshelf';
 import BookShelf from './BookShelf.svelte';
 import Harness from '$lib/testing/BookShelfHarness.svelte';
 
@@ -15,8 +15,8 @@ const onopen = vi.fn();
 const oncreate = vi.fn();
 let app: ReturnType<typeof mount> | undefined;
 
-/** The books as one series (an empty list is an empty shelf). */
-const series = (books: BookSummary[]): ShelfItem[] => (books.length ? [{ kind: 'series', worldId: 'w', name: 'Saga', books }] : []);
+/** The books as one series, through `shelfItems` as the page does (an empty list is an empty shelf). */
+const series = (books: BookSummary[]): ShelfItem[] => shelfItems([{ world_id: 'w', name: 'Saga', is_series: true, books }]);
 function render(books: BookSummary[], extra: Record<string, unknown> = {}) {
   onopen.mockClear(); oncreate.mockClear();
   app = mount(BookShelf, { target: document.body, props: { items: series(books), activeId: 'b2', onopen, oncreate, worldHref: '/world', ...extra } });
