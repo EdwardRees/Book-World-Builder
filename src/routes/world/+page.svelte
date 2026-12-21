@@ -5,11 +5,12 @@
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import EntryDetail from '$lib/components/EntryDetail.svelte';
   import AmbiguousReview from '$lib/components/AmbiguousReview.svelte';
-  import { ENTRY_TYPES, canReorder, dropInList, groupEntries, moveInList } from '$lib/world';
+  import { ENTRY_TYPES, canReorder, dropOnEntry, dropOnGroup, groupEntries, layoutOf, moveGroupInLayout, moveInLayout, sortSlotsAlpha, type Block, type TypeSection } from '$lib/world';
   import { allTemplates, templateFor, templatesForType } from '$lib/templates';
-  import type { AmbiguousReviewItem, EntrySummary, EntryType, TemplateRecord } from '$lib/types';
+  import type { AmbiguousReviewItem, EntryGroup, EntrySummary, EntryType, LayoutSlot, TemplateRecord } from '$lib/types';
 
   let entries = $state<EntrySummary[]>([]);
+  let groups = $state<EntryGroup[]>([]);
   let review = $state<AmbiguousReviewItem[]>([]);
   let filter = $state<EntryType | 'all'>('all');
   let search = $state('');
@@ -24,13 +25,16 @@
   let newTemplate = $state('');
   let custom = $state<TemplateRecord[]>([]);
 
-  const groups = $derived(groupEntries(entries, filter, search));
+  const sections = $derived(groupEntries(entries, filter, search, groups));
+  const hasGroups = (type: EntryType) => groups.some((g) => g.type === type);
+  const slotsFor = (sec: TypeSection) => layoutOf(sec, groups);
   const reorderOk = $derived(canReorder(filter, search));
-  const showFilterNote = $derived(!reorderOk && groups.some((g) => g.entries.length > 1));
+  const showFilterNote = $derived(!reorderOk && sections.some((g) => g.entries.length > 1));
 
   let dragId = $state<string | null>(null);
   let dragType = $state<EntryType | null>(null);
   let overId = $state<string | null>(null);
+  let overGroup = $state<string | null>(null);
   let announcement = $state('');
   let announceTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -53,20 +57,23 @@
     entries = [...entries.filter((e) => e.type !== type || !returned.has(e.id)), ...updated];
   }
 
-  /** Saves a new order for one type; the backend returns that type's entries, which replace the old ones. */
-  async function applyOrder(type: EntryType, ids: string[], movedId?: string) {
+  /** Saves one type's whole arrangement; the backend returns that type's entries and groups, which replace the old ones. */
+  async function applyLayout(type: EntryType, slots: LayoutSlot[], movedId?: string) {
     const wid = worldId;
     if (!wid || busy) return;
     busy = true;
     try {
-      const updated = await data.reorderEntries(wid, type, ids);
+      const res = await data.saveEntryLayout(wid, type, slots);
       if (worldId !== wid) return;
       error = null;
-      mergeType(type, updated);
+      mergeType(type, res.entries);
+      groups = [...groups.filter((g) => g.type !== type), ...res.groups];
       if (movedId) {
-        const moved = updated.find((e) => e.id === movedId);
-        const pos = updated.findIndex((e) => e.id === movedId) + 1;
-        if (moved) announce(`${moved.name} moved to position ${pos} of ${updated.length}`);
+        const moved = res.entries.find((e) => e.id === movedId);
+        const where = slots.find((s) => s.entry_ids.includes(movedId));
+        const pos = (where?.entry_ids.indexOf(movedId) ?? 0) + 1;
+        const place = where?.group_id ? `${res.groups.find((g) => g.id === where.group_id)?.name ?? 'the group'}, ` : res.groups.length ? 'Ungrouped, ' : '';
+        if (moved) announce(`${moved.name} moved to ${place}position ${pos} of ${where?.entry_ids.length ?? 0}`);
         await refocus(movedId);
       }
     } catch (err) {
@@ -77,40 +84,76 @@
     }
   }
 
+  /** Focuses an element by id once the DOM has settled (the focused control is often replaced by the action). */
+  async function focusId(id: string) {
+    await tick();
+    requestAnimationFrame(() => document.getElementById(id)?.focus());
+  }
+
   async function refocus(id: string) {
     await tick();
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-entry="${id}"]`)?.focus());
   }
 
-  function key(e: KeyboardEvent, g: { type: EntryType; entries: EntrySummary[] }, id: string) {
+  function key(e: KeyboardEvent, sec: TypeSection, id: string) {
     if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
     e.preventDefault();
     if (!reorderOk) return;
-    const next = moveInList(g.entries.map((x) => x.id), id, e.key === 'ArrowUp' ? -1 : 1);
-    if (next) void applyOrder(g.type, next, id);
+    const next = moveInLayout(slotsFor(sec), id, e.key === 'ArrowUp' ? -1 : 1);
+    if (next) void applyLayout(sec.type, next, id);
   }
 
-  function drop(g: { type: EntryType; entries: EntrySummary[] }, targetId: string) {
+  function endDrag() { dragId = dragType = overId = overGroup = null; }
+
+  function dropOnRow(sec: TypeSection, targetId: string) {
     const from = dragId;
-    const same = dragType === g.type;
-    dragId = dragType = overId = null;
+    const same = dragType === sec.type;
+    endDrag();
     if (!reorderOk || !from || !same) return;
-    const next = dropInList(g.entries.map((x) => x.id), from, targetId);
-    if (next) void applyOrder(g.type, next);
+    const next = dropOnEntry(slotsFor(sec), from, targetId);
+    if (next) void applyLayout(sec.type, next, from);
   }
 
-  async function sortAlpha(type: EntryType, label: string) {
+  function dropOnHeader(sec: TypeSection, groupId: string | null) {
+    const from = dragId;
+    const same = dragType === sec.type;
+    endDrag();
+    if (!reorderOk || !from || !same) return;
+    const next = dropOnGroup(slotsFor(sec), from, groupId);
+    if (next) void applyLayout(sec.type, next, from);
+  }
+
+  function moveToGroup(sec: TypeSection, id: string, value: string) {
+    if (!reorderOk) return;
+    const next = dropOnGroup(slotsFor(sec), id, value || null);
+    if (next) void applyLayout(sec.type, next, id);
+  }
+
+  async function moveGroup(sec: TypeSection, groupId: string, delta: -1 | 1) {
+    if (!reorderOk) return;
+    const next = moveGroupInLayout(slotsFor(sec), groupId, delta);
+    if (!next) return;
+    await applyLayout(sec.type, next);
+    focusId(`${delta < 0 ? 'gup' : 'gdn'}-${groupId}`);
+  }
+
+  async function sortAlpha(sec: TypeSection) {
     const wid = worldId;
     if (!wid || busy || !reorderOk) return;
+    if (hasGroups(sec.type)) {
+      await applyLayout(sec.type, sortSlotsAlpha(slotsFor(sec), new Map(entries.map((e) => [e.id, e]))));
+      announce(`${sec.label} sorted A to Z`);
+      return;
+    }
     busy = true;
     try {
-      const updated = await data.clearEntryOrder(wid, type);
+      const updated = await data.clearEntryOrder(wid, sec.type);
       if (worldId !== wid) return;
       error = null;
-      mergeType(type, updated);
-      announce(`${label} sorted A to Z`);
+      mergeType(sec.type, updated);
+      announce(`${sec.label} sorted A to Z`);
       await tick();
-      requestAnimationFrame(() => document.getElementById(`g-${type}`)?.focus());
+      requestAnimationFrame(() => document.getElementById(`g-${sec.type}`)?.focus());
     } catch (err) {
       error = failure(err);
       await refresh();
@@ -119,6 +162,68 @@
     }
   }
 
+  // ---- Groups: create, rename, collapse, delete ----
+  let newGroupType = $state<EntryType | null>(null);
+  let groupName = $state('');
+  let renamingId = $state<string | null>(null);
+  let confirmDeleteId = $state<string | null>(null);
+
+  const replaceGroup = (g: EntryGroup) => (groups = groups.map((x) => (x.id === g.id ? g : x)));
+
+  async function guarded(fn: () => Promise<void>) {
+    try { error = null; await fn(); } catch (err) { error = failure(err); await refresh(); }
+  }
+
+  const startNewGroup = (type: EntryType) => { newGroupType = newGroupType === type ? null : type; renamingId = null; groupName = ''; };
+  const startRename = (g: EntryGroup) => { renamingId = g.id; newGroupType = null; groupName = g.name; };
+
+  function submitGroupName(e: SubmitEvent) {
+    e.preventDefault();
+    const wid = worldId;
+    const name = groupName.trim();
+    if (!wid || !name) return;
+    void guarded(async () => {
+      if (renamingId) {
+        const renamed = await data.renameEntryGroup(renamingId, name);
+        replaceGroup(renamed);
+        announce(`Group renamed to ${name}`);
+        renamingId = null;
+        void focusId(`grp-${renamed.id}`);
+      } else if (newGroupType) {
+        const created = await data.createEntryGroup(wid, newGroupType, name);
+        groups = [...groups, created];
+        announce(`Group ${name} created`);
+        newGroupType = null;
+        void focusId(`grp-${created.id}`);
+      }
+      groupName = '';
+    });
+  }
+
+  function cancelGroupName(e: KeyboardEvent) {
+    if (e.key === 'Escape') { renamingId = null; newGroupType = null; groupName = ''; }
+  }
+
+  function askDelete(g: EntryGroup) {
+    confirmDeleteId = confirmDeleteId === g.id ? null : g.id;
+    if (confirmDeleteId) void tick().then(() => document.querySelector<HTMLElement>(`[data-confirm-delete="${g.id}"]`)?.focus());
+  }
+
+  const toggleCollapsed = (g: EntryGroup) => guarded(async () => { replaceGroup(await data.setEntryGroupCollapsed(g.id, !g.collapsed)); });
+
+  function confirmDelete(g: EntryGroup) {
+    void guarded(async () => {
+      await data.deleteEntryGroup(g.id);
+      groups = groups.filter((x) => x.id !== g.id);
+      confirmDeleteId = null;
+      announce(`Group ${g.name} deleted; its entries are ungrouped`);
+      await refresh();
+      void focusId(`g-${g.type}`);
+    });
+  }
+
+  const showMembers = (b: Block) => !b.group || !b.group.collapsed || search.trim() !== '';
+
   const worldId = $derived(manuscript.book?.world_id ?? null);
   const newOptions = $derived(templatesForType(newType, custom));
 
@@ -126,6 +231,7 @@
     if (!worldId) return;
     try {
       entries = await data.listEntries(worldId);
+      groups = await data.listEntryGroups(worldId);
       review = await data.ambiguousReviewList(worldId);
       custom = await data.listTemplates(worldId);
     } catch (e) {
@@ -218,43 +324,100 @@
 
   {#if error}<div class="err" role="alert">{error}</div>{/if}
 
-  {#each groups as g (g.type)}
+  {#each sections as g (g.type)}
     <section aria-labelledby="g-{g.type}">
       <div class="ghead">
         <h3 id="g-{g.type}" tabindex="-1">{g.label}</h3>
-        {#if g.entries.some((e) => e.sort_order != null)}
-          <button type="button" class="sort" aria-label="Sort {g.label} A to Z" disabled={!reorderOk} onclick={() => sortAlpha(g.type, g.label)}>Sort A–Z</button>
-        {/if}
+        <span class="gactions">
+          <button type="button" class="small" aria-label="New group in {g.label}" aria-expanded={newGroupType === g.type} onclick={() => startNewGroup(g.type)}>New group</button>
+          {#if g.entries.some((e) => e.sort_order != null)}
+            <button type="button" class="sort" aria-label="Sort {g.label} A to Z" disabled={!reorderOk} onclick={() => sortAlpha(g)}>Sort A–Z</button>
+          {/if}
+        </span>
       </div>
-      <ul>
-        {#each g.entries as e (e.id)}
-          <li class:over={overId === e.id} draggable={reorderOk}
-              ondragstart={(ev) => {
-                if (!reorderOk) return;
-                dragId = e.id; dragType = g.type;
-                if (ev.dataTransfer) { ev.dataTransfer.setData('text/plain', e.id); ev.dataTransfer.effectAllowed = 'move'; }
-              }}
-              ondragover={(ev) => { if (reorderOk && dragId && dragType === g.type) { ev.preventDefault(); overId = e.id; } }}
-              ondragleave={() => (overId = null)}
-              ondrop={(ev) => { ev.preventDefault(); drop(g, e.id); }}
-              ondragend={() => (dragId = dragType = overId = null)}>
-            <button type="button" data-entry={e.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-                    onkeydown={(ev) => key(ev, g, e.id)} class:active={selectedId === e.id && view === 'entries'}
-                    aria-current={selectedId === e.id && view === 'entries' ? 'true' : undefined}
-                    onclick={() => select(e.id)}>
-              {e.name}
-              {#if e.collision_count}<span class="flag" title="Shares an alias with another entry" aria-label="shares an alias with another entry">⚠</span>{/if}
-            </button>
-          </li>
-        {/each}
-      </ul>
+      {#if newGroupType === g.type}
+        <form class="gform" onsubmit={submitGroupName}>
+          <input aria-label="Group name" bind:value={groupName} maxlength="80" placeholder="e.g. Smith family" required onkeydown={cancelGroupName} />
+          <button type="submit">Add</button>
+        </form>
+      {/if}
+      {#each g.blocks as blk (blk.group?.id ?? 'ungrouped')}
+        {@const grp = blk.group}
+        <div data-block={grp?.id ?? 'ungrouped'}>
+          {#if grp || hasGroups(g.type)}
+            <div class="bhead" class:over={overGroup === (grp?.id ?? 'ungrouped')} data-group={grp?.id ?? 'ungrouped'}
+                 ondragover={(ev) => { if (reorderOk && dragId && dragType === g.type) { ev.preventDefault(); overGroup = grp?.id ?? 'ungrouped'; } }}
+                 ondragleave={() => (overGroup = null)}
+                 ondrop={(ev) => { ev.preventDefault(); dropOnHeader(g, grp?.id ?? null); }}
+                 role="presentation">
+              {#if grp}
+                <button type="button" class="tog" aria-expanded={showMembers(blk)} aria-label="{grp.collapsed ? 'Expand' : 'Collapse'} {grp.name}" onclick={() => toggleCollapsed(grp)}>{showMembers(blk) ? '▾' : '▸'}</button>
+                {#if renamingId === grp.id}
+                  <form class="gform" onsubmit={submitGroupName}>
+                    <input aria-label="Group name" bind:value={groupName} maxlength="80" required onkeydown={cancelGroupName} />
+                    <button type="submit">Save</button>
+                  </form>
+                {:else}
+                  <h4 id="grp-{grp.id}" data-group-name tabindex="-1">{grp.name}</h4><span class="count">({blk.entries.length})</span>
+                  <span class="gtools">
+                    <button type="button" aria-label="Rename {grp.name}" onclick={() => startRename(grp)}>Rename</button>
+                    <button type="button" id="gup-{grp.id}" aria-label="Move {grp.name} up" disabled={!reorderOk} onclick={() => moveGroup(g, grp.id, -1)}>↑</button>
+                    <button type="button" id="gdn-{grp.id}" aria-label="Move {grp.name} down" disabled={!reorderOk} onclick={() => moveGroup(g, grp.id, 1)}>↓</button>
+                    <button type="button" aria-label="Delete {grp.name} group" aria-expanded={confirmDeleteId === grp.id} onclick={() => askDelete(grp)}>Delete</button>
+                  </span>
+                {/if}
+              {:else}
+                <h4 data-group-name>Ungrouped</h4>
+              {/if}
+            </div>
+            {#if grp && confirmDeleteId === grp.id}
+              <p class="confirm" role="group" aria-label="Confirm delete {grp.name}">
+                The {blk.entries.length} {blk.entries.length === 1 ? 'entry' : 'entries'} in it stay, ungrouped.
+                <button type="button" data-confirm-delete={grp.id} onclick={() => confirmDelete(grp)}>Delete group</button>
+                <button type="button" onclick={() => (confirmDeleteId = null)}>Keep</button>
+              </p>
+            {/if}
+          {/if}
+          {#if showMembers(blk)}
+            <ul>
+              {#each blk.entries as e (e.id)}
+                <li class:over={overId === e.id} draggable={reorderOk}
+                    ondragstart={(ev) => {
+                      if (!reorderOk) return;
+                      dragId = e.id; dragType = g.type;
+                      if (ev.dataTransfer) { ev.dataTransfer.setData('text/plain', e.id); ev.dataTransfer.effectAllowed = 'move'; }
+                    }}
+                    ondragover={(ev) => { if (reorderOk && dragId && dragType === g.type) { ev.preventDefault(); overId = e.id; } }}
+                    ondragleave={() => (overId = null)}
+                    ondrop={(ev) => { ev.preventDefault(); dropOnRow(g, e.id); }}
+                    ondragend={endDrag}>
+                  <button type="button" data-entry={e.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                          onkeydown={(ev) => key(ev, g, e.id)} class:active={selectedId === e.id && view === 'entries'}
+                          aria-current={selectedId === e.id && view === 'entries' ? 'true' : undefined}
+                          onclick={() => select(e.id)}>
+                    {e.name}
+                    {#if e.collision_count}<span class="flag" title="Shares an alias with another entry" aria-label="shares an alias with another entry">⚠</span>{/if}
+                  </button>
+                  {#if hasGroups(g.type)}
+                    <select class="mv" aria-label="Move {e.name} to group" disabled={!reorderOk} value={e.group_id ?? ''}
+                            onchange={(ev) => moveToGroup(g, e.id, ev.currentTarget.value)}>
+                      <option value="">Ungrouped</option>
+                      {#each groups.filter((x) => x.type === g.type).sort((a, b) => a.sort_order - b.sort_order) as opt (opt.id)}<option value={opt.id}>{opt.name}</option>{/each}
+                    </select>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
+      {/each}
     </section>
   {:else}
     <p class="empty">{entries.length ? 'No entries match.' : 'No entries yet. Create one with “New entry”.'}</p>
   {/each}
   {#if showFilterNote}
     <p class="tip">Clear the filter and search to reorder.</p>
-  {:else if groups.some((g) => g.entries.length > 1)}
+  {:else if sections.some((g) => g.entries.length > 1)}
     <p class="tip">Drag to reorder, or focus an entry and press Alt+↑ / Alt+↓.</p>
   {/if}
   <div class="sr-only" role="status" aria-live="polite">{announcement}</div>
@@ -287,12 +450,27 @@
   .new, .filters { display: flex; flex-direction: column; gap: 0.5rem; }
   .review-btn[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
   ul { list-style: none; margin: 0; padding: 0; }
-  li button { width: 100%; text-align: left; border-color: transparent; background: none; }
+  li { display: flex; align-items: center; gap: 0.25rem; }
+  li button { flex: 1; min-width: 0; width: 100%; text-align: left; border-color: transparent; background: none; }
   li button:hover { background: var(--hover); }
   li button.active { background: var(--accent-soft); border-color: var(--accent); }
   .flag { color: var(--accent); margin-left: 0.3rem; }
   .ghead { display: flex; justify-content: space-between; align-items: center; }
-  .sort { font-size: 0.75rem; padding: 0.1rem 0.5rem; }
+  .sort, .small { font-size: 0.75rem; padding: 0.1rem 0.5rem; }
+  .gactions { display: flex; gap: 0.3rem; }
+  .bhead { display: flex; align-items: center; gap: 0.3rem; margin: 0.4rem 0 0.1rem; padding: 0.1rem 0.2rem; border-radius: var(--radius); }
+  .bhead.over { background: var(--accent-soft); }
+  .bhead h4 { margin: 0; font-size: 0.85rem; }
+  .bhead h4:focus { outline: none; }
+  .count { color: var(--muted); font-size: 0.75rem; }
+  .tog { padding: 0 0.4rem; border-color: transparent; background: none; }
+  .gtools { margin-left: auto; display: flex; gap: 0.15rem; }
+  .gtools button { font-size: 0.7rem; padding: 0.05rem 0.35rem; }
+  .gform { display: flex; gap: 0.3rem; flex: 1; }
+  .gform input { flex: 1; min-width: 0; }
+  .confirm { font-size: 0.8rem; margin: 0.2rem 0; display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
+  .mv { width: 6.5rem; flex: none; font-size: 0.75rem; opacity: 0; }
+  li:hover .mv, li:focus-within .mv, .mv:focus { opacity: 1; }
   li.over { box-shadow: 0 -2px 0 var(--accent); }
   .tip { font-size: 0.7rem; color: var(--muted); margin: 0; }
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

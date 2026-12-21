@@ -919,6 +919,19 @@ CREATE TABLE sibling_links (
 );
 CREATE INDEX idx_sibling_links_b ON sibling_links(entry_b_id);
 
+-- Writer-made groups of entries inside one type (e.g. a family of characters) in the World > Entries list.
+-- An entry is in at most one group (entries.group_id, SET NULL when the group is deleted); sort_order is the
+-- group's position among that type's groups. Position of entries inside and across groups is entries.sort_order.
+CREATE TABLE entry_groups (
+  id         TEXT PRIMARY KEY,
+  world_id   TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+  entry_type TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  sort_order INTEGER NOT NULL,
+  collapsed  INTEGER NOT NULL DEFAULT 0
+);
+-- plus: ALTER TABLE entries ADD COLUMN group_id TEXT REFERENCES entry_groups(id) ON DELETE SET NULL;
+
 -- Marriages and other partnerships. Remarriage is simply another row.
 CREATE TABLE partnerships (
   id                TEXT PRIMARY KEY,
