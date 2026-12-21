@@ -212,6 +212,71 @@ pub fn create_book(conn: &Connection, world_id: &str, title: &str, subtitle: Opt
     Ok(BookInfo { world_id: world_id.into(), book_id: id, title, subtitle, author, trim_size: trim })
 }
 
+/// One world on the shelf: a standalone book or a series, with its books in story order.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct ShelfWorld {
+    pub world_id: String,
+    pub name: String,
+    /// True when the world was named as a series or holds two or more books.
+    pub is_series: bool,
+    pub books: Vec<BookSummary>,
+}
+
+fn shelf_world(conn: &Connection, world_id: &str, name: String, flag: bool) -> DbResult<ShelfWorld> {
+    let books = list_books(conn, world_id)?;
+    Ok(ShelfWorld { world_id: world_id.into(), name, is_series: flag || books.len() >= 2, books })
+}
+
+/// Every world with its books, oldest world first.
+pub fn list_shelf(conn: &Connection) -> DbResult<Vec<ShelfWorld>> {
+    let worlds: Vec<(String, String, bool)> = conn
+        .prepare("SELECT id, name, is_series FROM worlds ORDER BY created_at, id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? == 1)))?
+        .collect::<Result<_, _>>()?;
+    worlds.into_iter().map(|(id, name, flag)| shelf_world(conn, &id, name, flag)).collect()
+}
+
+/// Creates a book in a brand-new world named after the title. Language and trim size are copied from the
+/// active book when there is one (nothing is created to find out); otherwise 'en' and '5x8'.
+pub fn create_standalone_book(conn: &Connection, title: &str, subtitle: Option<String>, author: Option<String>) -> DbResult<BookInfo> {
+    let title = clean_title(title)?;
+    let subtitle = clean_optional(subtitle, "Subtitle")?;
+    let author = clean_optional(author, "Author")?;
+    let tx = conn.unchecked_transaction()?;
+    let (trim, lang) = match get_setting(&tx, ACTIVE_BOOK_KEY)? {
+        Some(id) => tx
+            .query_row("SELECT trim_size, language FROM books WHERE id=?1", [&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .optional()?,
+        None => None,
+    }
+    .unwrap_or_else(|| ("5x8".into(), "en".into()));
+    let (wid, bid, ts) = (new_id(), new_id(), now());
+    tx.execute("INSERT INTO worlds (id, name, is_series, created_at, updated_at) VALUES (?1, ?2, 0, ?3, ?3)", params![wid, title, ts])?;
+    tx.execute(
+        "INSERT INTO books (id, world_id, title, subtitle, author, series_order, language, trim_size, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, ?8, ?8)",
+        params![bid, wid, title, subtitle, author, lang, trim, ts],
+    )?;
+    tx.execute("INSERT INTO book_styles (book_id, config, updated_at) VALUES (?1, '{}', ?2)", params![bid, ts])?;
+    tx.commit()?;
+    Ok(BookInfo { world_id: wid, book_id: bid, title, subtitle, author, trim_size: trim })
+}
+
+/// Names a series (the world's name) and marks the world as a series, even with one book.
+pub fn name_series(conn: &Connection, world_id: &str, name: &str) -> DbResult<ShelfWorld> {
+    let name = name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err(DbError::Invalid("Series name must be 1 to 80 characters".into()));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let n = tx.execute("UPDATE worlds SET name=?1, is_series=1, updated_at=?2 WHERE id=?3", params![name, now(), world_id])?;
+    if n == 0 {
+        return Err(DbError::NotFound(format!("world {world_id}")));
+    }
+    tx.commit()?;
+    shelf_world(conn, world_id, name, true)
+}
+
 /// Rewrites series orders to 1..n in the given order. The list must hold every book of the world once;
 /// nothing changes otherwise. Story order (and so every "as of chapter" range) follows the new order.
 pub fn reorder_books(conn: &Connection, world_id: &str, ordered_ids: &[String]) -> DbResult<Vec<BookSummary>> {
@@ -418,6 +483,61 @@ mod tests {
     use crate::commands::chapters::ensure_default_book;
     use crate::db::open_in_memory;
     use serde_json::json;
+
+    #[test]
+    fn shelf_lists_every_world_in_creation_order() {
+        let c = open_in_memory().unwrap();
+        let a = ensure_default_book(&c).unwrap();
+        let b = create_standalone_book(&c, "Second", None, None).unwrap();
+        let shelf = list_shelf(&c).unwrap();
+        assert_eq!(shelf.iter().map(|w| w.world_id.as_str()).collect::<Vec<_>>(), vec![a.world_id.as_str(), b.world_id.as_str()]);
+        assert_eq!(shelf[1].name, "Second");
+        assert!(shelf.iter().all(|w| !w.is_series && w.books.len() == 1));
+        create_book(&c, &a.world_id, "Sequel", None, None).unwrap();
+        let shelf = list_shelf(&c).unwrap();
+        assert!(shelf[0].is_series && shelf[0].books.len() == 2 && !shelf[1].is_series);
+    }
+
+    #[test]
+    fn standalone_book_gets_its_own_world() {
+        let c = open_in_memory().unwrap();
+        let a = create_standalone_book(&c, "  One ", Some("Sub".into()), None).unwrap();
+        let b = create_standalone_book(&c, "Two", None, None).unwrap();
+        assert_ne!(a.world_id, b.world_id);
+        assert_eq!(a.title, "One");
+        assert_eq!(list_books(&c, &a.world_id).unwrap().len(), 1);
+        assert_eq!(list_books(&c, &b.world_id).unwrap()[0].series_order, 1);
+        assert!(create_standalone_book(&c, "  ", None, None).is_err());
+        // Nothing is created to find defaults, and the active book's trim size is copied.
+        update_book(&c, &a.book_id, BookUpdate { trim_size: Some("6x9".into()), ..Default::default() }).unwrap();
+        set_active_book(&c, &a.book_id).unwrap();
+        assert_eq!(create_standalone_book(&c, "Three", None, None).unwrap().trim_size, "6x9");
+        let styles: i64 = c.query_row("SELECT count(*) FROM book_styles", [], |r| r.get(0)).unwrap();
+        assert_eq!(styles, 3);
+    }
+
+    #[test]
+    fn name_series_validates_and_flags() {
+        let c = open_in_memory().unwrap();
+        let a = create_standalone_book(&c, "One", None, None).unwrap();
+        for bad in ["", "   ", &"x".repeat(81)] {
+            assert!(matches!(name_series(&c, &a.world_id, bad), Err(DbError::Invalid(_))), "{bad}");
+        }
+        assert!(matches!(name_series(&c, "nope", "S"), Err(DbError::NotFound(_))));
+        let w = name_series(&c, &a.world_id, "  The Saga ").unwrap();
+        assert_eq!((w.name.as_str(), w.is_series, w.books.len()), ("The Saga", true, 1));
+        assert!(list_shelf(&c).unwrap()[0].is_series);
+    }
+
+    #[test]
+    fn existing_create_book_still_adds_to_the_same_world() {
+        let c = open_in_memory().unwrap();
+        let a = ensure_default_book(&c).unwrap();
+        let b = create_book(&c, &a.world_id, "Next", None, None).unwrap();
+        assert_eq!(b.world_id, a.world_id);
+        assert_eq!(list_books(&c, &a.world_id).unwrap().iter().map(|x| x.series_order).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(list_shelf(&c).unwrap().len(), 1);
+    }
 
     #[test]
     fn trim_sizes_validate() {
