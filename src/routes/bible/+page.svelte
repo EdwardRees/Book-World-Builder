@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { save } from '$lib/dialogs';
@@ -20,18 +20,31 @@
   const rows = $derived(bible ? sortBible(filterBible(bible.rows, type, query), sortKey, sortDir) : []);
   const bookTitle = (id: string) => bible?.books.find((b) => b.book_id === id)?.title ?? '';
 
+  /** Loads a world's bible; an answer that arrives after a switch to another world is dropped. */
   async function load(id: string) {
     try {
-      bible = await data.seriesBible(id);
+      const b = await data.seriesBible(id);
+      if (worldId !== id) return;
+      bible = b;
       error = null;
     } catch (e) {
-      error = String(e);
+      if (worldId === id) error = String(e);
     }
   }
   onMount(async () => {
     try { await manuscript.flush(); } catch {}
   });
-  $effect(() => { if (worldId) void load(worldId); });
+  // Another world: the old world's table and notices go at once rather than showing until the new one loads.
+  let loadedWorld: string | null = null;
+  $effect(() => {
+    const w = worldId;
+    if (!w) return;
+    untrack(() => {
+      if (loadedWorld && loadedWorld !== w) { bible = null; error = null; notice = null; saveError = null; }
+      loadedWorld = w;
+      void load(w);
+    });
+  });
 
   function sortBy(key: BibleSortKey) {
     if (sortKey === key) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
