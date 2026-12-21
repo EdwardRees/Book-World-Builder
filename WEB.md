@@ -172,7 +172,7 @@ path commands and the byte versions share the functions; the desktop behaviour i
 | `export_wiki_site_cmd` | one .zip, downloaded (a folder cannot be chosen; the folder button is hidden) |
 | `export_bible_csv_cmd`, `export_family_image_cmd` | bytes out, downloaded |
 | `epub_preview_cmd`, `wiki_site_preview_cmd` | run as they are |
-| `backup_status_cmd`, `create_backup_cmd`, `inspect_backup_cmd`, `restore_backup_cmd` | unsupported: the browser has its own backup page (download/restore of the database file, Phase 3), which now includes images |
+| `backup_status_cmd`, `create_backup_cmd`, `inspect_backup_cmd`, `restore_backup_cmd`, `safety_backup_cmd` | unsupported (`safety_backup_cmd`: the adapter's `safetyBackup()` resolves at once on the web): the browser has its own backup page (download/restore of the database file, Phase 3), which now includes images |
 | `print_document_cmd`, the 7 theme commands | work since Phase 5 (below) |
 
 **Image storage: in the database.** Migration 0012 adds `asset_blobs(asset_id, bytes)` (cascade-deleted with the asset). The
@@ -203,7 +203,7 @@ code (docx/odt/epub/wiki/zip) was previously dead-code-eliminated because those 
 
 ## Print, themes and spelling (Phase 5)
 
-Only genuinely desktop-only commands still answer "not available": the 4 desktop backup-zip commands (`WEB_UNSUPPORTED`; the
+Only genuinely desktop-only commands still answer "not available": the 5 desktop backup-zip commands (`WEB_UNSUPPORTED`; the
 browser has its own database backup) and the 3 `DESKTOP_ONLY` shell commands.
 
 **Print / PDF.** `print_document_cmd` already returned the complete print HTML, so it is simply in `WEB_DIR_OK` now (its images come

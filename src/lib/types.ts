@@ -23,7 +23,13 @@ export interface DeleteImpact {
   chapter_count: number; word_count: number;
   /** Relationship, membership, family, reveal and timeline rows whose chapter link is cleared (the rows stay). */
   cleared_references: number;
+  /** True when this was the world's only book, so the world (its entries, maps, glossary and so on) goes too. */
+  world_deleted: boolean;
+  /** Entries in the world (what is lost when `world_deleted`). */
+  entry_count: number;
 }
+/** One world on the shelf: a standalone book or a series, books in story order. */
+export interface ShelfWorld { world_id: string; name: string; is_series: boolean; books: BookSummary[] }
 export interface DeleteBookReport { impact: DeleteImpact; books: BookSummary[]; active: BookInfo }
 
 export interface ChapterSummary {

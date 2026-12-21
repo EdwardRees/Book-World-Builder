@@ -27,7 +27,7 @@ use book_states::{BookEntryState, BookState, SeriesBible};
 use book_styles::StyleState;
 use boards::{BoardItemRestore, BoardLinkRestore, BoardRestored};
 use boards::{BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove};
-use books::{BookSummary, BookUpdate, DeleteBookReport, DeleteImpact};
+use books::{BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, ShelfWorld};
 use chapters::*;
 use entries::*;
 use entry_groups::{EntryGroup, EntryLayout, EntryLayoutSlot};
@@ -115,6 +115,18 @@ pub fn book_delete_impact_cmd(db: State<Db>, book_id: String) -> DbResult<Delete
 
 pub fn delete_book_cmd(db: State<Db>, book_id: String, confirm: bool) -> DbResult<DeleteBookReport> {
     db.with(|c| books::delete_book(c, &book_id, confirm))
+}
+
+pub fn list_shelf_cmd(db: State<Db>) -> DbResult<Vec<ShelfWorld>> {
+    db.with(books::list_shelf)
+}
+
+pub fn create_standalone_book_cmd(db: State<Db>, title: String, subtitle: Option<String>, author: Option<String>) -> DbResult<BookInfo> {
+    db.with(|c| books::create_standalone_book(c, &title, subtitle, author))
+}
+
+pub fn name_series_cmd(db: State<Db>, world_id: String, name: String) -> DbResult<ShelfWorld> {
+    db.with(|c| books::name_series(c, &world_id, &name))
 }
 
 pub fn set_active_book_cmd(db: State<Db>, book_id: String) -> DbResult<BookInfo> {
@@ -998,6 +1010,11 @@ pub fn create_backup_cmd(db: State<Db>, dir: State<AppDir>, dest_path: String) -
     db.with(|c| crate::backup::create_manual_backup(c, &dir.0, std::path::Path::new(&dest_path)))
 }
 
+/// Writes a `safety-` zip into the backups folder; the app calls it before joining or combining series. Desktop only.
+pub fn safety_backup_cmd(db: State<Db>, dir: State<AppDir>) -> DbResult<()> {
+    db.with(|c| crate::backup::safety_backup(c, &dir.0, chrono::Utc::now()).map(|_| ()))
+}
+
 /// Validates a backup (a chosen file, or an automatic backup by name) and describes it; changes nothing.
 pub fn inspect_backup_cmd(db: State<Db>, dir: State<AppDir>, source: crate::backup::BackupRef) -> DbResult<crate::backup::BackupPreview> {
     db.with(|c| crate::backup::inspect_backup(c, &dir.0, &source))
@@ -1191,6 +1208,7 @@ pub const WEB_DIR_OK: &[&str] = &[
 pub const WEB_UNSUPPORTED: &[&str] = &[
     "backup_status_cmd",
     "create_backup_cmd",
+    "safety_backup_cmd",
     "inspect_backup_cmd",
     "restore_backup_cmd",
 ];

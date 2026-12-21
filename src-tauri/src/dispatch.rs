@@ -228,7 +228,7 @@ mod tests {
     fn every_command_that_needs_files_has_a_web_answer() {
         use crate::commands::{WEB_BYTES, WEB_DIR_OK, WEB_UNSUPPORTED};
         let needs_os: Vec<&str> = COMMAND_NAMES.iter().filter(|(_, os)| *os).map(|(n, _)| *n).collect();
-        assert_eq!(needs_os.len(), 24, "commands taking `dir`, `path` or `dest_path`");
+        assert_eq!(needs_os.len(), 25, "commands taking `dir`, `path` or `dest_path`");
         for n in &needs_os {
             let lists = [WEB_BYTES, WEB_DIR_OK, WEB_UNSUPPORTED].iter().filter(|l| l.contains(n)).count();
             assert_eq!(lists, 1, "{n} must be in exactly one of WEB_BYTES, WEB_DIR_OK, WEB_UNSUPPORTED");
@@ -259,6 +259,24 @@ mod tests {
         assert_eq!(books.as_array().unwrap().len(), 2);
         let err = dispatch(&c, "list_books_cmd", &json!({})).unwrap_err();
         assert!(err.contains("worldId"), "{err}");
+    }
+
+    #[test]
+    fn dispatch_runs_the_series_commands() {
+        let c = ctx();
+        dispatch(&c, "get_book", &json!({})).unwrap(); // creates the default book
+        let shelf = dispatch(&c, "list_shelf_cmd", &json!({})).unwrap();
+        assert_eq!(shelf.as_array().unwrap().len(), 1);
+        assert_eq!(shelf[0]["is_series"], false);
+        let world_id = shelf[0]["world_id"].as_str().unwrap().to_string();
+        let named = dispatch(&c, "name_series_cmd", &json!({ "worldId": world_id, "name": "The Saga" })).unwrap();
+        assert_eq!(named["name"], "The Saga");
+        assert_eq!(named["is_series"], true);
+        let b = dispatch(&c, "create_standalone_book_cmd", &json!({ "title": "Solo", "subtitle": null, "author": null })).unwrap();
+        assert_eq!(b["title"], "Solo");
+        assert_eq!(dispatch(&c, "list_shelf_cmd", &json!({})).unwrap().as_array().unwrap().len(), 2);
+        // desktop-only: the zip backup answers "not available" on the web
+        assert_eq!(dispatch(&c, "safety_backup_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
     }
 
     #[test]
