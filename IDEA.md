@@ -40,7 +40,7 @@ A desktop application for authors that combines a **manuscript editor** with a *
 | **V2** | Book-style configuration, e-reader (EPUB) and print (PDF) formatting with page preview, publishable wiki as static pages (spoiler-aware), story lens (who knows what), series bible, **multiple books per world**, ODT export (V2 or V3) |
 | **V3+** | Chapter detection without "Chapter N" labels (title-only chapters), ODT export if not done in V2, cloud backup/sync (V3 or V4) |
 
-The schema in section 7 is designed for V2 from the start: a **world** contains **books**, and world entries belong to the world, not to a single book.
+The schema in section 7 is designed for V2 from the start: a **world** contains **books**, and world entries belong to the world, not to a single book. A world with `is_series = 0` is one standalone book's own world; see section 5.
 
 ---
 
@@ -362,6 +362,7 @@ The goal: one app handles the whole world-building process across multiple books
 - `worlds` is the top-level container; `books` belong to a world; `chapters` belong to a book.
 - Entries, aliases, relationships, memberships, maps, glossary, and assets belong to the **world**, so they are shared by all books.
 - V1 simply auto-creates one world with one book. No data migration is needed to add more books.
+- **Series and standalone books (migration 0017):** each book is its own world by default, so characters belong to that book alone. A world is a **series** when `worlds.is_series = 1` (set for every world that already held two or more books, and by "Start new series with this book" for a one-book world). The series name is `worlds.name`. The shelf groups series and standalone books; deleting a standalone book deletes its whole world (confirmed first). Joining, combining and leaving series are planned, not built yet; see `docs/superpowers/specs/2026-12-20-book-series-design.md`.
 
 **What V2 adds**
 - **World home screen:** list books in a world; book switcher.
@@ -674,7 +675,8 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE worlds (
   id          TEXT PRIMARY KEY,
-  name        TEXT NOT NULL,
+  name        TEXT NOT NULL,              -- the series name when is_series = 1
+  is_series   INTEGER NOT NULL DEFAULT 0, -- 1 = a series (migration 0017); 0 = a standalone book's own world
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL
 );

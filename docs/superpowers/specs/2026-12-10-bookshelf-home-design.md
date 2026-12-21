@@ -29,7 +29,7 @@ The user wants a bookshelf home screen showing all their projects, with a book a
 
 ## Non-goals
 
-- Multiple worlds / a world picker.
+- Multiple worlds / a world picker. (Superseded 2026-12-21 by `2026-12-20-book-series-design.md`: each standalone book now has its own world and the shelf groups series; the original text is kept as written.)
 - Drag-and-drop reordering on the shelf (the Manage view keeps the reorder buttons).
 - Editing titles, covers or deleting from the shelf view.
 - Separate shelf entries for Bible, Glossary or other world pages (one World book only).
