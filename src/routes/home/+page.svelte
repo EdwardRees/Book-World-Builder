@@ -4,12 +4,15 @@
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { data } from '$lib/data';
   import { movedOrder } from '$lib/books';
-  import { shelfItems } from '$lib/bookshelf';
+  import { seriesDisplayName, shelfItems } from '$lib/bookshelf';
+  import { joinTargets } from '$lib/joinReview';
+  import type { JoinChoice } from '$lib/types';
   import { assetUrl, forgetAsset, pickAndImport } from '$lib/assets';
   import { settings } from '$lib/stores/settings.svelte';
   import { web } from '$lib/stores/web.svelte';
   import BookShelf from '$lib/components/BookShelf.svelte';
   import BookManager from '$lib/components/BookManager.svelte';
+  import JoinSeriesDialog from '$lib/components/JoinSeriesDialog.svelte';
 
   // Counts change as you write, so reload them whenever this screen opens. Nothing refreshes the shelf by itself:
   // every action below that changes books or worlds reloads it.
@@ -117,6 +120,47 @@
     }
     return backup;
   }
+  // Announcements for screen readers (cleared first so a repeat is read again), for results shown after a dialog closes.
+  let announcement = $state('');
+  let announceTimer: ReturnType<typeof setTimeout> | undefined;
+  function announce(text: string) {
+    announcement = '';
+    clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => (announcement = text), 50);
+  }
+
+  /** "Join a series…": the book being joined and the control focus goes back to when the dialog closes. */
+  let joining = $state<{ bookId: string; back: string } | null>(null);
+  const joinWorld = $derived(joining ? manuscript.shelf.find((w) => w.books.some((b) => b.book_id === joining!.bookId)) : undefined);
+  const targets = $derived(joining ? joinTargets(manuscript.shelf, joining.bookId) : []);
+  /** Closes the dialog and focuses the first of `selectors` still on the page (the book may have moved to a series). */
+  async function endJoin(...selectors: string[]) {
+    joining = null;
+    await tick();
+    for (const sel of selectors) {
+      const el = document.querySelector<HTMLElement>(sel);
+      if (el) { el.focus(); return; }
+    }
+  }
+  /** Saves pending edits, takes the safety backup (so it holds them), then joins; a rejection at any step is shown by
+   *  the dialog and nothing is joined. The book stays active; the store follows it into its new world. */
+  async function join(targetWorldId: string, choices: JoinChoice[], newSeriesName: string | null) {
+    const j = joining;
+    if (!j) return;
+    const title = findBook(j.bookId)?.title ?? '';
+    const other = targets.find((t) => t.worldId === targetWorldId)?.standalone
+      ? manuscript.shelf.find((w) => w.world_id === targetWorldId)?.books[0]?.title
+      : undefined;
+    await manuscript.flush();
+    const backup = await data.safetyBackup();
+    const world = await manuscript.joinSeries(j.bookId, targetWorldId, choices, newSeriesName);
+    const series = seriesDisplayName(world.name);
+    let msg = other !== undefined ? `“${title}” and “${other}” are now the series “${series}”.` : `“${title}” joined the series “${series}”.`;
+    if (backup) msg += ` A safety backup was saved first as ${backup} (listed on the Backup page).`;
+    announce(msg);
+    await endJoin(j.back, `[data-book="${j.bookId}"] button.book`, `[data-book="${j.bookId}"] [data-act="open"]`);
+  }
+
   // The shelf's "+" shows Manage for this visit only; it does not change the remembered launch view.
   let forceManage = $state(false);
   const view = $derived(forceManage ? 'manage' : settings.homeView);
@@ -169,6 +213,7 @@
       onpickcover={pickCover}
       onsetcover={setCover}
       onclearcover={clearCover}
+      onjoinseries={(id) => (joining = { bookId: id, back: `[data-book="${id}"] [data-act="join"]` })}
       isWeb={web.active} />
   {:else}
     <BookShelf
@@ -179,8 +224,22 @@
       oncreate={startCreate}
       onaddtoseries={addToSeries}
       onnameseries={nameSeries}
+      onjoinseries={(id) => (joining = { bookId: id, back: `[data-book="${id}"] [data-act="menu"]` })}
       worldHref="/world" />
   {/if}
+  {#if joining}
+    {@const bookId = joining.bookId}
+    {@const back = joining.back}
+    <JoinSeriesDialog
+      bookTitle={findBook(bookId)?.title ?? ''}
+      {targets}
+      seriesOfOneName={joinWorld?.is_series && joinWorld.books.length === 1 ? seriesDisplayName(joinWorld.name) : null}
+      isWeb={web.active}
+      onpreview={(target) => data.previewJoin(bookId, target)}
+      onconfirm={join}
+      oncancel={() => endJoin(back)} />
+  {/if}
+  <p class="visually-hidden" role="status" aria-live="polite" data-home-status>{announcement}</p>
 </main>
 
 <style>
@@ -189,4 +248,5 @@
   h1 { margin-top: 0; }
   .view { display: flex; gap: 1rem; }
   .lead { color: var(--muted); max-width: 45rem; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
