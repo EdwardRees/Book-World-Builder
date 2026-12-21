@@ -4,26 +4,38 @@
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { data } from '$lib/data';
   import { movedOrder } from '$lib/books';
+  import { shelfItems } from '$lib/bookshelf';
   import { assetUrl, forgetAsset, pickAndImport } from '$lib/assets';
   import { settings } from '$lib/stores/settings.svelte';
   import BookShelf from '$lib/components/BookShelf.svelte';
   import BookManager from '$lib/components/BookManager.svelte';
 
-  // Counts change as you write, so reload them whenever this screen opens.
+  // Counts change as you write, so reload them whenever this screen opens. Nothing refreshes the shelf by itself:
+  // every action below that changes books or worlds reloads it.
   onMount(async () => {
     try {
       await manuscript.flush();
       await manuscript.refreshBooks();
+      await manuscript.refreshShelf();
     } catch (e) {
       manuscript.error = String(e);
     }
   });
 
+  const items = $derived(shelfItems(manuscript.shelf));
+  const allBooks = $derived(manuscript.shelf.flatMap((w) => w.books));
+  const findBook = (bookId: string) => allBooks.find((b) => b.book_id === bookId);
+  /** Reloads the shelf, and the active world's list too when `worldId` is the active world. */
+  async function refresh(worldId?: string) {
+    if (!worldId || worldId === manuscript.book?.world_id) await manuscript.refreshBooks();
+    await manuscript.refreshShelf();
+  }
+
   // Covers: display URL and alt text per book, loaded through the adapter when the book list changes.
   type CoverView = { assetId: string; url: string | null; alt: string };
   let covers = $state<Record<string, CoverView>>({});
   $effect(() => {
-    const wanted = manuscript.books.filter((b) => b.cover_asset_id).map((b) => [b.book_id, b.cover_asset_id as string] as const);
+    const wanted = allBooks.filter((b) => b.cover_asset_id).map((b) => [b.book_id, b.cover_asset_id as string] as const);
     let live = true;
     (async () => {
       const next: Record<string, CoverView> = {};
@@ -40,8 +52,9 @@
     return () => { live = false; };
   });
 
-  async function pickCover(): Promise<CoverView | null> {
-    const worldId = manuscript.book?.world_id;
+  /** Imports into the book's own world, so the image goes (and later moves) with that world. */
+  async function pickCover(bookId: string): Promise<CoverView | null> {
+    const worldId = findBook(bookId)?.world_id;
     if (!worldId) return null;
     const asset = await pickAndImport(worldId);
     return asset ? { assetId: asset.id, url: await assetUrl(asset.id).catch(() => null), alt: asset.alt_text } : null;
@@ -52,25 +65,51 @@
     try { await data.deleteAsset(assetId, false); forgetAsset(assetId); } catch { /* keep it */ }
   }
   async function setCover(bookId: string, assetId: string, alt: string) {
-    const old = manuscript.books.find((b) => b.book_id === bookId)?.cover_asset_id;
+    const book = findBook(bookId);
+    const old = book?.cover_asset_id;
     await data.setBookCover(bookId, assetId, alt);
-    await manuscript.refreshBooks();
+    await refresh(book?.world_id);
     if (old && old !== assetId) await dropIfUnused(old);
   }
   async function clearCover(bookId: string) {
-    const old = manuscript.books.find((b) => b.book_id === bookId)?.cover_asset_id;
+    const book = findBook(bookId);
+    const old = book?.cover_asset_id;
     await data.setBookCover(bookId, null);
-    await manuscript.refreshBooks();
+    await refresh(book?.world_id);
     await dropIfUnused(old);
   }
 
   async function open(bookId: string) {
     await manuscript.switchBook(bookId);
+    await manuscript.refreshShelf();
     await goto('/write');
   }
+  /** A new book is standalone: a world of its own. It becomes the active book. */
   async function create(title: string, subtitle: string | null, author: string | null) {
-    const b = await manuscript.createBook(title, subtitle, author);
-    if (b) await manuscript.switchBook(b.book_id);
+    const b = await manuscript.createStandalone(title, subtitle, author);
+    await manuscript.switchBook(b.book_id);
+    await manuscript.refreshShelf();
+  }
+  /** "Add book to this series": a new book in that series' world, made active like any new book. */
+  async function addToSeries(worldId: string, title: string) {
+    const b = await data.createBook(worldId, title);
+    await manuscript.switchBook(b.book_id);
+    await refresh(worldId);
+  }
+  /** Names a series ("Start new series with this book", or a rename). Only the name and the shelf change. */
+  async function nameSeries(worldId: string, name: string) {
+    await data.nameSeries(worldId, name);
+    await manuscript.refreshShelf();
+  }
+  async function rename(bookId: string, update: { title: string; subtitle: string | null; author: string | null }) {
+    await manuscript.updateAnyBook(bookId, update);
+    await manuscript.refreshShelf();
+  }
+  /** Takes the safety backup first; when it fails nothing is deleted and the error shows. */
+  async function remove(bookId: string) {
+    await data.safetyBackup();
+    await manuscript.deleteBook(bookId);
+    await manuscript.refreshShelf();
   }
   // The shelf's "+" shows Manage for this visit only; it does not change the remembered launch view.
   let forceManage = $state(false);
@@ -85,16 +124,20 @@
     await tick();
     document.getElementById('new-book-title')?.focus();
   }
-  async function move(bookId: string, dir: -1 | 1) {
-    const ids = manuscript.books.map((b) => b.book_id);
+  /** Reorders within the book's own series (any world, not only the active one). */
+  async function move(worldId: string, bookId: string, dir: -1 | 1) {
+    const books = [...(manuscript.shelf.find((w) => w.world_id === worldId)?.books ?? [])].sort((a, b) => a.series_order - b.series_order);
+    const ids = books.map((b) => b.book_id);
     const next = movedOrder(ids, ids.indexOf(bookId), dir);
-    if (next) await manuscript.reorderBooks(next);
+    if (!next) return;
+    await data.reorderBooks(worldId, next);
+    await refresh(worldId);
   }
 </script>
 
 <main>
   <div class="top">
-    <h1>{manuscript.book || (settings.loaded && manuscript.ready) ? 'Your world' : 'Loading…'}</h1>
+    <h1>{manuscript.book || (settings.loaded && manuscript.ready) ? 'Your books' : 'Loading…'}</h1>
     {#if settings.loaded}
       <div role="radiogroup" aria-label="View" class="view">
         <label><input type="radio" name="home-view" value="shelf" checked={view === 'shelf'} onchange={() => chooseView('shelf')} /> Shelf</label>
@@ -102,19 +145,19 @@
       </div>
     {/if}
   </div>
-  <p class="lead">The books of this world, in story order. The active book is the one Write, Read, Import, Export and Progress work on; open one to make it active. Use Manage to reorder, edit, add covers or delete.</p>
+  <p class="lead">Your series and standalone books. The books of a series share one world of characters and places; a standalone book has its own. The active book is the one Write, Read, Import, Export and Progress work on, and the World page shows its world; open a book to make it active. Use Manage to reorder, edit, add covers or delete.</p>
   {#if !settings.loaded || (!manuscript.book && !manuscript.ready)}
     <!-- the saved view or the active book is not known yet; show neither rather than flash the default -->
   {:else if view === 'manage' || !manuscript.book}
     <!-- no book yet (init has settled and found none): Manage can create or open one, so there is no dead end -->
     <BookManager
-      books={manuscript.books}
+      {items}
       activeId={manuscript.book?.book_id ?? null}
       onopen={open}
       oncreate={create}
-      onupdate={(id, u) => manuscript.updateAnyBook(id, u)}
+      onupdate={rename}
       onmove={move}
-      ondelete={async (id) => void (await manuscript.deleteBook(id))}
+      ondelete={remove}
       onimpact={(id) => data.bookDeleteImpact(id)}
       {covers}
       onpickcover={pickCover}
@@ -122,11 +165,13 @@
       onclearcover={clearCover} />
   {:else}
     <BookShelf
-      books={manuscript.books}
+      {items}
       activeId={manuscript.book?.book_id ?? null}
       {covers}
       onopen={open}
       oncreate={startCreate}
+      onaddtoseries={addToSeries}
+      onnameseries={nameSeries}
       worldHref="/world" />
   {/if}
 </main>

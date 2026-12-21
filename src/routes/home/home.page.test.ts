@@ -7,7 +7,11 @@ const mk = (n: number): BookSummary => ({
   book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8', chapter_count: n, word_count: n * 10, last_edited: '2026-01-02T00:00:00Z', cover_asset_id: null
 });
 const api = vi.hoisted(() => ({
-  bookDeleteImpact: vi.fn(async () => ({ chapter_count: 1, word_count: 10, cleared_references: 0 })),
+  bookDeleteImpact: vi.fn(async () => ({ chapter_count: 1, word_count: 10, cleared_references: 0, world_deleted: false, entry_count: 4 })),
+  safetyBackup: vi.fn(async () => {}),
+  reorderBooks: vi.fn(async (_w: string, _ids: string[]) => []),
+  createBook: vi.fn(async (_w: string, title: string) => ({ book_id: 'b8', title })),
+  nameSeries: vi.fn(async () => ({})),
   getAsset: vi.fn(async (id: string) => ({ id, alt_text: 'A ship' })),
   setBookCover: vi.fn(async (_b: string, _a: string | null, _alt?: string | null) => 'alt' as string | null),
   deleteAsset: vi.fn(async (_id: string, _force?: boolean) => ({ deleted: true }))
@@ -22,7 +26,12 @@ const m = vi.hoisted(() => ({
     book: { book_id: 'b1', title: 'Book 1', world_id: 'w' },
     ready: true,
     books: [] as BookSummary[],
+    /** One series holding `books`, as listShelf would return it. */
+    get shelf() { return [{ world_id: 'w', name: 'My World', is_series: true, books: this.books }]; },
+    worldEpoch: 0,
     error: null as string | null,
+    refreshShelf: vi.fn(async () => {}),
+    createStandalone: vi.fn(async (title: string) => ({ book_id: 'b9', title, world_id: 'w9' })),
     flush: vi.fn(async () => {}),
     refreshBooks: vi.fn(async () => {}),
     switchBook: vi.fn(async () => {}),
@@ -43,7 +52,7 @@ import Page from './+page.svelte';
 let app: ReturnType<typeof mount> | undefined;
 beforeEach(() => {
   m.manuscript.books = [mk(1), mk(2), mk(3)];
-  for (const f of [...Object.values(m.manuscript).filter((v) => typeof v === 'function'), goto] as ReturnType<typeof vi.fn>[]) f.mockClear();
+  for (const f of [...Object.values(m.manuscript).filter((v) => typeof v === 'function'), goto, api.safetyBackup, api.reorderBooks] as ReturnType<typeof vi.fn>[]) f.mockClear();
   app = mount(Page, { target: document.body });
   flushSync();
 });
@@ -56,8 +65,9 @@ describe('world home page', () => {
     await settle();
     expect(m.manuscript.flush).toHaveBeenCalled();
     expect(m.manuscript.refreshBooks).toHaveBeenCalled();
+    expect(m.manuscript.refreshShelf).toHaveBeenCalled();
     expect(document.querySelectorAll('ol.books > li')).toHaveLength(3);
-    expect(document.querySelector('h1')!.textContent).toBe('Your world');
+    expect(document.querySelector('h1')!.textContent).toBe('Your books');
   });
   it('opening a book makes it active and goes to the editor', async () => {
     btn('b3', 'open').click();
@@ -68,12 +78,13 @@ describe('world home page', () => {
   it('moving sends the whole new order', async () => {
     btn('b2', 'up').click();
     await settle();
-    expect(m.manuscript.reorderBooks).toHaveBeenCalledWith(['b2', 'b1', 'b3']);
+    expect(api.reorderBooks).toHaveBeenCalledWith('w', ['b2', 'b1', 'b3']);
+    expect(m.manuscript.refreshShelf).toHaveBeenCalled();
     btn('b2', 'down').click();
     await settle();
-    expect(m.manuscript.reorderBooks).toHaveBeenLastCalledWith(['b1', 'b3', 'b2']);
+    expect(api.reorderBooks).toHaveBeenLastCalledWith('w', ['b1', 'b3', 'b2']);
   });
-  it('creating a book makes it active', async () => {
+  it('creating a book makes a standalone book and makes it active', async () => {
     const form = document.querySelector<HTMLFormElement>('form.create')!;
     const title = form.querySelector<HTMLInputElement>('#new-book-title')!;
     title.value = 'Fourth';
@@ -81,7 +92,7 @@ describe('world home page', () => {
     flushSync();
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
-    expect(m.manuscript.createBook).toHaveBeenCalledWith('Fourth', null, null);
+    expect(m.manuscript.createStandalone).toHaveBeenCalledWith('Fourth', null, null);
     expect(m.manuscript.switchBook).toHaveBeenCalledWith('b9');
   });
   it('deleting goes through the confirmation to the store', async () => {
@@ -90,7 +101,10 @@ describe('world home page', () => {
     expect(api.bookDeleteImpact).toHaveBeenCalledWith('b2');
     [...document.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'Delete book')!.click();
     await settle();
+    expect(api.safetyBackup).toHaveBeenCalledOnce();
     expect(m.manuscript.deleteBook).toHaveBeenCalledWith('b2');
+    expect(api.safetyBackup.mock.invocationCallOrder[0]).toBeLessThan(m.manuscript.deleteBook.mock.invocationCallOrder[0]);
+    expect(m.manuscript.refreshShelf).toHaveBeenCalled();
   });
 });
 

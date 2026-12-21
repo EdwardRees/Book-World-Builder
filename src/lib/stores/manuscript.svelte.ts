@@ -134,14 +134,20 @@ class Manuscript {
     this.books = await data.reorderBooks(this.book.world_id, ids);
   }
 
-  /** Deletes a book. When it was the active one the neighbour the backend chose is loaded. */
+  /**
+   * Deletes a book (with its world when it was the world's only book). When it was the active one the book the
+   * backend chose is loaded, which may be in another world or a fresh blank book. `books` only takes the report's
+   * list when the deleted book was in the active world: for another world that list is not the active world's.
+   * Does not refresh the shelf; callers do.
+   */
   async deleteBook(bookId: string) {
     if (this.replacing) throw new Error(REPLACE_RUNNING);
     await this.flush();
     const wasActive = this.book?.book_id === bookId;
+    const inActiveWorld = this.books.some((b) => b.book_id === bookId);
     const report = await data.deleteBook(bookId, true);
-    this.books = report.books;
     if (wasActive) await this.#enter(report.active);
+    else if (inActiveWorld && !report.impact.world_deleted) this.books = report.books;
     return report;
   }
 
