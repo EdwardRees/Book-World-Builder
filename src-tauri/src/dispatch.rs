@@ -228,7 +228,7 @@ mod tests {
     fn every_command_that_needs_files_has_a_web_answer() {
         use crate::commands::{WEB_BYTES, WEB_DIR_OK, WEB_UNSUPPORTED};
         let needs_os: Vec<&str> = COMMAND_NAMES.iter().filter(|(_, os)| *os).map(|(n, _)| *n).collect();
-        assert_eq!(needs_os.len(), 25, "commands taking `dir`, `path` or `dest_path`");
+        assert_eq!(needs_os.len(), 26, "commands taking `dir`, `path` or `dest_path`");
         for n in &needs_os {
             let lists = [WEB_BYTES, WEB_DIR_OK, WEB_UNSUPPORTED].iter().filter(|l| l.contains(n)).count();
             assert_eq!(lists, 1, "{n} must be in exactly one of WEB_BYTES, WEB_DIR_OK, WEB_UNSUPPORTED");
@@ -277,6 +277,7 @@ mod tests {
         assert_eq!(dispatch(&c, "list_shelf_cmd", &json!({})).unwrap().as_array().unwrap().len(), 2);
         // desktop-only: the zip backup answers "not available" on the web
         assert_eq!(dispatch(&c, "safety_backup_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
+        assert_eq!(dispatch(&c, "purge_orphan_assets_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
     }
 
     #[test]

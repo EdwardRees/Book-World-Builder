@@ -22,7 +22,7 @@ pub mod timeline;
 pub mod view_layouts;
 
 use crate::db::{DbError, DbResult};
-use assets::{Asset, AssetUsage, DeleteReport, MissingAlt};
+use assets::{Asset, AssetUsage, DeleteReport, MissingAlt, PurgeReport};
 use book_states::{BookEntryState, BookState, SeriesBible};
 use book_styles::StyleState;
 use boards::{BoardItemRestore, BoardLinkRestore, BoardRestored};
@@ -587,6 +587,12 @@ pub fn asset_usage_cmd(db: State<Db>, id: String) -> DbResult<AssetUsage> {
 
 pub fn delete_asset_cmd(db: State<Db>, dir: State<AppDir>, id: String, force: bool) -> DbResult<DeleteReport> {
     db.with(|c| assets::delete_asset(c, &dir.0, &id, force))
+}
+
+/// Deletes image files no asset record refers to (left behind when a world is deleted). Desktop only; the browser
+/// keeps images in the database, where they go with their rows.
+pub fn purge_orphan_assets_cmd(db: State<Db>, dir: State<AppDir>) -> DbResult<PurgeReport> {
+    db.with(|c| assets::purge_orphan_assets(c, &assets::assets_dir(&dir.0)))
 }
 
 pub fn images_missing_alt_cmd(db: State<Db>, book_id: String) -> DbResult<Vec<MissingAlt>> {
@@ -1211,6 +1217,7 @@ pub const WEB_UNSUPPORTED: &[&str] = &[
     "create_backup_cmd",
     "safety_backup_cmd",
     "inspect_backup_cmd",
+    "purge_orphan_assets_cmd",
     "restore_backup_cmd",
 ];
 

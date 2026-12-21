@@ -25,4 +25,6 @@ export const wasmAdapter = {
   ...makeAdapter(webCore.invoke, { call: webCore.callBytes, download: downloadFile, print: (html, title) => printHtml(html, title) }),
   /** The browser has no zip backup; edits run in transactions, so a safety backup is a no-op here. */
   safetyBackup: async () => null,
+  /** Images live in the database here and are deleted with their rows: no files to clean up. */
+  purgeOrphanAssets: async () => {},
 };

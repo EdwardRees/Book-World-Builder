@@ -39,6 +39,7 @@ const api = vi.hoisted(() => ({
   reorderBooks: vi.fn(),
   bookDeleteImpact: vi.fn(),
   safetyBackup: vi.fn(),
+  purgeOrphanAssets: vi.fn(),
   deleteBook: vi.fn(),
   updateBook: vi.fn(),
   getAsset: vi.fn(),
@@ -93,6 +94,7 @@ function wire() {
   });
   api.bookDeleteImpact.mockImplementation(async (id: string) => impactOf(id));
   api.safetyBackup.mockImplementation(async () => {});
+  api.purgeOrphanAssets.mockImplementation(async () => {});
   api.deleteBook.mockImplementation(async (id: string) => {
     const impact = impactOf(id);
     const w = worldOf(id);
@@ -271,6 +273,35 @@ describe('Manage view', () => {
     expect(shelfGroups()).toEqual([{ label: 'The Saga', books: ['s1', 's2'] }, { label: null, books: [] }]);
   });
 
+  it('after deleting a standalone book (its world goes too) removes orphaned image files, after the shelf refresh', async () => {
+    await show();
+    act('lone', 'delete').click();
+    await settle();
+    button(document.querySelector('[data-book="lone"] [role=group]')!, 'Delete book and world').click();
+    await settle();
+    expect(api.purgeOrphanAssets).toHaveBeenCalledOnce();
+    const purgeAt = api.purgeOrphanAssets.mock.invocationCallOrder[0];
+    expect(api.deleteBook.mock.invocationCallOrder[0]).toBeLessThan(purgeAt);
+    expect(api.listShelf.mock.invocationCallOrder.at(-1)!).toBeLessThan(purgeAt);
+  });
+
+  it('a failed clean-up of image files does not block the delete or show an error', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    api.purgeOrphanAssets.mockRejectedValueOnce('Could not read the assets folder');
+    await show();
+    act('lone', 'delete').click();
+    await settle();
+    button(document.querySelector('[data-book="lone"] [role=group]')!, 'Delete book and world').click();
+    await settle();
+    expect(api.purgeOrphanAssets).toHaveBeenCalledOnce();
+    expect(document.querySelector('[role=alert]')).toBeNull();
+    expect(document.querySelector('[data-book="lone"]')).toBeNull();
+    radio('Shelf').click();
+    await settle();
+    expect(shelfGroups()).toEqual([{ label: 'The Saga', books: ['s1', 's2'] }, { label: null, books: [] }]);
+    warn.mockRestore();
+  });
+
   it('does not delete when the safety backup fails, and says why', async () => {
     api.safetyBackup.mockRejectedValueOnce('Could not write the backup');
     await show();
@@ -294,6 +325,7 @@ describe('Manage view', () => {
     await settle();
     expect(api.deleteBook).toHaveBeenCalledWith('s2', true);
     expect(manageGroups()[0]).toEqual({ label: 'The Saga', books: ['s1'] });
+    expect(api.purgeOrphanAssets).not.toHaveBeenCalled(); // the world and its images stay
     expect(manuscript.books.map((b) => b.book_id)).toEqual(['s1']);
   });
 
