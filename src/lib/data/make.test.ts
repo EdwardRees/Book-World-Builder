@@ -24,6 +24,19 @@ describe('series adapter methods', () => {
     await data.nameSeries('w1', 'The Saga');
     expect(invoke).toHaveBeenCalledWith('name_series_cmd', { worldId: 'w1', name: 'The Saga' });
   });
+  it('previewJoin sends bookId and targetWorldId', async () => {
+    const { invoke, data } = setup();
+    await data.previewJoin('b1', 'w1');
+    expect(invoke).toHaveBeenCalledWith('preview_join_cmd', { bookId: 'b1', targetWorldId: 'w1' });
+  });
+  it('joinSeries sends choices and the series name (null by default)', async () => {
+    const { invoke, data } = setup();
+    const choices = [{ incoming_id: 'e1', merge_into: null }, { incoming_id: 'e2', merge_into: 'e9' }];
+    await data.joinSeries('b1', 'w1', choices);
+    expect(invoke).toHaveBeenCalledWith('join_series_cmd', { bookId: 'b1', targetWorldId: 'w1', choices, newSeriesName: null });
+    await data.joinSeries('b1', 'w1', [], 'The Saga');
+    expect(invoke).toHaveBeenLastCalledWith('join_series_cmd', { bookId: 'b1', targetWorldId: 'w1', choices: [], newSeriesName: 'The Saga' });
+  });
   it('safetyBackup calls safety_backup_cmd and resolves to the file name it wrote', async () => {
     const { invoke, data } = setup();
     invoke.mockResolvedValueOnce('safety-20260301T093000Z.zip');

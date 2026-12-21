@@ -130,6 +130,20 @@ pub fn name_series_cmd(db: State<Db>, world_id: String, name: String) -> DbResul
     db.with(|c| books::name_series(c, &world_id, &name))
 }
 
+pub fn preview_join_cmd(db: State<Db>, book_id: String, target_world_id: String) -> DbResult<series::JoinPreview> {
+    db.with(|c| series::preview_join(c, &book_id, &target_world_id))
+}
+
+pub fn join_series_cmd(
+    db: State<Db>,
+    book_id: String,
+    target_world_id: String,
+    choices: Vec<series::JoinChoice>,
+    new_series_name: Option<String>,
+) -> DbResult<ShelfWorld> {
+    db.with(|c| series::join_series(c, &book_id, &target_world_id, &choices, new_series_name))
+}
+
 pub fn set_active_book_cmd(db: State<Db>, book_id: String) -> DbResult<BookInfo> {
     db.with(|c| books::set_active_book(c, &book_id))
 }

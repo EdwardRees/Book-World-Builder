@@ -281,6 +281,27 @@ mod tests {
     }
 
     #[test]
+    fn dispatch_previews_and_joins_a_book_into_a_series() {
+        let c = ctx();
+        let first = dispatch(&c, "get_book", &json!({})).unwrap();
+        let world_id = first["world_id"].as_str().unwrap().to_string();
+        let solo = dispatch(&c, "create_standalone_book_cmd", &json!({ "title": "Solo", "subtitle": null, "author": null })).unwrap();
+        let solo_id = solo["book_id"].as_str().unwrap().to_string();
+        let pv = dispatch(&c, "preview_join_cmd", &json!({ "bookId": solo_id, "targetWorldId": world_id })).unwrap();
+        assert_eq!(pv["target_is_standalone"], true);
+        assert_eq!(pv["matches"].as_array().unwrap().len(), 0);
+        let choices = json!([{ "incoming_id": "x", "merge_into": null }, { "incoming_id": "y" }]);
+        let joined = dispatch(&c, "join_series_cmd", &json!({ "bookId": solo_id, "targetWorldId": world_id, "choices": [], "newSeriesName": "The Saga" })).unwrap();
+        assert_eq!(joined["name"], "The Saga");
+        assert_eq!(joined["is_series"], true);
+        assert_eq!(joined["books"].as_array().unwrap().len(), 2);
+        // choices deserialise from the TS shape (merge_into null or absent), then fail cleanly on an invalid join
+        let err = dispatch(&c, "join_series_cmd", &json!({ "bookId": solo_id, "targetWorldId": world_id, "choices": choices, "newSeriesName": null })).unwrap_err();
+        assert!(!err.is_empty() && !err.contains("Invalid argument"), "{err}");
+        assert!(dispatch(&c, "preview_join_cmd", &json!({ "bookId": "nope", "targetWorldId": world_id })).is_err());
+    }
+
+    #[test]
     fn commit_import_takes_an_optional_paragraph_default() {
         let c = ctx();
         let book = dispatch(&c, "get_book", &json!({})).unwrap();
