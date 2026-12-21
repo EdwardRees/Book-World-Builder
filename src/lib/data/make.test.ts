@@ -37,6 +37,14 @@ describe('series adapter methods', () => {
     await data.joinSeries('b1', 'w1', [], 'The Saga');
     expect(invoke).toHaveBeenLastCalledWith('join_series_cmd', { bookId: 'b1', targetWorldId: 'w1', choices: [], newSeriesName: 'The Saga' });
   });
+  it('checkJoin sends the same arguments as joinSeries (series name null by default)', async () => {
+    const { invoke, data } = setup();
+    const choices = [{ incoming_id: 'e1', merge_into: 'e9' }];
+    await data.checkJoin('b1', 'w1', choices);
+    expect(invoke).toHaveBeenCalledWith('check_join_cmd', { bookId: 'b1', targetWorldId: 'w1', choices, newSeriesName: null });
+    await data.checkJoin('b1', 'w1', [], 'The Saga');
+    expect(invoke).toHaveBeenLastCalledWith('check_join_cmd', { bookId: 'b1', targetWorldId: 'w1', choices: [], newSeriesName: 'The Saga' });
+  });
   it('safetyBackup calls safety_backup_cmd and resolves to the file name it wrote', async () => {
     const { invoke, data } = setup();
     invoke.mockResolvedValueOnce('safety-20260301T093000Z.zip');

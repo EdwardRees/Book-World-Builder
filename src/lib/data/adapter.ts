@@ -38,6 +38,9 @@ export interface DataAdapter {
   nameSeries(worldId: string, name: string): Promise<ShelfWorld>;
   /** What joining the book into the target world would do (matches to decide on, entries that move). Changes nothing. */
   previewJoin(bookId: string, targetWorldId: string): Promise<JoinPreview>;
+  /** A dry run of joinSeries with the same arguments: resolves when the join would go through, rejects with the join's
+   *  own refusal otherwise. Changes nothing; call it before the safety backup so a refused join leaves no backup. */
+  checkJoin(bookId: string, targetWorldId: string, choices: JoinChoice[], newSeriesName?: string | null): Promise<void>;
   /** Moves the book into the target world with one choice per matched entry. A one-book target becomes a series
    *  (named newSeriesName). Take the safety backup first. */
   joinSeries(bookId: string, targetWorldId: string, choices: JoinChoice[], newSeriesName?: string | null): Promise<ShelfWorld>;

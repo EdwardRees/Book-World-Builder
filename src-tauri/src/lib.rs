@@ -67,6 +67,7 @@ pub fn run() {
             create_standalone_book_cmd,
             name_series_cmd,
             preview_join_cmd,
+            check_join_cmd,
             join_series_cmd,
             reorder_books_cmd,
             book_delete_impact_cmd,
