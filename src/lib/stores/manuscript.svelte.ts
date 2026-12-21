@@ -14,7 +14,7 @@ class Manuscript {
   books = $state<BookSummary[]>([]);
   /** Every world with its books (series and standalone books), for the shelf. Loaded by `refreshShelf`. */
   shelf = $state<ShelfWorld[]>([]);
-  /** Bumped when the active book changes to one in a different world, so world-scoped screens reload. */
+  /** Bumped when the active book changes to one in a different world. (World-scoped pages watch `book.world_id` itself.) */
   worldEpoch = $state(0);
   chapters = $state<ChapterSummary[]>([]);
   current = $state<Chapter | null>(null);

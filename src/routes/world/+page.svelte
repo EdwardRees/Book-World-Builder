@@ -227,21 +227,39 @@
   const worldId = $derived(manuscript.book?.world_id ?? null);
   const newOptions = $derived(templatesForType(newType, custom));
 
+  /** Loads the active world's lists; an answer that arrives after a switch to another world is dropped. */
   async function refresh() {
-    if (!worldId) return;
+    const wid = worldId;
+    if (!wid) return;
     try {
-      entries = await data.listEntries(worldId);
-      groups = await data.listEntryGroups(worldId);
-      review = await data.ambiguousReviewList(worldId);
-      custom = await data.listTemplates(worldId);
+      const [e, g, r, c] = await Promise.all([data.listEntries(wid), data.listEntryGroups(wid), data.ambiguousReviewList(wid), data.listTemplates(wid)]);
+      if (worldId !== wid) return;
+      entries = e;
+      groups = g;
+      review = r;
+      custom = c;
     } catch (e) {
-      error = String(e);
+      if (worldId === wid) error = String(e);
     }
   }
 
-  // Load once the book (and so the world id) is known.
+  // Load once the book (and so the world id) is known. Another world (the header switcher works on every route):
+  // the open entry, review and forms belong to the old one, so they close and its lists are cleared.
+  let loadedWorld: string | null = null;
   $effect(() => {
-    if (worldId) void refresh();
+    const w = worldId;
+    if (!w) return;
+    untrack(() => {
+      if (loadedWorld && loadedWorld !== w) {
+        selectedId = null; view = 'entries'; error = null;
+        entries = []; groups = []; review = []; custom = [];
+        creating = false; newName = ''; newTemplate = '';
+        newGroupType = null; renamingId = null; confirmDeleteId = null; groupName = '';
+        endDrag();
+      }
+      loadedWorld = w;
+      void refresh();
+    });
   });
 
   // Deep link from the reading view: /world?entry=<id>
@@ -257,17 +275,19 @@
 
   async function create(e: SubmitEvent) {
     e.preventDefault();
-    if (!worldId || !newName.trim()) return;
+    const wid = worldId;
+    if (!wid || !newName.trim()) return;
     try {
-      let created = await data.createEntry(worldId, newType, newName);
+      let created = await data.createEntry(wid, newType, newName);
       // A starter also sets the subtype it is made for (e.g. City -> city) and is remembered on the entry.
       const tpl = newTemplate ? allTemplates(custom).find((t) => t.id === newTemplate) : null;
       if (tpl) created = await data.updateEntry(created.id, { template_ref: tpl.id, subtype: tpl.subtype ?? null });
+      if (worldId !== wid) return;
       newTemplate = '';
       newName = '';
       creating = false;
       await refresh();
-      select(created.id);
+      if (worldId === wid) select(created.id);
     } catch (err) {
       error = String(err);
     }
