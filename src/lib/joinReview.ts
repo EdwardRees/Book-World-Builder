@@ -1,8 +1,9 @@
 import { seriesDisplayName } from '$lib/bookshelf';
 import type { JoinChoice, JoinPreview, ShelfWorld } from '$lib/types';
 
-/** Where a book can join: a series (by its display name) or another standalone book ("Combine with <title>"). */
-export type JoinTarget = { worldId: string; label: string; standalone: boolean };
+/** Where a book can join: a series (by its display name) or another standalone book ("Combine with <title>", with
+ *  that book's title). */
+export type JoinTarget = { worldId: string; label: string; standalone: boolean; title?: string };
 
 /** Every matched entry kept separate: nothing merges unless the writer chooses it. One choice per incoming entry. */
 export function defaultChoices(preview: JoinPreview): JoinChoice[] {
@@ -22,6 +23,6 @@ export function joinTargets(shelf: ShelfWorld[], bookId: string): JoinTarget[] {
     if (w.world_id === own) return [];
     if (w.is_series) return [{ worldId: w.world_id, label: seriesDisplayName(w.name), standalone: false }];
     const title = w.books[0]?.title;
-    return title === undefined ? [] : [{ worldId: w.world_id, label: `Combine with ${title}`, standalone: true }];
+    return title === undefined ? [] : [{ worldId: w.world_id, label: `Combine with ${title}`, standalone: true, title }];
   });
 }
