@@ -14,6 +14,7 @@ pub mod maps;
 pub mod places;
 pub mod relationships;
 pub mod search;
+pub mod series;
 pub mod settings;
 pub mod tags;
 pub mod templates;
