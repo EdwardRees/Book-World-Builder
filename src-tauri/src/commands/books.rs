@@ -226,7 +226,7 @@ pub struct ShelfWorld {
     pub books: Vec<BookSummary>,
 }
 
-fn shelf_world(conn: &Connection, world_id: &str, name: String, flag: bool) -> DbResult<ShelfWorld> {
+pub(crate) fn shelf_world(conn: &Connection, world_id: &str, name: String, flag: bool) -> DbResult<ShelfWorld> {
     let books = list_books(conn, world_id)?;
     Ok(ShelfWorld { world_id: world_id.into(), name, is_series: flag || books.len() >= 2, books })
 }
