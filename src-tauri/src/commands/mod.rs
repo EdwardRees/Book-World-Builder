@@ -1010,9 +1010,10 @@ pub fn create_backup_cmd(db: State<Db>, dir: State<AppDir>, dest_path: String) -
     db.with(|c| crate::backup::create_manual_backup(c, &dir.0, std::path::Path::new(&dest_path)))
 }
 
-/// Writes a `safety-` zip into the backups folder; the app calls it before joining or combining series. Desktop only.
-pub fn safety_backup_cmd(db: State<Db>, dir: State<AppDir>) -> DbResult<()> {
-    db.with(|c| crate::backup::safety_backup(c, &dir.0, chrono::Utc::now()).map(|_| ()))
+/// Writes a `safety-` zip into the backups folder before a risky change (deleting a book) and returns its file
+/// name. Desktop only.
+pub fn safety_backup_cmd(db: State<Db>, dir: State<AppDir>) -> DbResult<String> {
+    db.with(|c| crate::backup::safety_backup(c, &dir.0, chrono::Utc::now()).map(|i| i.file_name))
 }
 
 /// Validates a backup (a chosen file, or an automatic backup by name) and describes it; changes nothing.

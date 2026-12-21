@@ -36,8 +36,9 @@ export interface DataAdapter {
   createStandaloneBook(title: string, subtitle?: string | null, author?: string | null): Promise<BookInfo>;
   /** Names a world as a series (1 to 80 characters); a one-book world becomes a series too. */
   nameSeries(worldId: string, name: string): Promise<ShelfWorld>;
-  /** Desktop: writes a safety-<time>.zip into the backups folder, never rotated away. Web: resolves at once (it relies on transactions). */
-  safetyBackup(): Promise<void>;
+  /** Desktop: writes a safety-<time>.zip into the backups folder (listed on the Backup page, never rotated away) and
+   *  resolves to its file name. Web: resolves to null at once (it relies on transactions). */
+  safetyBackup(): Promise<string | null>;
   /** Must list every book of the world exactly once; renumbers 1..n. */
   reorderBooks(worldId: string, orderedIds: string[]): Promise<BookSummary[]>;
   /** What deleting would remove (for the confirmation). */
