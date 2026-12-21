@@ -169,6 +169,11 @@ describe('entry groups', () => {
     expect(names(groupEntries(all, 'all', '', [g1, g2, empty])[0].blocks)).toEqual([['g1', ['a', 'b']], ['g2', ['c']], ['g9', []], [null, ['d']]]);
     expect(names(groupEntries(all, 'all', 'a', [g1, g2, empty])[0].blocks)).toEqual([['g1', ['a']]]);
   });
+  it('keeps an empty Ungrouped block when every entry is grouped, so there is somewhere to drop', () => {
+    const [sec] = groupEntries([a, b, c], 'all', '', [g1, g2]);
+    expect(names(sec.blocks)).toEqual([['g1', ['a', 'b']], ['g2', ['c']], [null, []]]);
+    expect(names(groupEntries([a, b, c], 'all', 'a', [g1, g2])[0].blocks)).toEqual([['g1', ['a']]]);
+  });
   it('layoutOf lists every group of the type (empty ones too) then the ungrouped slot', () => {
     const [sec] = groupEntries(all, 'all', '', [g1, g2]);
     const g3 = grp('g3', 'Empty', 3);

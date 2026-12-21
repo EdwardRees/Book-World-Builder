@@ -249,6 +249,7 @@ describe('World page groups', () => {
     { id: 'p1', name: 'Harbor', type: 'place' }
   ];
   beforeEach(() => { groupsData = [g('g1', 'Smith family', 1)]; entriesData = grouped; });
+  afterEach(async () => { await frame(); }); // let a move's delayed focus land before the page is unmounted
   const click = (sel: string) => document.querySelector<HTMLElement>(sel)!.click();
   const heads = () => [...document.querySelectorAll('[data-group-name]')].map((h) => h.textContent!.trim());
   const status = () => document.querySelector('[role="status"]')!.textContent;
@@ -390,5 +391,57 @@ describe('World page groups', () => {
     await settle();
     expect(api.saveEntryLayout).toHaveBeenCalledWith('w', 'character', [slot('g1', 'c1', 'c2'), slot(null, 'c3')]);
     expect(api.clearEntryOrder).not.toHaveBeenCalled();
+  });
+
+  it('keeps an Ungrouped drop target when everything is grouped, and an entry can be dragged out to it', async () => {
+    entriesData = () => grouped().map((e) => (e.id === 'c3' ? { ...e, group_id: 'g1' } : e));
+    await show();
+    expect(heads()).toEqual(['Smith family', 'Ungrouped']);
+    li('c2').dispatchEvent(new Event('dragstart', { bubbles: true }));
+    const head = document.querySelector('[data-group="ungrouped"]')!;
+    head.dispatchEvent(new Event('dragover', { bubbles: true, cancelable: true }));
+    head.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(api.saveEntryLayout).toHaveBeenCalledWith('w', 'character', [slot('g1', 'c1', 'c3'), slot(null, 'c2')]);
+  });
+
+  describe('keyboard focus after group actions', () => {
+    it('Delete moves focus to its confirm button, and confirming returns focus to the type heading', async () => {
+      api.deleteEntryGroup.mockImplementation(async () => { groupsData = []; entriesData = () => grouped().map((e) => ({ ...e, group_id: null })); });
+      await show();
+      click('[aria-label="Delete Smith family group"]');
+      await settle(); await frame();
+      expect(document.activeElement).toBe(document.querySelector('[data-confirm-delete="g1"]'));
+      expect(document.querySelector('[aria-label="Delete Smith family group"]')!.getAttribute('aria-expanded')).toBe('true');
+      click('[data-confirm-delete="g1"]');
+      await settle(); await frame();
+      expect(document.activeElement).toBe(document.getElementById('g-character'));
+    });
+    it('moving a group keeps focus on the button that was used', async () => {
+      groupsData = [g('g1', 'Smith family', 1), g('g2', 'Harrow family', 2)];
+      await show();
+      click('[aria-label="Move Smith family down"]');
+      await settle(); await frame();
+      expect(document.activeElement).toBe(document.querySelector('[aria-label="Move Smith family down"]'));
+    });
+    it('creating a group focuses its new header, and renaming returns focus to it', async () => {
+      api.createEntryGroup.mockImplementation(async (_w: string, _t: string, name: string) => { const ng = g('g2', name, 2); groupsData = [...groupsData, ng]; return ng; });
+      api.renameEntryGroup.mockImplementation(async (id: string, name: string) => { groupsData = groupsData.map((x) => (x.id === id ? { ...x, name } : x)); return groupsData.find((x) => x.id === id)!; });
+      await show();
+      click('[aria-label="New group in Characters"]');
+      await settle();
+      const submit = async (v: string) => {
+        const input = document.querySelector<HTMLInputElement>('input[aria-label="Group name"]')!;
+        input.value = v; input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await settle(); await frame();
+      };
+      await submit('Harrow family');
+      expect(document.activeElement).toBe(document.getElementById('grp-g2'));
+      click('[aria-label="Rename Harrow family"]');
+      await settle();
+      await submit('Harrows');
+      expect(document.activeElement).toBe(document.getElementById('grp-g2'));
+    });
   });
 });
