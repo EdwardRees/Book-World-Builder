@@ -35,9 +35,7 @@ const m = vi.hoisted(() => ({
     flush: vi.fn(async () => {}),
     refreshBooks: vi.fn(async () => {}),
     switchBook: vi.fn(async () => {}),
-    createBook: vi.fn(async (title: string) => ({ book_id: 'b9', title })),
     updateAnyBook: vi.fn(async () => {}),
-    reorderBooks: vi.fn(async () => {}),
     deleteBook: vi.fn(async () => ({}))
   }
 }));
@@ -47,6 +45,7 @@ vi.mock('$lib/data', () => ({ data: api }));
 vi.mock('$lib/assets', () => assets);
 vi.mock('$lib/stores/manuscript.svelte', () => m);
 vi.mock('$app/navigation', () => ({ goto }));
+vi.mock('$lib/stores/web.svelte', () => ({ web: { active: false } }));
 vi.mock('$lib/stores/settings.svelte', async () => {
   const { reactive } = await import('$lib/testing/reactive.svelte');
   const settings = reactive({ loaded: true, homeView: 'shelf', setHomeView: vi.fn(async (v: string) => { settings.homeView = v; }) });

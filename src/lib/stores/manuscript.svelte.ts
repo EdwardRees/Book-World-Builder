@@ -109,13 +109,6 @@ class Manuscript {
     return b;
   }
 
-  async createBook(title: string, subtitle: string | null, author: string | null): Promise<BookInfo | null> {
-    if (!this.book) return null;
-    const b = await data.createBook(this.book.world_id, title, subtitle, author);
-    await this.refreshBooks();
-    return b;
-  }
-
   async updateBook(update: BookUpdate) {
     if (!this.book) return;
     this.book = await data.updateBook(this.book.book_id, update);
@@ -139,11 +132,6 @@ class Manuscript {
     } catch {
       // stale until the next refresh
     }
-  }
-
-  async reorderBooks(ids: string[]) {
-    if (!this.book) return;
-    this.books = await data.reorderBooks(this.book.world_id, ids);
   }
 
   /**

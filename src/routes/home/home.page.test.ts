@@ -35,9 +35,7 @@ const m = vi.hoisted(() => ({
     flush: vi.fn(async () => {}),
     refreshBooks: vi.fn(async () => {}),
     switchBook: vi.fn(async () => {}),
-    createBook: vi.fn(async (title: string) => ({ book_id: 'b9', title })),
     updateAnyBook: vi.fn(async () => {}),
-    reorderBooks: vi.fn(async () => {}),
     deleteBook: vi.fn(async () => ({}))
   }
 }));
@@ -46,6 +44,8 @@ vi.mock('$lib/data', () => ({ data: api }));
 vi.mock('$lib/assets', () => assets);
 vi.mock('$lib/stores/manuscript.svelte', () => m);
 vi.mock('$app/navigation', () => ({ goto }));
+const webState = vi.hoisted(() => ({ active: false }));
+vi.mock('$lib/stores/web.svelte', () => ({ web: webState }));
 vi.mock('$lib/stores/settings.svelte', () => ({ settings: { loaded: true, homeView: 'manage', setHomeView: vi.fn(async () => {}) } }));
 import Page from './+page.svelte';
 
@@ -105,6 +105,32 @@ describe('world home page', () => {
     expect(m.manuscript.deleteBook).toHaveBeenCalledWith('b2');
     expect(api.safetyBackup.mock.invocationCallOrder[0]).toBeLessThan(m.manuscript.deleteBook.mock.invocationCallOrder[0]);
     expect(m.manuscript.refreshShelf).toHaveBeenCalled();
+  });
+  it('saves pending edits before the safety backup, and names the backup in the status', async () => {
+    await settle();
+    m.manuscript.flush.mockClear();
+    api.safetyBackup.mockResolvedValueOnce('safety-20260301T093000Z.zip' as never);
+    btn('b2', 'delete').click();
+    await settle();
+    [...document.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'Delete book')!.click();
+    await settle();
+    expect(m.manuscript.flush).toHaveBeenCalled();
+    expect(m.manuscript.flush.mock.invocationCallOrder[0]).toBeLessThan(api.safetyBackup.mock.invocationCallOrder[0]);
+    expect(document.querySelector('[role=status]')!.textContent).toContain('safety-20260301T093000Z.zip');
+  });
+  it('in the browser the delete confirmation links to the Backup page', async () => {
+    unmount(app!);
+    document.body.innerHTML = '';
+    webState.active = true;
+    try {
+      app = mount(Page, { target: document.body });
+      flushSync();
+      btn('b2', 'delete').click();
+      await settle();
+      expect(document.querySelector('[data-book="b2"] [role=group] a[href="/backup"]')).not.toBeNull();
+    } finally {
+      webState.active = false;
+    }
   });
 });
 

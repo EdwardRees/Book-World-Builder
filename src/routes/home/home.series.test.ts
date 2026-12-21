@@ -50,6 +50,7 @@ const api = vi.hoisted(() => ({
 const goto = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('$lib/data', () => ({ data: api }));
 vi.mock('$app/navigation', () => ({ goto }));
+vi.mock('$lib/stores/web.svelte', () => ({ web: { active: false } }));
 vi.mock('$lib/assets', () => ({ assetUrl: vi.fn(async () => null), forgetAsset: vi.fn(), pickAndImport: vi.fn(async () => null) }));
 vi.mock('$lib/stores/settings.svelte', async () => {
   const { reactive } = await import('$lib/testing/reactive.svelte');

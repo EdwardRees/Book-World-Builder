@@ -114,18 +114,6 @@ describe('manuscript store with several books', () => {
     expect(api.createChapter).toHaveBeenCalledWith(expect.objectContaining({ bookId: 'b2', afterId: 'd1' }));
   });
 
-  it('creates a book and refreshes the list; a rejected create leaves the list alone', async () => {
-    await manuscript.init();
-    api.createBook.mockImplementation(async (_w: string, title: string) => { books = [...books, { ...summary(4), title }]; return { ...info(4), title }; });
-    const b = await manuscript.createBook('Four', null, null);
-    expect(api.createBook).toHaveBeenCalledWith('w', 'Four', null, null);
-    expect(b?.title).toBe('Four');
-    expect(manuscript.books).toHaveLength(4);
-    api.createBook.mockRejectedValueOnce('Title must be 1 to 300 characters');
-    await expect(manuscript.createBook('', null, null)).rejects.toContain('Title must be');
-    expect(manuscript.books).toHaveLength(4);
-  });
-
   it('renames the active book in both places and any other book in the list only', async () => {
     await manuscript.init();
     api.updateBook.mockImplementation(async (id: string, u: { title?: string }) => {
@@ -138,14 +126,6 @@ describe('manuscript store with several books', () => {
     await manuscript.updateBook({ title: 'Renamed one' });
     expect(manuscript.book?.title).toBe('Renamed one');
     expect(manuscript.books[0].title).toBe('Renamed one');
-  });
-
-  it('reorders books from the backend answer', async () => {
-    await manuscript.init();
-    api.reorderBooks.mockResolvedValue([summary(2, 1), summary(1, 2), summary(3, 3)]);
-    await manuscript.reorderBooks(['b2', 'b1', 'b3']);
-    expect(api.reorderBooks).toHaveBeenCalledWith('w', ['b2', 'b1', 'b3']);
-    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b2', 'b1', 'b3']);
   });
 
   it('deleting the active book loads the neighbour the backend picked; deleting another leaves the editor alone', async () => {
