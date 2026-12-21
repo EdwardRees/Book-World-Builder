@@ -24,5 +24,5 @@ export const webCore = createClient(() => {
 export const wasmAdapter = {
   ...makeAdapter(webCore.invoke, { call: webCore.callBytes, download: downloadFile, print: (html, title) => printHtml(html, title) }),
   /** The browser has no zip backup; edits run in transactions, so a safety backup is a no-op here. */
-  safetyBackup: async () => {},
+  safetyBackup: async () => null,
 };
