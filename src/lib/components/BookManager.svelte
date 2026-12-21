@@ -8,6 +8,7 @@
   import { formatEdited, plural } from '$lib/books';
   import { seriesDisplayName, type ShelfItem } from '$lib/bookshelf';
   import type { BookSummary, DeleteImpact } from '$lib/types';
+  import BackupNote from './BackupNote.svelte';
 
   let {
     items,
@@ -221,13 +222,6 @@
   <p class="visually-hidden" role="status" aria-live="polite">{status}</p>
   {#if error}<p class="err" role="alert">{error}</p>{/if}
 
-  {#snippet backupNote()}
-    {#if isWeb}
-      <p>In the browser no backup is taken, so make one first if you might want it back. <a href="/backup">Download a backup first</a></p>
-    {:else}
-      <p>A safety backup is taken first.</p>
-    {/if}
-  {/snippet}
   {#snippet card(b: BookSummary, i: number, list: BookSummary[], numbered: boolean)}
     {@const isActive = b.book_id === activeId}
       <li data-book={b.book_id} class:active={isActive}>
@@ -286,7 +280,7 @@
                 revision history, and all {plural(deleting.impact.entry_count, 'entry', 'entries')} of the world (characters,
                 places and the rest) with its maps, images, timeline and boards.
               </p>
-              {@render backupNote()}
+              <BackupNote {isWeb} />
             {:else}
               <p>
                 This permanently deletes {plural(deleting.impact.chapter_count, 'chapter')}
@@ -297,7 +291,7 @@
                 {/if}
                 The world's entries, maps and images are shared with the other books of the series and are kept.
               </p>
-              {@render backupNote()}
+              <BackupNote {isWeb} />
             {/if}
             <div class="row">
               <button type="button" class="danger" disabled={busy} onclick={() => confirmDelete(b)}>{deleting.impact.world_deleted ? 'Delete book and world' : 'Delete book'}</button>
@@ -365,7 +359,7 @@
   form label { display: grid; gap: 0.15rem; margin: 0.4rem 0; font-size: 0.9rem; }
   .create { max-width: 28rem; margin-top: 1.5rem; }
   .confirm { border: 1px solid #b3261e; border-radius: calc(var(--radius) * 1.5); padding: 0.5rem 0.75rem; margin-top: 0.5rem; }
-  .confirm p { margin: 0.3rem 0; }
+  .confirm :global(p) { margin: 0.3rem 0; }
   .err { background: #b3261e; color: #fff; padding: 0.5rem 0.75rem; border-radius: var(--radius); }
   .danger { color: #b3261e; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

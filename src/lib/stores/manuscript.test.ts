@@ -378,6 +378,24 @@ describe('joinSeries', () => {
     expect(manuscript.worldEpoch).toBe(start);
   });
 
+  it('a committed join still resolves when the re-sync reads fail; the world id falls back to the joined world', async () => {
+    activeId = 'b3';
+    chaptersOf.b3 = ['e1'];
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    api.joinSeries.mockImplementation(async () => {
+      api.getBook.mockRejectedValue(new Error('read failed'));
+      api.listBooks.mockRejectedValue(new Error('read failed'));
+      api.listShelf.mockRejectedValue(new Error('read failed'));
+      return { world_id: 's', name: 'Saga', is_series: true, books: [inWorld(1, 's'), inWorld(3, 's')] };
+    });
+    await expect(manuscript.joinSeries('b3', 's', [], null)).resolves.toMatchObject({ world_id: 's' });
+    expect(manuscript.book?.book_id).toBe('b3');
+    expect(manuscript.book?.world_id).toBe('s');
+    expect(manuscript.worldEpoch).toBe(start + 1);
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b1', 'b3']);
+  });
+
   it('a refused join changes nothing and rejects', async () => {
     await manuscript.init();
     const start = manuscript.worldEpoch;
