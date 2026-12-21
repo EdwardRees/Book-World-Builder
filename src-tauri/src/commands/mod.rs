@@ -5,6 +5,7 @@ pub mod boards;
 pub mod books;
 pub mod chapters;
 pub mod entries;
+pub mod entry_groups;
 pub mod family;
 pub mod glossary;
 pub mod knowledge;
@@ -29,6 +30,7 @@ use boards::{BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink,
 use books::{BookSummary, BookUpdate, DeleteBookReport, DeleteImpact};
 use chapters::*;
 use entries::*;
+use entry_groups::{EntryGroup, EntryLayout, EntryLayoutSlot};
 use family::{
     CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
     PartnershipInput, PartnershipUpdate, SiblingLink, SiblingLinkInput, SiblingLinkUpdate, EntrySiblingLink, SiblingSuggestion,
@@ -225,6 +227,30 @@ pub fn reorder_entries_cmd(db: State<Db>, world_id: String, entry_type: String, 
 
 pub fn clear_entry_order_cmd(db: State<Db>, world_id: String, entry_type: String) -> DbResult<Vec<EntrySummary>> {
     db.with(|c| clear_entry_order(c, &world_id, &entry_type))
+}
+
+pub fn list_entry_groups_cmd(db: State<Db>, world_id: String) -> DbResult<Vec<EntryGroup>> {
+    db.with(|c| entry_groups::list_entry_groups(c, &world_id))
+}
+
+pub fn create_entry_group_cmd(db: State<Db>, world_id: String, entry_type: String, name: String) -> DbResult<EntryGroup> {
+    db.with(|c| entry_groups::create_entry_group(c, &world_id, &entry_type, &name))
+}
+
+pub fn rename_entry_group_cmd(db: State<Db>, id: String, name: String) -> DbResult<EntryGroup> {
+    db.with(|c| entry_groups::rename_entry_group(c, &id, &name))
+}
+
+pub fn delete_entry_group_cmd(db: State<Db>, id: String) -> DbResult<()> {
+    db.with(|c| entry_groups::delete_entry_group(c, &id))
+}
+
+pub fn set_entry_group_collapsed_cmd(db: State<Db>, id: String, collapsed: bool) -> DbResult<EntryGroup> {
+    db.with(|c| entry_groups::set_entry_group_collapsed(c, &id, collapsed))
+}
+
+pub fn save_entry_layout_cmd(db: State<Db>, world_id: String, entry_type: String, slots: Vec<EntryLayoutSlot>) -> DbResult<EntryLayout> {
+    db.with(|c| entry_groups::save_entry_layout(c, &world_id, &entry_type, &slots))
 }
 
 pub fn update_entry_cmd(db: State<Db>, id: String, update: EntryUpdate) -> DbResult<Entry> {

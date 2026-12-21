@@ -5,11 +5,17 @@ import {
   collisionMessage,
   dropInList,
   filterEntriesByName,
+  dropOnEntry,
+  dropOnGroup,
   groupEntries,
-  moveInList
+  layoutOf,
+  moveGroupInLayout,
+  moveInLayout,
+  moveInList,
+  sortSlotsAlpha
 } from './world';
 import { fieldText, templateFor, withField } from './templates';
-import type { EntrySummary, EntryType } from './types';
+import type { EntryGroup, EntrySummary, EntryType } from './types';
 
 const e = (name: string, type: EntryType = 'character'): EntrySummary => ({
   id: name, type, name, slug: name.toLowerCase(), subtype: null, summary: null, parent_id: null, collision_count: 0
@@ -122,5 +128,93 @@ describe('entry ordering', () => {
   });
   it('canReorder treats whitespace-only search as empty', () => {
     expect(canReorder('all', '   ')).toBe(true);
+  });
+});
+
+describe('entry groups', () => {
+  const grp = (id: string, name: string, sort_order: number, type: EntryType = 'character'): EntryGroup =>
+    ({ id, world_id: 'w', type, name, sort_order, collapsed: false });
+  const m = (name: string, group_id: string | null, sort_order: number): EntrySummary => ({ ...e(name), group_id, sort_order });
+  const g1 = grp('g1', 'Smith', 1);
+  const g2 = grp('g2', 'Harrow', 2);
+  const a = m('a', 'g1', 1), b = m('b', 'g1', 2), c = m('c', 'g2', 3), d = m('d', null, 4);
+  const all = [d, c, b, a];
+  const names = (blocks: { group: EntryGroup | null; entries: EntrySummary[] }[]) =>
+    blocks.map((x) => [x.group?.id ?? null, x.entries.map((y) => y.name)]);
+  const slots = () => [
+    { group_id: 'g1', entry_ids: ['a', 'b'] },
+    { group_id: 'g2', entry_ids: ['c'] },
+    { group_id: null, entry_ids: ['d'] }
+  ];
+
+  it('groupEntries makes blocks in group order, members in saved order, ungrouped last', () => {
+    const [sec] = groupEntries(all, 'all', '', [g2, g1]);
+    expect(names(sec.blocks)).toEqual([['g1', ['a', 'b']], ['g2', ['c']], [null, ['d']]]);
+    expect(sec.entries.map((x) => x.name)).toEqual(['a', 'b', 'c', 'd']);
+  });
+  it('without groups there is one ungrouped block holding everything', () => {
+    const [sec] = groupEntries([e('Bo'), e('Al')]);
+    expect(names(sec.blocks)).toEqual([[null, ['Al', 'Bo']]]);
+  });
+  it('an unknown group id shows the entry as ungrouped', () => {
+    const [sec] = groupEntries([m('x', 'gone', 1)], 'all', '', [g1]);
+    expect(names(sec.blocks)).toEqual([['g1', []], [null, ['x']]]);
+  });
+  it('a search keeps matches under their group and hides empty blocks', () => {
+    const [sec] = groupEntries(all, 'all', 'b', [g1, g2]);
+    expect(names(sec.blocks)).toEqual([['g1', ['b']]]);
+  });
+  it('an empty group stays visible without a search and is hidden with one', () => {
+    const empty = grp('g9', 'Nobody yet', 3);
+    expect(names(groupEntries(all, 'all', '', [g1, g2, empty])[0].blocks)).toEqual([['g1', ['a', 'b']], ['g2', ['c']], ['g9', []], [null, ['d']]]);
+    expect(names(groupEntries(all, 'all', 'a', [g1, g2, empty])[0].blocks)).toEqual([['g1', ['a']]]);
+  });
+  it('keeps an empty Ungrouped block when every entry is grouped, so there is somewhere to drop', () => {
+    const [sec] = groupEntries([a, b, c], 'all', '', [g1, g2]);
+    expect(names(sec.blocks)).toEqual([['g1', ['a', 'b']], ['g2', ['c']], [null, []]]);
+    expect(names(groupEntries([a, b, c], 'all', 'a', [g1, g2])[0].blocks)).toEqual([['g1', ['a']]]);
+  });
+  it('layoutOf lists every group of the type (empty ones too) then the ungrouped slot', () => {
+    const [sec] = groupEntries(all, 'all', '', [g1, g2]);
+    const g3 = grp('g3', 'Empty', 3);
+    const other = grp('p1', 'North', 1, 'place');
+    expect(layoutOf(sec, [g1, g2, g3, other])).toEqual([...slots().slice(0, 2), { group_id: 'g3', entry_ids: [] }, slots()[2]]);
+  });
+  it('moveInLayout moves within a slot only', () => {
+    expect(moveInLayout(slots(), 'a', 1)![0].entry_ids).toEqual(['b', 'a']);
+    expect(moveInLayout(slots(), 'b', 1)).toBeNull();
+    expect(moveInLayout(slots(), 'd', -1)).toBeNull();
+    expect(moveInLayout(slots(), 'zzz', 1)).toBeNull();
+  });
+  it('dropOnEntry reorders in a slot and moves across slots before the target', () => {
+    expect(dropOnEntry(slots(), 'a', 'b')![0].entry_ids).toEqual(['b', 'a']);
+    const across = dropOnEntry(slots(), 'a', 'c')!;
+    expect([across[0].entry_ids, across[1].entry_ids]).toEqual([['b'], ['a', 'c']]);
+    expect(dropOnEntry(slots(), 'd', 'b')![0].entry_ids).toEqual(['a', 'd', 'b']);
+    expect(dropOnEntry(slots(), 'a', 'a')).toBeNull();
+  });
+  it('dropOnGroup appends to the end of that slot (null = ungrouped)', () => {
+    const out = dropOnGroup(slots(), 'd', 'g1')!;
+    expect([out[0].entry_ids, out[2].entry_ids]).toEqual([['a', 'b', 'd'], []]);
+    expect(dropOnGroup(slots(), 'a', null)![2].entry_ids).toEqual(['d', 'a']);
+    expect(dropOnGroup(slots(), 'b', 'g1')).toBeNull();
+    expect(dropOnGroup(slots(), 'a', 'g1')![0].entry_ids).toEqual(['b', 'a']);
+  });
+  it('moveGroupInLayout swaps neighbouring groups and never passes the ungrouped slot', () => {
+    expect(moveGroupInLayout(slots(), 'g2', -1)!.map((x) => x.group_id)).toEqual(['g2', 'g1', null]);
+    expect(moveGroupInLayout(slots(), 'g1', -1)).toBeNull();
+    expect(moveGroupInLayout(slots(), 'g2', 1)).toBeNull();
+  });
+  it('sortSlotsAlpha sorts inside each slot, case-insensitively', () => {
+    const byId = new Map([['p', e('pear')], ['A', e('Apple')], ['b', e('banana')]].map(([id, x]) => [id as string, { ...(x as EntrySummary), id: id as string }]));
+    const out = sortSlotsAlpha([{ group_id: 'g1', entry_ids: ['p', 'b', 'A'] }, { group_id: null, entry_ids: ['b'] }], byId);
+    expect(out[0].entry_ids).toEqual(['A', 'b', 'p']);
+    expect(out[1].entry_ids).toEqual(['b']);
+  });
+  it('helpers never mutate their input', () => {
+    const s = slots();
+    const copy = JSON.stringify(s);
+    moveInLayout(s, 'a', 1); dropOnEntry(s, 'a', 'c'); dropOnGroup(s, 'd', 'g1'); moveGroupInLayout(s, 'g2', -1);
+    expect(JSON.stringify(s)).toBe(copy);
   });
 });

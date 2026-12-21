@@ -139,7 +139,16 @@ export interface EntrySummary {
   summary: string | null; parent_id: string | null; collision_count: number;
   /** Writer-chosen position within its type; null/absent until that type is ordered. */
   sort_order?: number | null;
+  /** The writer's own group inside its type; null/absent when ungrouped. */
+  group_id?: string | null;
 }
+/** A writer-made group of entries inside one type (e.g. a family of characters). */
+export interface EntryGroup {
+  id: string; world_id: string; type: EntryType; name: string; sort_order: number; collapsed: boolean;
+}
+/** One block of a type's arrangement: a group (null = ungrouped) and its member ids in order. */
+export interface LayoutSlot { group_id: string | null; entry_ids: string[] }
+export interface EntryLayout { entries: EntrySummary[]; groups: EntryGroup[] }
 export interface Entry extends EntrySummary {
   world_id: string;
   fields: Record<string, unknown>;

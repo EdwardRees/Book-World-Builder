@@ -147,7 +147,9 @@
 <style>
   .boot { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; padding: 2rem; text-align: center; }
   .boot h1 { font-size: 1.25rem; margin: 0; }
-  .app { display: flex; flex-direction: column; height: 100vh; }
+  /* Contains absolutely positioned descendants (the visually hidden live regions inside scrolled panes), which would
+     otherwise be placed against the page and make the whole window scroll into blank space. */
+  .app { display: flex; flex-direction: column; height: 100vh; position: relative; overflow: hidden; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--divider); background: var(--surface); }
   .grow { flex: 1; }
   .status { font-size: 0.8rem; color: var(--muted); }
