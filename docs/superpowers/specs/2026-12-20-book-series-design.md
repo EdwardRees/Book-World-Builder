@@ -1,5 +1,7 @@
 # Books as their own worlds, linked into series
 
+Status: built in Plans A and B (standalone books, series, join/combine); Plan C (leave a series) is not built yet.
+
 ## Intent
 Each book should be its own world: its characters, places, families and timeline belong to that book alone. Books
 can be linked into a series, and then they share one world, so characters carry across the series. Unlinked books
