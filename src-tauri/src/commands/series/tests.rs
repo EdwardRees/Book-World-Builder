@@ -1483,3 +1483,52 @@ fn merge_notes_a_differing_family_link_kind() {
     assert_eq!(notes, "From Solo, kind: adoptive\n\nFrom Solo, child order: 2\n\nFrom Solo, start chapter: The Orphanage\n\nFrom Solo: adopted at five");
     assert!(fk_clean(&c));
 }
+
+#[test]
+fn check_join_gives_the_same_refusals_as_the_join_and_changes_nothing() {
+    let c = open_in_memory().unwrap();
+    let (target, book, old) = series_and_solo(&c);
+    let family = |p: &str, ch: &str| {
+        c.execute("INSERT INTO family_links (id, parent_id, child_id) VALUES (?1,?2,?3)", params![new_id(), p, ch]).unwrap();
+    };
+    let t1 = entry(&c, &target, "character", "Ada");
+    let t2 = entry(&c, &target, "character", "Ben");
+    family(&t1, &t2);
+    let a = entry(&c, &old, "character", "Ben");
+    let b = entry(&c, &old, "character", "Ada");
+    family(&a, &b);
+    let place = entry(&c, &target, "place", "Ada");
+    chapter(&c, &book, "Ada and Ben");
+    let lone = create_standalone_book(&c, "Lone", None, None).unwrap();
+    let before = snapshot(&c);
+    // found during the merges (after rows moved), before anything is written, and a Combine with no series name
+    let cases: Vec<(String, Vec<JoinChoice>)> =
+        vec![(target.clone(), vec![merge(&a, &t2), merge(&b, &t1)]), (target.clone(), vec![merge(&a, &place)]), (lone.world_id.clone(), vec![])];
+    for (to, choices) in cases {
+        let dry = check_join(&c, &book, &to, &choices, None).unwrap_err();
+        assert_eq!(snapshot(&c), before, "{choices:?}: the dry run changed nothing");
+        let real = join_series(&c, &book, &to, &choices, None).unwrap_err();
+        assert_eq!(dry.to_string(), real.to_string());
+    }
+    assert_eq!(snapshot(&c), before);
+}
+
+#[test]
+fn check_join_of_a_valid_join_is_ok_and_changes_nothing() {
+    let c = open_in_memory().unwrap();
+    let (target, book, old) = series_and_solo(&c);
+    for t in world_scoped_tables(&c).unwrap() {
+        seed_row(&c, &t, &old, "inq");
+        seed_row(&c, &t, &target, "tgq");
+    }
+    let sm = entry(&c, &target, "character", "Mara");
+    let im = entry(&c, &old, "character", "Mara");
+    calendar(&c, &target, true);
+    calendar(&c, &old, true);
+    chapter(&c, &book, "inqhero and Mara");
+    let before = snapshot(&c);
+    check_join(&c, &book, &target, &[merge(&im, &sm)], None).unwrap();
+    assert_eq!(snapshot(&c), before, "nothing changed");
+    join_series(&c, &book, &target, &[merge(&im, &sm)], None).unwrap();
+    assert_eq!(n(&c, "SELECT count(*) FROM worlds WHERE id=?1", [&old]), 0);
+}

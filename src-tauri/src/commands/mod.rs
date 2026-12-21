@@ -134,6 +134,16 @@ pub fn preview_join_cmd(db: State<Db>, book_id: String, target_world_id: String)
     db.with(|c| series::preview_join(c, &book_id, &target_world_id))
 }
 
+pub fn check_join_cmd(
+    db: State<Db>,
+    book_id: String,
+    target_world_id: String,
+    choices: Vec<series::JoinChoice>,
+    new_series_name: Option<String>,
+) -> DbResult<()> {
+    db.with(|c| series::check_join(c, &book_id, &target_world_id, &choices, new_series_name))
+}
+
 pub fn join_series_cmd(
     db: State<Db>,
     book_id: String,

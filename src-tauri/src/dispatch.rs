@@ -291,6 +291,13 @@ mod tests {
         assert_eq!(pv["target_is_standalone"], true);
         assert_eq!(pv["matches"].as_array().unwrap().len(), 0);
         let choices = json!([{ "incoming_id": "x", "merge_into": null }, { "incoming_id": "y" }]);
+        // the dry run: a valid join checks out and changes nothing; an invalid one is refused as the join would be
+        let args = json!({ "bookId": solo_id, "targetWorldId": world_id, "choices": [], "newSeriesName": "The Saga" });
+        assert_eq!(dispatch(&c, "check_join_cmd", &args).unwrap(), Value::Null);
+        assert_eq!(dispatch(&c, "list_shelf_cmd", &json!({})).unwrap().as_array().unwrap().len(), 2, "nothing joined");
+        let bad = json!({ "bookId": solo_id, "targetWorldId": world_id, "choices": choices, "newSeriesName": null });
+        let err = dispatch(&c, "check_join_cmd", &bad).unwrap_err();
+        assert!(!err.is_empty() && !err.contains("Invalid argument"), "{err}");
         let joined = dispatch(&c, "join_series_cmd", &json!({ "bookId": solo_id, "targetWorldId": world_id, "choices": [], "newSeriesName": "The Saga" })).unwrap();
         assert_eq!(joined["name"], "The Saga");
         assert_eq!(joined["is_series"], true);

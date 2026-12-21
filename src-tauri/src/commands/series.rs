@@ -375,10 +375,27 @@ fn join_series_with(
 ) -> DbResult<ShelfWorld> {
     let tx = conn.unchecked_transaction()?;
     join_series_in_tx(&tx, book_id, target_world_id, choices, new_series_name, failpoint)?;
-    tx.commit()?;
+    // Read before the commit, so a committed join never reports failure.
     let (name, flag): (String, i64) =
-        conn.query_row("SELECT name, is_series FROM worlds WHERE id=?1", [target_world_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    shelf_world(conn, target_world_id, name, flag == 1)
+        tx.query_row("SELECT name, is_series FROM worlds WHERE id=?1", [target_world_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let world = shelf_world(&tx, target_world_id, name, flag == 1)?;
+    tx.commit()?;
+    Ok(world)
+}
+
+/// A dry run of `join_series`: the whole join, in a transaction that is always rolled back. Gives the join's own
+/// refusal (or Ok) without changing anything, so the page can check before it takes the safety backup.
+pub fn check_join(
+    conn: &Connection,
+    book_id: &str,
+    target_world_id: &str,
+    choices: &[JoinChoice],
+    new_series_name: Option<String>,
+) -> DbResult<()> {
+    let tx = conn.unchecked_transaction()?;
+    let result = join_series_in_tx(&tx, book_id, target_world_id, choices, new_series_name, None);
+    tx.rollback()?;
+    result
 }
 
 /// Moves a standalone book and everything in its world into the target world, in one transaction.
