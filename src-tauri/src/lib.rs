@@ -159,6 +159,7 @@ pub fn run() {
             asset_data_url_cmd,
             asset_usage_cmd,
             delete_asset_cmd,
+            purge_orphan_assets_cmd,
             images_missing_alt_cmd,
             list_maps_cmd,
             get_map_cmd,

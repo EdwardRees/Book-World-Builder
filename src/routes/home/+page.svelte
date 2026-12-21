@@ -103,12 +103,18 @@
     await manuscript.refreshShelf();
   }
   /** Saves pending edits, then takes the safety backup (so it holds them); when it fails nothing is deleted and the
-   *  error shows. Resolves to the backup's file name (desktop) for the status message. */
+   *  error shows. Resolves to the backup's file name (desktop) for the status message. When the world went too, its
+   *  image files are cleaned up last; that step never fails the delete. */
   async function remove(bookId: string) {
     await manuscript.flush();
     const backup = await data.safetyBackup();
-    await manuscript.deleteBook(bookId);
+    const report = await manuscript.deleteBook(bookId);
     await manuscript.refreshShelf();
+    try {
+      if (report?.impact?.world_deleted) await data.purgeOrphanAssets();
+    } catch (e) {
+      console.warn('Could not remove unused image files', e);
+    }
     return backup;
   }
   // The shelf's "+" shows Manage for this visit only; it does not change the remembered launch view.

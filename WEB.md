@@ -173,6 +173,7 @@ path commands and the byte versions share the functions; the desktop behaviour i
 | `export_bible_csv_cmd`, `export_family_image_cmd` | bytes out, downloaded |
 | `epub_preview_cmd`, `wiki_site_preview_cmd` | run as they are |
 | `backup_status_cmd`, `create_backup_cmd`, `inspect_backup_cmd`, `restore_backup_cmd`, `safety_backup_cmd` | unsupported (`safety_backup_cmd`: the adapter's `safetyBackup()` resolves at once on the web): the browser has its own backup page (download/restore of the database file, Phase 3), which now includes images |
+| `purge_orphan_assets_cmd` | unsupported; the adapter's `purgeOrphanAssets()` resolves at once on the web: images live in `asset_blobs` and are deleted with their rows, so a deleted world leaves no files behind |
 | `print_document_cmd`, the 7 theme commands | work since Phase 5 (below) |
 
 **Image storage: in the database.** Migration 0012 adds `asset_blobs(asset_id, bytes)` (cascade-deleted with the asset). The

@@ -39,6 +39,9 @@ export interface DataAdapter {
   /** Desktop: writes a safety-<time>.zip into the backups folder (listed on the Backup page, never rotated away) and
    *  resolves to its file name. Web: resolves to null at once (it relies on transactions). */
   safetyBackup(): Promise<string | null>;
+  /** Desktop: deletes image files no asset record refers to (left behind when a world is deleted). Web: resolves at
+   *  once (images live in the database and go with their rows). */
+  purgeOrphanAssets(): Promise<void>;
   /** Must list every book of the world exactly once; renumbers 1..n. */
   reorderBooks(worldId: string, orderedIds: string[]): Promise<BookSummary[]>;
   /** What deleting would remove (for the confirmation). */
