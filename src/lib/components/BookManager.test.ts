@@ -220,6 +220,47 @@ describe('deleting', () => {
     expect(document.querySelector('[role=alert]')!.textContent).toBe('Could not write the backup');
     expect(card('b3').querySelector('[role=group]')).not.toBeNull();
   });
+  const remount = (props: Record<string, unknown>) => {
+    unmount(app!);
+    document.body.innerHTML = '';
+    app = mount(BookManager, { target: document.body, props: { items: [series(books)], activeId: 'b2', ...cb, ...props } });
+    flushSync();
+  };
+  const worldImpact = { chapter_count: 2, word_count: 1000, cleared_references: 0, world_deleted: true, entry_count: 1 };
+  it('desktop: says a safety backup is taken first, with no browser wording or Backup link', async () => {
+    for (const imp of [impact, worldImpact]) {
+      remount({});
+      cb.onimpact.mockImplementationOnce(async () => imp);
+      btn('b3', 'delete').click();
+      await settle();
+      const c = card('b3').querySelector('[role=group]')!;
+      expect(c.textContent).toContain('A safety backup is taken first.');
+      expect(c.textContent).not.toContain('browser');
+      expect(c.querySelector('a[href="/backup"]')).toBeNull();
+    }
+  });
+  it('web: says no backup is taken and links to the Backup page', async () => {
+    for (const imp of [impact, worldImpact]) {
+      remount({ isWeb: true });
+      cb.onimpact.mockImplementationOnce(async () => imp);
+      btn('b3', 'delete').click();
+      await settle();
+      const c = card('b3').querySelector('[role=group]')!;
+      expect(c.textContent).not.toContain('safety backup');
+      expect(c.textContent).toContain('no backup is taken');
+      expect(c.querySelector<HTMLAnchorElement>('a[href="/backup"]')!.textContent).toBe('Download a backup first');
+    }
+  });
+  it('desktop: the status names the safety backup file when the page reports one', async () => {
+    cb.ondelete.mockResolvedValueOnce('safety-20260301T093000Z.zip' as never);
+    btn('b3', 'delete').click();
+    await settle();
+    text('Delete book').click();
+    await settle();
+    expect(document.querySelector('[role=status]')!.textContent).toBe(
+      'Deleted “Book 3”. A safety backup was saved first as safety-20260301T093000Z.zip (listed on the Backup page).'
+    );
+  });
   it('shows an error if the impact lookup fails and does not open the confirmation', async () => {
     cb.onimpact.mockRejectedValueOnce('boom');
     btn('b3', 'delete').click();

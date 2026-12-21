@@ -7,6 +7,7 @@
   import { shelfItems } from '$lib/bookshelf';
   import { assetUrl, forgetAsset, pickAndImport } from '$lib/assets';
   import { settings } from '$lib/stores/settings.svelte';
+  import { web } from '$lib/stores/web.svelte';
   import BookShelf from '$lib/components/BookShelf.svelte';
   import BookManager from '$lib/components/BookManager.svelte';
 
@@ -101,11 +102,14 @@
     await data.nameSeries(worldId, name);
     await manuscript.refreshShelf();
   }
-  /** Takes the safety backup first; when it fails nothing is deleted and the error shows. */
+  /** Saves pending edits, then takes the safety backup (so it holds them); when it fails nothing is deleted and the
+   *  error shows. Resolves to the backup's file name (desktop) for the status message. */
   async function remove(bookId: string) {
-    await data.safetyBackup();
+    await manuscript.flush();
+    const backup = await data.safetyBackup();
     await manuscript.deleteBook(bookId);
     await manuscript.refreshShelf();
+    return backup;
   }
   // The shelf's "+" shows Manage for this visit only; it does not change the remembered launch view.
   let forceManage = $state(false);
@@ -158,7 +162,8 @@
       {covers}
       onpickcover={pickCover}
       onsetcover={setCover}
-      onclearcover={clearCover} />
+      onclearcover={clearCover}
+      isWeb={web.active} />
   {:else}
     <BookShelf
       {items}

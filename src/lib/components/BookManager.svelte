@@ -21,7 +21,8 @@
     covers = {},
     onpickcover,
     onsetcover,
-    onclearcover
+    onclearcover,
+    isWeb = false
   }: {
     items: ShelfItem[];
     activeId: string | null;
@@ -30,8 +31,9 @@
     onupdate: (bookId: string, update: { title: string; subtitle: string | null; author: string | null }) => Promise<void>;
     /** Moves a book one place within its series (`worldId`). */
     onmove: (worldId: string, bookId: string, dir: -1 | 1) => Promise<void>;
-    /** Deletes the book (the page takes the safety backup first; a rejection keeps the book and shows the error). */
-    ondelete: (bookId: string) => Promise<void>;
+    /** Deletes the book (the page takes the safety backup first; a rejection keeps the book and shows the error).
+     *  May resolve to the safety backup's file name, which the status then names. */
+    ondelete: (bookId: string) => Promise<string | null | void>;
     onimpact: (bookId: string) => Promise<DeleteImpact>;
     /** Make the book active and go and work in it. */
     onopen: (bookId: string) => void;
@@ -42,6 +44,8 @@
     /** Make `assetId` the cover with this alt text (required). */
     onsetcover?: (bookId: string, assetId: string, alt: string) => Promise<void>;
     onclearcover?: (bookId: string) => Promise<void>;
+    /** The in-browser build: no safety backup is taken, so the delete confirmation links to the Backup page instead. */
+    isWeb?: boolean;
   } = $props();
 
   type CoverView = { assetId: string; url: string | null; alt: string };
@@ -192,9 +196,10 @@
   const confirmDelete = (b: BookSummary) =>
     guard(async () => {
       const worldGone = deleting?.impact.world_deleted;
-      await ondelete(b.book_id);
+      const backup = await ondelete(b.book_id);
       deleting = null;
       status = worldGone ? `Deleted “${b.title}” and its world.` : `Deleted “${b.title}”.`;
+      if (backup) status += ` A safety backup was saved first as ${backup} (listed on the Backup page).`;
       document.getElementById('new-book-title')?.focus();
     });
   async function cancelDelete(bookId: string) {
@@ -210,6 +215,13 @@
   <p class="visually-hidden" role="status" aria-live="polite">{status}</p>
   {#if error}<p class="err" role="alert">{error}</p>{/if}
 
+  {#snippet backupNote()}
+    {#if isWeb}
+      <p>In the browser no backup is taken, so make one first if you might want it back. <a href="/backup">Download a backup first</a></p>
+    {:else}
+      <p>A safety backup is taken first.</p>
+    {/if}
+  {/snippet}
   {#snippet card(b: BookSummary, i: number, list: BookSummary[], numbered: boolean)}
     {@const isActive = b.book_id === activeId}
       <li data-book={b.book_id} class:active={isActive}>
@@ -268,7 +280,7 @@
                 revision history, and all {plural(deleting.impact.entry_count, 'entry', 'entries')} of the world (characters,
                 places and the rest) with its maps, images, timeline and boards.
               </p>
-              <p>A safety backup is taken first on the desktop app. In the browser no backup is taken, so make one first if you might want it back.</p>
+              {@render backupNote()}
             {:else}
               <p>
                 This permanently deletes {plural(deleting.impact.chapter_count, 'chapter')}
@@ -278,8 +290,8 @@
                   to these chapters will lose their chapter setting (the entries and links themselves are kept).
                 {/if}
                 The world's entries, maps and images are shared with the other books of the series and are kept.
-                A safety backup is taken first on the desktop app.
               </p>
+              {@render backupNote()}
             {/if}
             <div class="row">
               <button type="button" class="danger" disabled={busy} onclick={() => confirmDelete(b)}>{deleting.impact.world_deleted ? 'Delete book and world' : 'Delete book'}</button>

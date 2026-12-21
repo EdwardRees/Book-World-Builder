@@ -36,6 +36,15 @@
     worldHref: string;
   } = $props();
 
+  /** Whose world the World book opens: the active book's series, or the active standalone book. */
+  const worldOf = $derived.by(() => {
+    for (const it of items) {
+      if (it.kind === 'series' && it.books.some((b) => b.book_id === activeId)) return seriesDisplayName(it.name);
+      if (it.kind === 'book' && it.book.book_id === activeId) return it.book.title;
+    }
+    return null;
+  });
+
   // Cover urls that failed to load fall back to the generated cover; keyed by url so a new cover is tried afresh.
   let failed = $state<Record<string, boolean>>({});
 
@@ -215,7 +224,7 @@
     <!-- Escape cancels; Cancel is the pointer and Tab alternative. -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <form class="inline name-series" onsubmit={saveName} onkeydown={(e) => e.key === 'Escape' && stopNaming()}>
-      <label>Series name <input bind:value={naming.name} required maxlength="300" /></label>
+      <label>Series name <input bind:value={naming.name} required maxlength="80" /></label>
       <button type="submit" class="primary" disabled={busy || naming.name.trim() === ''}>{naming.bookId ? 'Start series' : 'Save name'}</button>
       <button type="button" onclick={() => stopNaming()}>Cancel</button>
     </form>
@@ -274,7 +283,7 @@
     {/if}
   {/each}
   <div class="world-row">
-    <a class="book world" href={worldHref} aria-label="Open the world: entries, wiki and bible">
+    <a class="book world" href={worldHref} aria-label={`Open the world${worldOf ? ` of ${worldOf}` : ''}: entries, wiki and bible`}>
       <span class="face generated-world">World</span>
     </a>
   </div>
