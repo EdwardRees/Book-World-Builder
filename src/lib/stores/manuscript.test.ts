@@ -18,7 +18,7 @@ let books: BookSummary[];
 const api = vi.hoisted(() => ({
   getBook: vi.fn(), listBooks: vi.fn(), setActiveBook: vi.fn(), listChapters: vi.fn(), createChapter: vi.fn(), getChapter: vi.fn(),
   createBook: vi.fn(), updateBook: vi.fn(), reorderBooks: vi.fn(), deleteBook: vi.fn(), saveChapterContent: vi.fn(),
-  updateChapterBreakdown: vi.fn()
+  updateChapterBreakdown: vi.fn(), listShelf: vi.fn(), createStandaloneBook: vi.fn()
 }));
 vi.mock('$lib/data', () => ({ data: api }));
 import { manuscript } from './manuscript.svelte';
@@ -37,6 +37,7 @@ beforeEach(() => {
   api.getChapter.mockImplementation(async (id: string) => chapter(id, bookOf(id)));
   api.createChapter.mockImplementation(async ({ bookId }: { bookId: string }) => { chaptersOf[bookId].push('new-' + bookId); return sum('new-' + bookId); });
   api.saveChapterContent.mockResolvedValue({ word_count: 0, updated_at: 't', revision_created: false });
+  api.listShelf.mockResolvedValue([]);
   manuscript.error = null;
 });
 
@@ -268,5 +269,42 @@ describe('reloadAfterReplace', () => {
     await manuscript.reloadAfterReplace();
     expect(manuscript.current?.id).toBe('c1');
     expect(manuscript.chapters.map((c) => c.id)).toEqual(['c1']);
+  });
+});
+
+describe('worlds', () => {
+  const other = (id: string): BookInfo => ({ ...info(Number(id.slice(1))), world_id: 'w2' });
+
+  it('bumps worldEpoch when switching to a book of another world, not within the same world', async () => {
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    await manuscript.switchBook('b2'); // same world
+    expect(manuscript.worldEpoch).toBe(start);
+    api.setActiveBook.mockImplementationOnce(async (id: string) => { activeId = id; return other(id); });
+    await manuscript.switchBook('b3'); // another world
+    expect(manuscript.book?.world_id).toBe('w2');
+    expect(manuscript.worldEpoch).toBe(start + 1);
+  });
+
+  it('bumps worldEpoch when opening a chapter of a book in another world', async () => {
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    api.setActiveBook.mockImplementationOnce(async (id: string) => { activeId = id; return other(id); });
+    await manuscript.open('d1');
+    expect(manuscript.book?.book_id).toBe('b2');
+    expect(manuscript.worldEpoch).toBe(start + 1);
+  });
+
+  it('refreshes the shelf, and creating a standalone book refreshes it too', async () => {
+    const shelf = [{ world_id: 'w', name: 'My World', is_series: true, books }];
+    api.listShelf.mockResolvedValue(shelf);
+    await manuscript.refreshShelf();
+    expect(manuscript.shelf).toEqual(shelf);
+    api.createStandaloneBook.mockResolvedValue(other('b9'));
+    api.listShelf.mockClear();
+    const b = await manuscript.createStandalone('Solo');
+    expect(api.createStandaloneBook).toHaveBeenCalledWith('Solo', null, null);
+    expect(b?.world_id).toBe('w2');
+    expect(api.listShelf).toHaveBeenCalledTimes(1);
   });
 });
