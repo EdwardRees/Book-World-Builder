@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import type { BookSummary, DeleteImpact } from '$lib/types';
+import type { ShelfItem } from '$lib/bookshelf';
 import BookManager from './BookManager.svelte';
 
 const mk = (n: number, over: Partial<BookSummary> = {}): BookSummary => ({
@@ -14,18 +15,19 @@ const impact: DeleteImpact = { chapter_count: 4, word_count: 2000, cleared_refer
 const cb = {
   oncreate: vi.fn(async (_t: string, _s: string | null, _a: string | null) => {}),
   onupdate: vi.fn(async (_id: string, _u: { title: string; subtitle: string | null; author: string | null }) => {}),
-  onmove: vi.fn(async (_id: string, _d: -1 | 1) => {}),
+  onmove: vi.fn(async (_w: string, _id: string, _d: -1 | 1) => {}),
   ondelete: vi.fn(async (_id: string) => {}),
   onimpact: vi.fn(async (_id: string) => impact),
   onopen: vi.fn()
 };
 let app: ReturnType<typeof mount> | undefined;
+const series = (bs: BookSummary[], name = 'The Saga'): ShelfItem => ({ kind: 'series', worldId: 'w', name, books: bs });
 
 beforeEach(() => {
   books = [mk(1, { subtitle: 'The start', author: 'A. Writer' }), mk(2), mk(3)];
   for (const f of Object.values(cb)) f.mockClear();
   cb.onimpact.mockImplementation(async () => impact);
-  app = mount(BookManager, { target: document.body, props: { books, activeId: 'b2', ...cb } });
+  app = mount(BookManager, { target: document.body, props: { items: [series(books)], activeId: 'b2', ...cb } });
   flushSync();
 });
 afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });
@@ -40,7 +42,7 @@ const labelled = (scope: ParentNode, label: string) => [...scope.querySelectorAl
 describe('BookManager cards', () => {
   it('lists books in order with title, chapters, words, last edited and the active marker', () => {
     const items = [...document.querySelectorAll('ol.books > li')];
-    expect(items.map((li) => li.querySelector('h3')!.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['1. Book 1', '2. Book 2 Active', '3. Book 3']);
+    expect(items.map((li) => li.querySelector('h4')!.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['1. Book 1', '2. Book 2 Active', '3. Book 3']);
     const first = card('b1').textContent!;
     expect(first).toContain('The start');
     expect(first).toContain('by A. Writer');
@@ -72,12 +74,12 @@ describe('reordering', () => {
   it('moves with the buttons and announces the new position', async () => {
     btn('b2', 'up').click();
     await settle();
-    expect(cb.onmove).toHaveBeenCalledWith('b2', -1);
+    expect(cb.onmove).toHaveBeenCalledWith('w', 'b2', -1);
     expect(document.querySelector('[role=status]')!.textContent).toBe('Moved “Book 2” to position 1 of 3.');
     cb.onmove.mockClear();
     btn('b2', 'down').click();
     await settle();
-    expect(cb.onmove).toHaveBeenCalledWith('b2', 1);
+    expect(cb.onmove).toHaveBeenCalledWith('w', 'b2', 1);
   });
   it('shows an error when the move fails', async () => {
     cb.onmove.mockRejectedValueOnce('Reorder failed');
@@ -177,15 +179,46 @@ describe('deleting', () => {
     expect(card('b3').textContent).not.toContain('lose their chapter setting');
     expect(card('b3').textContent).toContain('0 chapters');
   });
-  it('cannot delete the only book', async () => {
+  it('groups series under their name and standalone books together; standalone books have no move buttons', async () => {
     unmount(app!);
     document.body.innerHTML = '';
-    app = mount(BookManager, { target: document.body, props: { books: [mk(1)], activeId: 'b1', ...cb } });
+    const solo = mk(4, { world_id: 'w4' });
+    app = mount(BookManager, { target: document.body, props: { items: [series([mk(1), mk(2)], 'My World'), { kind: 'book', worldId: 'w4', book: solo }], activeId: 'b1', ...cb } });
     flushSync();
-    expect(btn('b1', 'delete').disabled).toBe(true);
-    expect(btn('b1', 'delete').getAttribute('aria-describedby')).toBe('last-book-note');
-    expect(document.getElementById('last-book-note')!.textContent).toContain('at least one book');
-    expect(btn('b1', 'up').disabled && btn('b1', 'down').disabled).toBe(true);
+    const groups = [...document.querySelectorAll<HTMLElement>('[data-manage-group]')];
+    expect(groups.map((g) => g.querySelector('h3')!.textContent)).toEqual(['Untitled series', 'Standalone books']);
+    expect([...groups[1].querySelectorAll('[data-book]')].map((li) => (li as HTMLElement).dataset.book)).toEqual(['b4']);
+    expect(btn('b4', 'up')).toBeNull();
+    expect(card('b4').querySelector('h4')!.textContent!.trim()).toBe('Book 4');
+  });
+  it('a standalone (only) book can be deleted: the confirmation says the whole world goes, with its entry count', async () => {
+    unmount(app!);
+    document.body.innerHTML = '';
+    cb.onimpact.mockImplementationOnce(async () => ({ chapter_count: 2, word_count: 1000, cleared_references: 7, world_deleted: true, entry_count: 1 }));
+    app = mount(BookManager, { target: document.body, props: { items: [{ kind: 'book', worldId: 'w', book: mk(1) }], activeId: 'b1', ...cb } });
+    flushSync();
+    expect(btn('b1', 'delete').disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("can't be deleted");
+    btn('b1', 'delete').click();
+    await settle();
+    const c = card('b1').querySelector('[role=group]')!;
+    expect(c.textContent).toContain('deletes the whole world');
+    expect(c.textContent).toContain('1 entry');
+    expect(c.textContent).toContain('2 chapters');
+    expect(c.textContent).not.toContain('lose their chapter setting');
+    text('Delete book and world').click();
+    await settle();
+    expect(cb.ondelete).toHaveBeenCalledWith('b1');
+    expect(document.querySelector('[role=status]')!.textContent).toBe('Deleted “Book 1” and its world.');
+  });
+  it('shows the error and keeps the confirmation when deleting fails (for example the safety backup)', async () => {
+    cb.ondelete.mockRejectedValueOnce('Could not write the backup');
+    btn('b3', 'delete').click();
+    await settle();
+    text('Delete book').click();
+    await settle();
+    expect(document.querySelector('[role=alert]')!.textContent).toBe('Could not write the backup');
+    expect(card('b3').querySelector('[role=group]')).not.toBeNull();
   });
   it('shows an error if the impact lookup fails and does not open the confirmation', async () => {
     cb.onimpact.mockRejectedValueOnce('boom');

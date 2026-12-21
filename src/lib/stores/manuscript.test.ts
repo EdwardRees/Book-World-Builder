@@ -166,6 +166,32 @@ describe('manuscript store with several books', () => {
     expect(manuscript.chapters.map((c) => c.id)).toEqual(['d1']);
     expect(manuscript.current?.id).toBe('d1');
   });
+
+  it('deleting a book of another world keeps the active world\'s book list', async () => {
+    await manuscript.init();
+    api.deleteBook.mockResolvedValueOnce({
+      impact: { chapter_count: 0, word_count: 0, cleared_references: 0, world_deleted: false, entry_count: 0 },
+      books: [{ ...summary(9), world_id: 'w2' }], active: info(1)
+    });
+    await manuscript.deleteBook('x1');
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b1', 'b2', 'b3']);
+    expect(manuscript.book?.book_id).toBe('b1');
+  });
+
+  it('deleting the active book with its world loads the fresh book the backend made, in a new world', async () => {
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    chaptersOf.fresh = [];
+    api.deleteBook.mockResolvedValueOnce({
+      impact: { chapter_count: 0, word_count: 0, cleared_references: 0, world_deleted: true, entry_count: 5 },
+      books: [], active: { ...info(1), book_id: 'fresh', world_id: 'w-new', title: 'Untitled' }
+    });
+    books = [{ ...summary(1), book_id: 'fresh', world_id: 'w-new' }];
+    await manuscript.deleteBook('b1');
+    expect(manuscript.book?.book_id).toBe('fresh');
+    expect(manuscript.worldEpoch).toBe(start + 1);
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['fresh']);
+  });
 });
 
 describe('commitBreakdown', () => {

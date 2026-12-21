@@ -1,14 +1,16 @@
 <script lang="ts">
   /**
-   * The books of a world as cards: create, rename, reorder (buttons, no dragging needed) and delete with a
-   * confirmation that says what will be lost. Takes props and callbacks only; the page wires them to the store.
+   * Every book as cards, grouped like the shelf: each series in its own labelled list in story order, then the
+   * standalone books. Create (a standalone book), rename, reorder within a series (buttons, no dragging needed) and
+   * delete with a confirmation that says what will be lost. Props and callbacks only; the page wires them to the store.
    */
   import { tick } from 'svelte';
   import { formatEdited, plural } from '$lib/books';
+  import { seriesDisplayName, type ShelfItem } from '$lib/bookshelf';
   import type { BookSummary, DeleteImpact } from '$lib/types';
 
   let {
-    books,
+    items,
     activeId,
     oncreate,
     onupdate,
@@ -21,11 +23,14 @@
     onsetcover,
     onclearcover
   }: {
-    books: BookSummary[];
+    items: ShelfItem[];
     activeId: string | null;
+    /** Creates a standalone book (a new world of its own). */
     oncreate: (title: string, subtitle: string | null, author: string | null) => Promise<void>;
     onupdate: (bookId: string, update: { title: string; subtitle: string | null; author: string | null }) => Promise<void>;
-    onmove: (bookId: string, dir: -1 | 1) => Promise<void>;
+    /** Moves a book one place within its series (`worldId`). */
+    onmove: (worldId: string, bookId: string, dir: -1 | 1) => Promise<void>;
+    /** Deletes the book (the page takes the safety backup first; a rejection keeps the book and shows the error). */
     ondelete: (bookId: string) => Promise<void>;
     onimpact: (bookId: string) => Promise<DeleteImpact>;
     /** Make the book active and go and work in it. */
@@ -40,6 +45,19 @@
   } = $props();
 
   type CoverView = { assetId: string; url: string | null; alt: string };
+
+  /** The lists shown: each series on its own, then every standalone book together. */
+  type Group = { key: string; worldId: string | null; label: string; books: BookSummary[] };
+  const groups = $derived.by(() => {
+    const out: Group[] = [];
+    const standalone: BookSummary[] = [];
+    for (const it of items) {
+      if (it.kind === 'series') out.push({ key: it.worldId, worldId: it.worldId, label: seriesDisplayName(it.name), books: [...it.books].sort((a, b) => a.series_order - b.series_order) });
+      else standalone.push(it.book);
+    }
+    if (standalone.length) out.push({ key: 'standalone', worldId: null, label: 'Standalone books', books: standalone });
+    return out;
+  });
 
   // cover form (one book at a time)
   let coverFor = $state<string | null>(null);
@@ -85,7 +103,7 @@
       const title = newTitle.trim();
       await oncreate(title, blank(newSubtitle), blank(newAuthor));
       newTitle = newSubtitle = newAuthor = '';
-      status = `Added “${title}” as book ${books.length}.`;
+      status = `Added “${title}” as a new standalone book.`;
       titleInput?.focus();
     });
   };
@@ -114,10 +132,10 @@
     });
   };
 
-  const move = (b: BookSummary, i: number, dir: -1 | 1) =>
+  const move = (b: BookSummary, i: number, count: number, dir: -1 | 1) =>
     guard(async () => {
-      await onmove(b.book_id, dir);
-      status = `Moved “${b.title}” to position ${i + 1 + dir} of ${books.length}.`;
+      await onmove(b.world_id, b.book_id, dir);
+      status = `Moved “${b.title}” to position ${i + 1 + dir} of ${count}.`;
       await tick();
       const li = document.querySelector(`[data-book="${b.book_id}"]`);
       const want = li?.querySelector<HTMLButtonElement>(`[data-act="${dir < 0 ? 'up' : 'down'}"]`);
@@ -173,9 +191,10 @@
   }
   const confirmDelete = (b: BookSummary) =>
     guard(async () => {
+      const worldGone = deleting?.impact.world_deleted;
       await ondelete(b.book_id);
       deleting = null;
-      status = `Deleted “${b.title}”.`;
+      status = worldGone ? `Deleted “${b.title}” and its world.` : `Deleted “${b.title}”.`;
       document.getElementById('new-book-title')?.focus();
     });
   async function cancelDelete(bookId: string) {
@@ -187,18 +206,17 @@
 
 <section aria-labelledby="books-h">
   <h2 id="books-h">Books</h2>
-  <p class="muted">Books are listed in story order. Entries, the wiki, maps, the timeline and boards belong to the whole world and are shared by every book.</p>
+  <p class="muted">A series lists its books in story order; they share one world (entries, the wiki, maps, the timeline and boards). A standalone book has a world of its own.</p>
   <p class="visually-hidden" role="status" aria-live="polite">{status}</p>
   {#if error}<p class="err" role="alert">{error}</p>{/if}
 
-  <ol class="books" aria-label="Books in story order">
-    {#each books as b, i (b.book_id)}
-      {@const isActive = b.book_id === activeId}
+  {#snippet card(b: BookSummary, i: number, list: BookSummary[], numbered: boolean)}
+    {@const isActive = b.book_id === activeId}
       <li data-book={b.book_id} class:active={isActive}>
-        <h3 id={`book-h-${b.book_id}`}>
-          <span class="num">{i + 1}.</span> {b.title}
+        <h4 id={`book-h-${b.book_id}`}>
+          {#if numbered}<span class="num">{i + 1}.</span>{' '}{/if}{b.title}
           {#if isActive}<span class="badge">Active</span>{/if}
-        </h3>
+        </h4>
         {#if covers[b.book_id]?.url}<img class="cover" src={covers[b.book_id].url} alt={covers[b.book_id].alt} />{/if}
         {#if b.subtitle}<p class="sub">{b.subtitle}</p>{/if}
         {#if b.author}<p class="by">by {b.author}</p>{/if}
@@ -243,17 +261,28 @@
         {:else if deleting?.id === b.book_id}
           <div class="confirm" role="group" aria-labelledby={`del-h-${b.book_id}`}>
             <p id={`del-h-${b.book_id}`}><strong>Delete “{b.title}”?</strong></p>
-            <p>
-              This permanently deletes {plural(deleting.impact.chapter_count, 'chapter')}
-              ({plural(deleting.impact.word_count, 'word')}), their revision history and their mentions.
-              {#if deleting.impact.cleared_references > 0}
-                {plural(deleting.impact.cleared_references, 'relationship, membership, timeline or reveal link')}
-                to these chapters will lose their chapter setting (the entries and links themselves are kept).
-              {/if}
-              Entries and the rest of the world are not affected. Make a backup first if you might want it back.
-            </p>
+            {#if deleting.impact.world_deleted}
+              <p>
+                This is the only book in its world, so this <strong>deletes the whole world</strong>, not only the book:
+                {plural(deleting.impact.chapter_count, 'chapter')} ({plural(deleting.impact.word_count, 'word')}) with their
+                revision history, and all {plural(deleting.impact.entry_count, 'entry', 'entries')} of the world (characters,
+                places and the rest) with its maps, images, timeline and boards.
+              </p>
+              <p>A safety backup is taken first on the desktop app. In the browser no backup is taken, so make one first if you might want it back.</p>
+            {:else}
+              <p>
+                This permanently deletes {plural(deleting.impact.chapter_count, 'chapter')}
+                ({plural(deleting.impact.word_count, 'word')}), their revision history and their mentions.
+                {#if deleting.impact.cleared_references > 0}
+                  {plural(deleting.impact.cleared_references, 'relationship, membership, timeline or reveal link')}
+                  to these chapters will lose their chapter setting (the entries and links themselves are kept).
+                {/if}
+                The world's entries, maps and images are shared with the other books of the series and are kept.
+                A safety backup is taken first on the desktop app.
+              </p>
+            {/if}
             <div class="row">
-              <button type="button" class="danger" disabled={busy} onclick={() => confirmDelete(b)}>Delete book</button>
+              <button type="button" class="danger" disabled={busy} onclick={() => confirmDelete(b)}>{deleting.impact.world_deleted ? 'Delete book and world' : 'Delete book'}</button>
               <button type="button" id={`cancel-delete-${b.book_id}`} onclick={() => cancelDelete(b.book_id)}>Cancel</button>
             </div>
           </div>
@@ -263,20 +292,34 @@
               {isActive ? 'Continue writing' : 'Open'}<span class="visually-hidden"> {b.title}</span></button>
             <button type="button" data-act="rename" onclick={() => startEdit(b)}>Rename<span class="visually-hidden"> {b.title}</span></button>
             {#if onpickcover}<button type="button" data-act="cover" onclick={() => startCover(b)}>Cover<span class="visually-hidden"> of {b.title}</span></button>{/if}
-            <button type="button" data-act="up" disabled={busy || i === 0} onclick={() => move(b, i, -1)}>Move up<span class="visually-hidden"> {b.title}</span></button>
-            <button type="button" data-act="down" disabled={busy || i === books.length - 1} onclick={() => move(b, i, 1)}>Move down<span class="visually-hidden"> {b.title}</span></button>
-            <button type="button" class="danger" data-act="delete" disabled={busy || books.length <= 1}
-                    aria-describedby={books.length <= 1 ? 'last-book-note' : undefined} onclick={() => askDelete(b)}>Delete<span class="visually-hidden"> {b.title}</span></button>
+            {#if numbered}
+            <button type="button" data-act="up" disabled={busy || i === 0} onclick={() => move(b, i, list.length, -1)}>Move up<span class="visually-hidden"> {b.title}</span></button>
+            <button type="button" data-act="down" disabled={busy || i === list.length - 1} onclick={() => move(b, i, list.length, 1)}>Move down<span class="visually-hidden"> {b.title}</span></button>
+            {/if}
+            <button type="button" class="danger" data-act="delete" disabled={busy} onclick={() => askDelete(b)}>Delete<span class="visually-hidden"> {b.title}</span></button>
           </div>
         {/if}
       </li>
-    {/each}
-  </ol>
-  {#if books.length <= 1}<p id="last-book-note" class="muted">A world always keeps at least one book, so the only book can't be deleted.</p>{/if}
+  {/snippet}
+
+  {#each groups as g (g.key)}
+    <section class="group" data-manage-group={g.worldId ? 'series' : 'standalone'} aria-labelledby={`group-h-${g.key}`}>
+      <h3 id={`group-h-${g.key}`}>{g.label}</h3>
+      {#if g.worldId}
+        <ol class="books" aria-label={`${g.label}, in story order`}>
+          {#each g.books as b, i (b.book_id)}{@render card(b, i, g.books, true)}{/each}
+        </ol>
+      {:else}
+        <ul class="books" aria-label="Standalone books">
+          {#each g.books as b, i (b.book_id)}{@render card(b, i, g.books, false)}{/each}
+        </ul>
+      {/if}
+    </section>
+  {/each}
 
   <form class="create" onsubmit={create} aria-labelledby="new-h">
     <h3 id="new-h">Add a book</h3>
-    <p class="muted">It goes at the end of the story order; move it afterwards if it belongs earlier.</p>
+    <p class="muted">A new book starts standalone, with a world of its own. To add a book to a series, use “Add book to this series” on the Shelf.</p>
     <label>Title <input id="new-book-title" bind:this={titleInput} bind:value={newTitle} required maxlength="300" /></label>
     <label>Subtitle (optional) <input bind:value={newSubtitle} maxlength="300" /></label>
     <label>Author (optional) <input bind:value={newAuthor} maxlength="300" /></label>
@@ -288,7 +331,9 @@
   .books { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); }
   li { border: 1px solid var(--divider); border-radius: calc(var(--radius) * 2); padding: calc(0.75rem * var(--density)) calc(1rem * var(--density)); background: var(--surface); }
   li.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-  h3 { margin: 0 0 0.25rem; font-size: 1.1rem; }
+  .group { margin-top: 1.25rem; }
+  .group > h3 { margin: 0; font-size: 1.15rem; font-family: var(--font-prose); }
+  h4 { margin: 0 0 0.25rem; font-size: 1.1rem; }
   .num { color: var(--muted); }
   .badge { font-size: 0.7rem; background: var(--accent-soft); border-radius: 999px; padding: 0.1rem 0.5rem; margin-left: 0.4rem; vertical-align: middle; }
   .sub { margin: 0; font-style: italic; }

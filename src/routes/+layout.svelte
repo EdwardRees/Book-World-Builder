@@ -35,7 +35,8 @@
         boot = 'ready';
         void themeStore.load();
         void settings.load();
-        void manuscript.init().then(() => web.refreshHasData());
+        // the header switcher lists the books of every world, so the shelf loads with the active book
+        void manuscript.init().then(() => Promise.all([web.refreshHasData(), manuscript.refreshShelf().catch((e) => { manuscript.error = String(e); })]));
         void web.init().then(() => web.refreshHasData());
       },
       (e) => { boot = { error: e instanceof Error ? e.message : String(e), locked: (e as { code?: string })?.code === 'locked' }; }
@@ -55,6 +56,12 @@
     const id = manuscript.book?.book_id;
     untrack(() => void bookStyle.load(id));
   });
+
+  /** Switching from the header (possibly to another world's book); the shelf then reloads so it marks the new active book. */
+  async function switchFromHeader(bookId: string) {
+    await manuscript.switchBook(bookId);
+    try { await manuscript.refreshShelf(); } catch (e) { manuscript.error = String(e); }
+  }
 
   const here = $derived(locate(page.url.pathname));
   // Narrow windows show the page list as a sheet; it is closed unless opened, and closes on navigation.
@@ -123,8 +130,8 @@
 {:else}
 <div class="app">
   <header>
-    <BookSwitcher books={manuscript.books} activeId={manuscript.book?.book_id ?? null}
-                  fallbackTitle={manuscript.book?.title ?? 'InkAlly'} onselect={(id) => void manuscript.switchBook(id)} />
+    <BookSwitcher shelf={manuscript.shelf} activeId={manuscript.book?.book_id ?? null}
+                  fallbackTitle={manuscript.book?.title ?? 'InkAlly'} onselect={switchFromHeader} />
     <span class="grow"></span>
     <span class="status" aria-live="polite">
       {manuscript.saveState === 'saved' ? 'Saved' : manuscript.saveState === 'error' ? 'Save failed' : 'Saving…'}

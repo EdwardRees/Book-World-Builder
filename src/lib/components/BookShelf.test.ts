@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { BookSummary } from '$lib/types';
+import type { ShelfItem } from '$lib/bookshelf';
 import BookShelf from './BookShelf.svelte';
 import Harness from '$lib/testing/BookShelfHarness.svelte';
 
@@ -14,9 +15,11 @@ const onopen = vi.fn();
 const oncreate = vi.fn();
 let app: ReturnType<typeof mount> | undefined;
 
+/** The books as one series (an empty list is an empty shelf). */
+const series = (books: BookSummary[]): ShelfItem[] => (books.length ? [{ kind: 'series', worldId: 'w', name: 'Saga', books }] : []);
 function render(books: BookSummary[], extra: Record<string, unknown> = {}) {
   onopen.mockClear(); oncreate.mockClear();
-  app = mount(BookShelf, { target: document.body, props: { books, activeId: 'b2', onopen, oncreate, worldHref: '/world', ...extra } });
+  app = mount(BookShelf, { target: document.body, props: { items: series(books), activeId: 'b2', onopen, oncreate, worldHref: '/world', ...extra } });
   flushSync();
 }
 afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });
@@ -88,7 +91,7 @@ describe('BookShelf', () => {
   });
 
   it('retries the cover when its url changes after a load failure', () => {
-    const h = mount(Harness, { target: document.body, props: { books: [mk(1)], covers: { b1: { assetId: 'a', url: 'blob:old', alt: 'Old' } } } });
+    const h = mount(Harness, { target: document.body, props: { items: series([mk(1)]), covers: { b1: { assetId: 'a', url: 'blob:old', alt: 'Old' } } } });
     flushSync();
     document.querySelector('img')!.dispatchEvent(new Event('error'));
     flushSync();
