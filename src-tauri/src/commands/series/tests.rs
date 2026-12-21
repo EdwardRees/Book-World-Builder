@@ -1049,9 +1049,10 @@ fn merge_collapses_duplicate_relationships_and_links() {
     rel(&old, &im, &bob2, "ally", Some("shipmate"), Some("met at sea"));
     rel(&old, &im, &bob2, "rival", None, None);
     member(&im, &guild2, "pilot");
+    // the same marriage, recorded the other way round: identical, so it collapses
     partner(&bob2, &im, "wed in spring");
-    // the joining book's marriage ended; the series one is ongoing and must stay so
-    c.execute("UPDATE partnerships SET end_reason='death' WHERE entry_a_id=?1", [&bob2]).unwrap();
+    // a second marriage in the joining book ended in death: different, so it is kept as its own row
+    c.execute("INSERT INTO partnerships (id, entry_a_id, entry_b_id, end_reason) VALUES (?1,?2,?3,'death')", params![new_id(), im, bob2]).unwrap();
     family(&elder2, &im, Some("adopted at five"));
 
     join_series(&c, &book, &target, &[merge(&im, &sm), merge(&bob2, &bob), merge(&guild2, &guild), merge(&elder2, &elder)], None).unwrap();
@@ -1068,9 +1069,13 @@ fn merge_collapses_duplicate_relationships_and_links() {
         c.query_row("SELECT role, notes FROM memberships WHERE character_id=?1 AND group_id=?2", [&sm, &guild], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!(n(&c, "SELECT count(*) FROM memberships", []), 1);
     assert_eq!((role.as_str(), notes.as_str()), ("captain", "From Solo, role: pilot"));
-    assert_eq!(n(&c, "SELECT count(*) FROM partnerships", []), 1, "the same marriage, recorded the other way round");
-    assert_eq!(s(&c, "SELECT notes FROM partnerships", []), "wed in spring", "identical text is not repeated");
-    assert_eq!(n(&c, "SELECT count(*) FROM partnerships WHERE end_reason IS NULL", []), 1, "a structural value stays as the series has it");
+    assert_eq!(n(&c, "SELECT count(*) FROM partnerships", []), 2, "the identical marriage collapsed, the one that ended is kept");
+    assert_eq!(s(&c, "SELECT notes FROM partnerships WHERE end_reason IS NULL", []), "wed in spring", "identical text is not repeated");
+    assert_eq!(
+        n(&c, "SELECT count(*) FROM partnerships WHERE end_reason='death' AND ?1 IN (entry_a_id, entry_b_id) AND ?2 IN (entry_a_id, entry_b_id)", [&sm, &bob]),
+        1,
+        "the joining book's ended marriage survives, re-pointed"
+    );
     assert_eq!(n(&c, "SELECT count(*) FROM family_links", []), 1);
     assert_eq!(s(&c, "SELECT notes FROM family_links WHERE parent_id=?1 AND child_id=?2", [&elder, &sm]), "adopted at five");
     assert!(fk_clean(&c));
@@ -1171,7 +1176,7 @@ fn merge_renormalises_sibling_links() {
     let want: Vec<(String, String, String)> =
         [(&low, "full"), (&xan, "full"), (&kit, "step")].iter().map(|(o, k)| (o.to_string(), sm.clone(), k.to_string())).collect();
     assert_eq!(rows, want, "ordered pairs, the duplicate collapsed, the self-pair dropped");
-    assert_eq!(s(&c, "SELECT notes FROM sibling_links WHERE entry_a_id=?1", [&xan]), "twins?\n\nFrom Solo: half-twins");
+    assert_eq!(s(&c, "SELECT notes FROM sibling_links WHERE entry_a_id=?1", [&xan]), "twins?\n\nFrom Solo, kind: half\n\nFrom Solo: half-twins", "the differing kind is noted");
     assert!(fk_clean(&c));
 }
 
@@ -1413,4 +1418,68 @@ fn merge_keeps_distinct_incoming_links_apart() {
     assert_eq!(n(&c, "SELECT count(*) FROM partnerships WHERE ?1 IN (entry_a_id, entry_b_id) AND ?2 IN (entry_a_id, entry_b_id)", [&sm, &bob]), 2);
     assert_eq!(n(&c, "SELECT count(*) FROM partnerships WHERE end_reason='divorce' AND end_chapter_id=?1", [&ch]), 1);
     assert_eq!(n(&c, "SELECT count(*) FROM partnerships WHERE end_reason IS NULL AND end_chapter_id IS NULL", []), 1);
+}
+
+#[test]
+fn merge_keeps_differing_relationships_and_memberships_as_their_own_rows() {
+    let c = open_in_memory().unwrap();
+    let (target, book, old) = series_and_solo(&c);
+    let ts = now();
+    let sm = entry(&c, &target, "character", "Mara");
+    let bob = entry(&c, &target, "character", "Bob");
+    let guild = entry(&c, &target, "faction", "Guild");
+    let im = entry(&c, &old, "character", "Mara");
+    let bob2 = entry(&c, &old, "character", "Bob");
+    let guild2 = entry(&c, &old, "faction", "Guild");
+    let ch = chapter(&c, &book, "they fall out");
+    let rel = |w: &str, f: &str, t: &str, end: Option<&str>, vis: &str| {
+        c.execute(
+            "INSERT INTO relationships (id, world_id, from_entry_id, to_entry_id, kind, end_chapter_id, visibility, created_at) VALUES (?1,?2,?3,?4,'ally',?5,?6,?7)",
+            params![new_id(), w, f, t, end, vis, ts],
+        )
+        .unwrap();
+    };
+    rel(&target, &sm, &bob, None, "private");
+    rel(&old, &im, &bob2, Some(&ch), "private"); // the alliance ends in the joining book
+    rel(&old, &im, &bob2, None, "public"); // and one differs only in visibility
+    c.execute("INSERT INTO memberships (id, character_id, group_id, role) VALUES (?1,?2,?3,'captain')", params![new_id(), sm, guild]).unwrap();
+    c.execute(
+        "INSERT INTO memberships (id, character_id, group_id, role, start_chapter_id) VALUES (?1,?2,?3,'pilot',?4)",
+        params![new_id(), im, guild2, ch],
+    )
+    .unwrap();
+
+    join_series(&c, &book, &target, &[merge(&im, &sm), merge(&bob2, &bob), merge(&guild2, &guild)], None).unwrap();
+
+    assert_eq!(n(&c, "SELECT count(*) FROM relationships WHERE from_entry_id=?1 AND to_entry_id=?2", [&sm, &bob]), 3, "nothing collapses");
+    assert_eq!(n(&c, "SELECT count(*) FROM relationships WHERE end_chapter_id=?1", [&ch]), 1, "the end chapter survives");
+    assert_eq!(n(&c, "SELECT count(*) FROM relationships WHERE visibility='public'", []), 1);
+    let roles = strings(&c, "SELECT role FROM memberships WHERE character_id=?1 AND group_id=?2 ORDER BY role", [&sm, &guild]);
+    assert_eq!(roles, ["captain", "pilot"], "a membership with its own chapter range is kept");
+    assert!(fk_clean(&c));
+}
+
+#[test]
+fn merge_notes_a_differing_family_link_kind() {
+    let c = open_in_memory().unwrap();
+    let (target, book, old) = series_and_solo(&c);
+    let sm = entry(&c, &target, "character", "Mara");
+    let elder = entry(&c, &target, "character", "Elder");
+    c.execute("INSERT INTO family_links (id, parent_id, child_id, kind) VALUES (?1,?2,?3,'biological')", params![new_id(), elder, sm]).unwrap();
+    let im = entry(&c, &old, "character", "Mara");
+    let elder2 = entry(&c, &old, "character", "Elder");
+    let ch = create_chapter(&c, &book, "chapter", None, "The Orphanage", None).unwrap().id;
+    c.execute(
+        "INSERT INTO family_links (id, parent_id, child_id, kind, child_order, start_chapter_id, notes) VALUES (?1,?2,?3,'adoptive',2,?4,'adopted at five')",
+        params![new_id(), elder2, im, ch],
+    )
+    .unwrap();
+
+    join_series(&c, &book, &target, &[merge(&im, &sm), merge(&elder2, &elder)], None).unwrap();
+
+    assert_eq!(n(&c, "SELECT count(*) FROM family_links", []), 1, "the unique pair collapses");
+    let (kind, notes): (String, String) = c.query_row("SELECT kind, notes FROM family_links", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(kind, "biological", "the series row stays");
+    assert_eq!(notes, "From Solo, kind: adoptive\n\nFrom Solo, child order: 2\n\nFrom Solo, start chapter: The Orphanage\n\nFrom Solo: adopted at five");
+    assert!(fk_clean(&c));
 }

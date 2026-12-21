@@ -361,8 +361,9 @@ struct Pair {
     a: &'static str,
     b: &'static str,
     ends: Ends,
-    /// Columns that must also match for two rows to be the same link.
-    key: &'static [&'static str],
+    /// True when a UNIQUE constraint on the two ends forces a duplicate to collapse. Otherwise a re-pointed row only
+    /// collapses into an existing one when every non-text column matches too, and is kept as its own row if not.
+    unique: bool,
     /// The free-text column differing text is appended to.
     note: &'static str,
     /// Other short text columns: a differing value is appended to `note` as `From <title>, <column>: <value>`.
@@ -370,20 +371,28 @@ struct Pair {
 }
 
 const PAIRS: [Pair; 5] = [
-    Pair { table: "sibling_links", a: "entry_a_id", b: "entry_b_id", ends: Ends::Sorted, key: &[], note: "notes", texts: &[] },
-    Pair { table: "family_links", a: "parent_id", b: "child_id", ends: Ends::Directed, key: &[], note: "notes", texts: &[] },
+    Pair { table: "sibling_links", a: "entry_a_id", b: "entry_b_id", ends: Ends::Sorted, unique: true, note: "notes", texts: &[] },
+    Pair { table: "family_links", a: "parent_id", b: "child_id", ends: Ends::Directed, unique: true, note: "notes", texts: &[] },
     Pair {
         table: "relationships",
         a: "from_entry_id",
         b: "to_entry_id",
         ends: Ends::EitherIfUndirected,
-        key: &["kind", "directional"],
+        unique: false,
         note: "description",
         texts: &["label"],
     },
-    Pair { table: "memberships", a: "character_id", b: "group_id", ends: Ends::Directed, key: &[], note: "notes", texts: &["role", "rank"] },
-    Pair { table: "partnerships", a: "entry_a_id", b: "entry_b_id", ends: Ends::Either, key: &["kind"], note: "notes", texts: &[] },
+    Pair { table: "memberships", a: "character_id", b: "group_id", ends: Ends::Directed, unique: false, note: "notes", texts: &["role", "rank"] },
+    Pair { table: "partnerships", a: "entry_a_id", b: "entry_b_id", ends: Ends::Either, unique: false, note: "notes", texts: &[] },
 ];
+
+/// The columns of a pair table that are neither its identity, its ends, nor text: kinds, chapter ranges, orders,
+/// end reasons, visibility... Read from the schema, so a new column is covered without listing it here.
+fn structured_columns(tx: &Connection, p: &Pair) -> DbResult<Vec<String>> {
+    let mut cols = ids(tx, "SELECT name FROM pragma_table_info(?1) ORDER BY cid", [p.table])?;
+    cols.retain(|c| ![p.a, p.b, "id", "world_id", "created_at", p.note].contains(&c.as_str()) && !p.texts.contains(&c.as_str()));
+    Ok(cols)
+}
 
 fn repoint_pairs(tx: &Connection, p: &Pair, inc: &str, survivor: &str, title: &str) -> DbResult<()> {
     let (t, a, b) = (p.table, p.a, p.b);
@@ -392,7 +401,12 @@ fn repoint_pairs(tx: &Connection, p: &Pair, inc: &str, survivor: &str, title: &s
         .prepare(&format!("SELECT id, {a}, {b}, {directional} FROM {t} WHERE {a}=?1 OR {b}=?1 ORDER BY rowid"))?
         .query_map([inc], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<Result<_, _>>()?;
-    let key: String = p.key.iter().map(|k| format!(" AND d.{k} IS r.{k}")).collect();
+    // Without a unique constraint, only a row identical in every structured column is the same link.
+    let key: String = if p.unique {
+        String::new()
+    } else {
+        structured_columns(tx, p)?.iter().map(|k| format!(" AND d.{k} IS r.{k}")).collect()
+    };
     // Rows of this merge were distinct before it (two marriages, one after the other): they never collapse into
     // each other, only into a row the survivor already had.
     let moving: HashSet<String> = rows.iter().map(|r| r.0.clone()).collect();
@@ -449,14 +463,11 @@ fn text_of(v: &Sql) -> String {
 }
 
 /// Folds the duplicate row `drop` into `keep`. Text columns: a blank one is filled from `drop`, a differing one is
-/// appended to `keep`'s note column. Every other column (chapters, kinds, end reasons) stays as `keep` has it, NULL
-/// included: there a NULL means something ("from the start", "ongoing").
+/// appended to `keep`'s note column. Structured columns (which can only differ in a table whose unique constraint
+/// forces the collapse) stay as `keep` has them, and a differing value is noted the same way, e.g.
+/// `From <title>, kind: adoptive`, so nothing the joining book recorded vanishes.
 fn collapse(tx: &Connection, p: &Pair, drop: &str, keep: &str, title: &str) -> DbResult<()> {
     let t = p.table;
-    let skip: Vec<&str> = [p.a, p.b, "id", "world_id", "created_at", p.note].into_iter().chain(p.key.iter().copied()).collect();
-    let mut cols: Vec<String> = ids(tx, "SELECT name FROM pragma_table_info(?1) ORDER BY cid", [t])?;
-    cols.retain(|c| !skip.contains(&c.as_str()));
-    cols.push(p.note.to_string()); // last, so text appended by the other columns is in place first
     let append = |line: String| -> DbResult<()> {
         tx.execute(
             &format!(
@@ -467,14 +478,18 @@ fn collapse(tx: &Connection, p: &Pair, drop: &str, keep: &str, title: &str) -> D
         )?;
         Ok(())
     };
-    for col in cols {
-        let get = |id: &str| -> DbResult<Sql> { Ok(tx.query_row(&format!("SELECT {col} FROM {t} WHERE id=?1"), [id], |r| r.get(0))?) };
-        let (kept, dropped) = (get(keep)?, get(drop)?);
-        if is_blank(&dropped) || text_of(&kept) == text_of(&dropped) && !is_blank(&kept) {
-            continue;
+    let get = |col: &str, id: &str| -> DbResult<Sql> { Ok(tx.query_row(&format!("SELECT {col} FROM {t} WHERE id=?1"), [id], |r| r.get(0))?) };
+    for col in structured_columns(tx, p)? {
+        let (kept, dropped) = (get(&col, keep)?, get(&col, drop)?);
+        if kept != dropped {
+            append(format!("From {title}, {}: {}", label_of(&col), describe(tx, &col, &dropped)?))?;
         }
-        let text = col == p.note || p.texts.contains(&col.as_str());
-        if !text {
+    }
+    let mut texts: Vec<&str> = p.texts.to_vec();
+    texts.push(p.note); // last, so the lines appended above are in place first
+    for col in texts {
+        let (kept, dropped) = (get(col, keep)?, get(col, drop)?);
+        if is_blank(&dropped) || text_of(&kept) == text_of(&dropped) && !is_blank(&kept) {
             continue;
         }
         if is_blank(&kept) {
@@ -486,6 +501,28 @@ fn collapse(tx: &Connection, p: &Pair, drop: &str, keep: &str, title: &str) -> D
         }
     }
     Ok(())
+}
+
+/// A column name for a note: `end_chapter_id` reads `end chapter`, `child_order` reads `child order`.
+fn label_of(col: &str) -> String {
+    col.strip_suffix("_id").unwrap_or(col).replace('_', " ")
+}
+
+/// A stored value for a note: a chapter by its title (or number), an empty value as `none`.
+fn describe(tx: &Connection, col: &str, v: &Sql) -> DbResult<String> {
+    if is_blank(v) {
+        return Ok("none".into());
+    }
+    if let (true, Sql::Text(id)) = (col.ends_with("chapter_id"), v) {
+        let ch: Option<(String, Option<String>)> =
+            tx.query_row("SELECT title, number_label FROM chapters WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        return Ok(match ch {
+            Some((t, _)) if !t.trim().is_empty() => t.trim().to_string(),
+            Some((_, Some(n))) => format!("Chapter {n}"),
+            _ => "a chapter".into(),
+        });
+    }
+    Ok(text_of(v))
 }
 
 /// A merge can join two family trees that disagree (A is B's parent in one book, B is A's in the other).
