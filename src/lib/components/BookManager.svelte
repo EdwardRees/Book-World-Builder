@@ -22,6 +22,7 @@
     onpickcover,
     onsetcover,
     onclearcover,
+    onjoinseries,
     isWeb = false
   }: {
     items: ShelfItem[];
@@ -44,6 +45,8 @@
     /** Make `assetId` the cover with this alt text (required). */
     onsetcover?: (bookId: string, assetId: string, alt: string) => Promise<void>;
     onclearcover?: (bookId: string) => Promise<void>;
+    /** "Join a series…" for a book alone in its world (standalone, or a named series of one); the page opens the dialog. */
+    onjoinseries?: (bookId: string) => void;
     /** The in-browser build: no safety backup is taken, so the delete confirmation links to the Backup page instead. */
     isWeb?: boolean;
   } = $props();
@@ -62,6 +65,9 @@
     if (standalone.length) out.push({ key: 'standalone', worldId: null, label: 'Standalone books', books: standalone });
     return out;
   });
+
+  /** How many books each world holds: only a book alone in its world can join a series. */
+  const worldSize = $derived(items.reduce((m, it) => m.set(it.worldId, (m.get(it.worldId) ?? 0) + (it.kind === 'series' ? it.books.length : 1)), new Map<string, number>()));
 
   // cover form (one book at a time)
   let coverFor = $state<string | null>(null);
@@ -308,6 +314,7 @@
             <button type="button" data-act="up" disabled={busy || i === 0} onclick={() => move(b, i, list.length, -1)}>Move up<span class="visually-hidden"> {b.title}</span></button>
             <button type="button" data-act="down" disabled={busy || i === list.length - 1} onclick={() => move(b, i, list.length, 1)}>Move down<span class="visually-hidden"> {b.title}</span></button>
             {/if}
+            {#if onjoinseries && worldSize.get(b.world_id) === 1}<button type="button" data-act="join" onclick={() => onjoinseries(b.book_id)}>Join a series…<span class="visually-hidden"> {b.title}</span></button>{/if}
             <button type="button" class="danger" data-act="delete" disabled={busy} onclick={() => askDelete(b)}>Delete<span class="visually-hidden"> {b.title}</span></button>
           </div>
         {/if}

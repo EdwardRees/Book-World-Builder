@@ -1,6 +1,6 @@
 import { data } from '$lib/data';
 import { mergePatch } from '$lib/breakdown';
-import type { BookInfo, BookSummary, ShelfWorld, BookUpdate, BreakdownUpdate, Chapter, ChapterKind, ChapterMeta, ChapterSummary } from '$lib/types';
+import type { BookInfo, BookSummary, ShelfWorld, BookUpdate, JoinChoice, BreakdownUpdate, Chapter, ChapterKind, ChapterMeta, ChapterSummary } from '$lib/types';
 
 /** Shown when a book is switched or deleted while a whole-book Find and Replace is writing. */
 const REPLACE_RUNNING = 'A replace is still running. Try again when it has finished.';
@@ -149,6 +149,23 @@ class Manuscript {
     if (wasActive) await this.#enter(report.active);
     else if (inActiveWorld && !report.impact.world_deleted) this.books = report.books;
     return report;
+  }
+
+  /**
+   * Joins a standalone book into another world (a series, or another standalone book). The book's old world is
+   * deleted, so when it is the active book its info is re-read first (the new `world_id` bumps `worldEpoch`; the
+   * open chapter stays), and only then is the world list reloaded: listing the old world would fail. When the active
+   * book is in the target world, that world gained entries and a book, so world pages reload too. Refreshes the
+   * shelf. Callers flush edits and take the safety backup first; a refused join rejects and changes nothing here.
+   */
+  async joinSeries(bookId: string, targetWorldId: string, choices: JoinChoice[], newSeriesName: string | null = null) {
+    if (this.replacing) throw new Error(REPLACE_RUNNING);
+    const world = await data.joinSeries(bookId, targetWorldId, choices, newSeriesName);
+    if (this.book?.book_id === bookId) this.#setBook(await data.getBook());
+    else if (this.book?.world_id === targetWorldId) this.worldEpoch++;
+    await this.refreshBooks();
+    await this.refreshShelf();
+    return world;
   }
 
   /**

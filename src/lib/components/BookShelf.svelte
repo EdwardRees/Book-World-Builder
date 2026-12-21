@@ -20,6 +20,7 @@
     oncreate,
     onaddtoseries,
     onnameseries,
+    onjoinseries,
     worldHref
   }: {
     items: ShelfItem[];
@@ -33,6 +34,8 @@
     onaddtoseries?: (worldId: string, title: string) => Promise<void>;
     /** Names a world as a series (starting a series with a standalone book, or renaming one). */
     onnameseries?: (worldId: string, name: string) => Promise<void>;
+    /** "Join a series…" for a book alone in its world (standalone, or a named series of one); the page opens the dialog. */
+    onjoinseries?: (bookId: string) => void;
     worldHref: string;
   } = $props();
 
@@ -70,11 +73,14 @@
    * The book menu. Each entry is one line; Plan B/C add "Join a series…" and "Leave series…" here.
    */
   type Action = { id: string; label: string; run: () => void };
-  function bookActions(worldId: string, book: BookSummary, inSeries: boolean): Action[] {
+  function bookActions(worldId: string, book: BookSummary, inSeries: boolean, alone: boolean): Action[] {
     const acts: Action[] = [];
     if (!inSeries && onnameseries) acts.push({ id: 'start-series', label: 'Start new series with this book', run: () => startNaming(worldId, book.book_id, '') });
+    if (alone && onjoinseries) acts.push({ id: 'join-series', label: 'Join a series…', run: () => onjoinseries(book.book_id) });
     return acts;
   }
+  /** How many books each world holds: only a book alone in its world can join a series. */
+  const worldSize = $derived(items.reduce((m, it) => m.set(it.worldId, (m.get(it.worldId) ?? 0) + (it.kind === 'series' ? it.books.length : 1)), new Map<string, number>()));
 
   let menuFor = $state<string | null>(null);
   let naming = $state<{ worldId: string; bookId: string | null; name: string } | null>(null);
@@ -180,7 +186,7 @@
   {@const isActive = b.book_id === activeId}
   {@const cover = covers[b.book_id]}
   {@const colors = spineColors(b.book_id)}
-  {@const acts = bookActions(worldId, b, inSeries)}
+  {@const acts = bookActions(worldId, b, inSeries, worldSize.get(worldId) === 1)}
   <li data-book={b.book_id}>
     <button
       type="button"
