@@ -30,7 +30,11 @@
 - `sibling_links CHECK a<b`: re-normalise pairs after any entry-id re-point.
 - Search: `entries_fts_au` and `chapters_fts_au` do not fire on a `world_id` change, so rebuild `entries_fts` rows (including aliases text) for all moved entries and `chapters_fts.world_id` for the moved book's chapters; `facts_fts` already fires.
 
+- Size budget (user decision): the web wasm must stay within `WASM_GZIP_BUDGET` (1,800,000 gzip bytes, `scripts/web-lib.mjs`); headroom was ~44 KB at the start of this plan. After Task 2 and again after Task 3, rebuild wasm (see WEB.md; `src-tauri/web-tests/build.sh web`, wasm-bindgen CLI may be under `~/.dx/tools`) and run `npm run check:wasm-size`. If over budget: first try `opt-level = "z"` for `[profile.web]` and measure, and if still over **stop and ask the user** — never raise the budget without asking.
+
 ## Review Focus
+
+- (Task 0) Deleting a world removes its image files from `assets/` on desktop and never removes a file still referenced by any `assets` row of any world; a missing file or unreadable dir never fails the delete.
 
 - Both books have a "Mara" and the writer keeps them separate: no constraint error, two Maras, slug suffixed, old links still resolve.
 - Merge when both Maras are in relationships/families with each other's circles: duplicates collapse, no dangling ids, `sibling_links` still ordered.
@@ -48,6 +52,19 @@
 - Modify `commands/mod.rs`, `src-tauri/src/lib.rs` (commands), `src/lib/types.ts`, `src/lib/data/{adapter,make}.ts`.
 - Create `src/lib/joinReview.ts` (+ test) pure helpers; `src/lib/components/JoinSeriesDialog.svelte` (+ test); modify `BookShelf.svelte`, `BookManager.svelte` menus.
 - Docs: `IDEA.md`, `README.md`, `CHANGELOG.md`.
+
+### Task 0: Remove orphaned image files after a world is deleted (desktop)
+
+Carried over from Plan A's final review: deleting a world cascades `assets` rows but leaves the files under the app data `assets/` dir (see `src-tauri/src/commands/assets.rs` ~L107, 201-235, `delete_asset` ~L376-389), and every later backup copies them.
+
+**Files:** Modify `src-tauri/src/commands/assets.rs` (+ tests), `commands/mod.rs`, `src-tauri/src/lib.rs`, `WEB_UNSUPPORTED` list, `src/lib/data/{adapter,make,wasm}.ts`, `src/routes/home/+page.svelte` (call after a delete whose report says the world was deleted) (+ its test), `WEB.md` table.
+
+**Interfaces:** Produces `pub fn purge_orphan_assets(conn: &Connection, assets_dir: &Path) -> DbResult<PurgeReport>` where `PurgeReport { removed: usize, kept: usize }` — removes files in `assets_dir` that no `assets` row (any world) references, ignoring non-asset files and subfolders the app doesn't own, never failing on a missing/unreadable file (counted, not raised); desktop-only `purge_orphan_assets_cmd(db, dir) -> DbResult<PurgeReport>` (in `WEB_UNSUPPORTED`; the `dir` arg already makes it needs-OS); TS `data.purgeOrphanAssets(): Promise<void>` (wasm adapter resolves immediately). Use the same file-naming rules the asset commands use to map a row to its file (read `assets.rs`; do not guess).
+
+- [ ] **Step 1: Write failing tests:** `purge_removes_only_unreferenced_files` (two worlds, delete one world via `delete_book`, purge removes exactly its files, the other world's files remain); `purge_ignores_unknown_files_and_missing_dir`; `purge_never_fails_on_one_unreadable_file`; a home page test: after deleting a standalone book (impact `world_deleted`) the page calls `purgeOrphanAssets` after `deleteBook`, and a rejection from it shows no error that blocks the shelf refresh; a `make.test.ts` mapping test.
+- [ ] **Step 2: Run** `cd src-tauri && cargo test assets::` and `npx vitest run src/routes/home src/lib/data` → FAIL.
+- [ ] **Step 3: Implement** the function, command (declared in `wf_commands!`, `generate_handler!`, `WEB_UNSUPPORTED`; update the needs-OS count test), TS surface and the home call.
+- [ ] **Step 4: Run** the above plus full `cargo test`, `npx vitest run` (only the 6 pre-existing failing files: BoardCanvas, PanZoomCanvas, sceneBreakSize, boards.page, family.page, graph.page), `npm run check` → PASS. **Step 5: Commit** `fix: remove orphaned image files after a world is deleted`.
 
 ### Task 1: Preview
 
