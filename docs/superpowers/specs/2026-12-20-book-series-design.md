@@ -62,7 +62,7 @@ no way to keep books apart.
 - **Start new series with this book.** Decided: a menu action on a standalone book. It names a new series (the
   book's world becomes a series of one) so the writer can then use "Add book to this series" on it. It changes
   only the series name and shelf display, no data moves; a series of one shows its series name with the book under
-  it. Detaching the last-but-one book leaves a standalone book, not a series of one, unless the writer named it.
+  it. Leaving never clears `is_series` on the series left behind.
 - **Leave a series** (`leave_series(book_id)`): allowed when the world has 2+ books. Creates a new world, moves the
   book into it, and *copies* into it every entry the book uses (mentions, POV, location, per-book state,
   timeline/relationship/family rows that reference its chapters or those entries) with the rows that connect
@@ -88,7 +88,9 @@ no way to keep books apart.
 - Match candidates by same type plus name or alias; the writer decides each one; the default is keep separate.
 - Only a standalone book can join a series; a book in another series must leave first.
 - Leaving copies only what the book uses, not the whole series world.
-- "Series" is a UI word for a world with 2+ books; no separate series table.
+- "Series" is a world with 2+ books or one flagged `worlds.is_series`; no separate series table. Combine and
+  "Start new series" set the flag; leaving a series never clears it on the series left behind (a series with one
+  book left stays a named series); the new world made by leaving has the flag 0.
 - Merge keeps the series entry's name, summary, fields, image and group. The incoming entry's body is appended
   under a divider ("From <book title>") and any differing fields/summary are appended there too, so nothing the
   writer wrote is dropped. Per-book states of the incoming entry are kept (they belong to its book).
