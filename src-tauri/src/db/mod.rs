@@ -17,6 +17,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0013_app_themes", include_str!("migrations/0013_app_themes.sql")),
     ("0014_entry_order", include_str!("migrations/0014_entry_order.sql")),
     ("0015_sibling_links", include_str!("migrations/0015_sibling_links.sql")),
+    ("0016_entry_groups", include_str!("migrations/0016_entry_groups.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -515,6 +516,22 @@ pub(crate) mod tests {
         assert_eq!(crate::commands::family::seed_sibling_links(&conn).unwrap(), 0, "running the seed again adds nothing");
         migrate(&conn).unwrap(); // running again changes nothing
         assert_eq!(conn.query_row("SELECT count(*) FROM sibling_links", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+    }
+
+    #[test]
+    fn migration_0016_leaves_existing_entries_ungrouped() {
+        let conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrate_to(&conn, 15).unwrap();
+        conn.execute_batch(
+            "INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w','World','t','t');
+             INSERT INTO entries (id, world_id, type, name, slug, created_at, updated_at) VALUES ('e','w','character','Ann','ann','t','t');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let g: Option<String> = conn.query_row("SELECT group_id FROM entries WHERE id='e'", [], |r| r.get(0)).unwrap();
+        assert_eq!(g, None);
+        assert_eq!(conn.query_row("SELECT count(*) FROM entry_groups", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 
     #[test]

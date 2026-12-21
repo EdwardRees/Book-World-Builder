@@ -47,6 +47,8 @@ pub struct EntrySummary {
     pub parent_id: Option<String>,
     /// Writer-chosen position within its type; None until the writer orders that type.
     pub sort_order: Option<i64>,
+    /// The writer's own group within the type (see `entry_groups`); None when ungrouped.
+    pub group_id: Option<String>,
     /// Number of this entry's aliases that collide with another entry's.
     pub collision_count: i64,
 }
@@ -240,7 +242,7 @@ fn template_columns(conn: &Connection, world_id: &str, r: Option<&str>) -> DbRes
     }
 }
 
-fn check_type(t: &str) -> DbResult<()> {
+pub(super) fn check_type(t: &str) -> DbResult<()> {
     if ENTRY_TYPES.contains(&t) { Ok(()) } else { Err(DbError::Invalid(format!("unknown entry type '{t}'"))) }
 }
 
@@ -394,7 +396,7 @@ fn collisions_for(idx: &HashMap<String, Vec<&AliasRow>>, a: &AliasRow) -> Vec<Al
         .unwrap_or_default()
 }
 
-const SUMMARY_COLS: &str = "id, type, name, slug, subtype, summary, parent_id, sort_order";
+const SUMMARY_COLS: &str = "id, type, name, slug, subtype, summary, parent_id, sort_order, group_id";
 
 fn row_summary(r: &rusqlite::Row) -> rusqlite::Result<EntrySummary> {
     Ok(EntrySummary {
@@ -406,6 +408,7 @@ fn row_summary(r: &rusqlite::Row) -> rusqlite::Result<EntrySummary> {
         summary: r.get(5)?,
         parent_id: r.get(6)?,
         sort_order: r.get(7)?,
+        group_id: r.get(8)?,
         collision_count: 0,
     })
 }
@@ -447,7 +450,7 @@ pub fn get_entry(conn: &Connection, id: &str) -> DbResult<Entry> {
                         COALESCE(template_id, builtin_template) FROM entries WHERE id=?1"
             ),
             [id],
-            |r| Ok((row_summary(r)?, r.get::<_, String>(8)?, r.get::<_, String>(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?)),
+            |r| Ok((row_summary(r)?, r.get::<_, String>(9)?, r.get::<_, String>(10)?, r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?, r.get(15)?)),
         )
         .optional()?
         .ok_or_else(|| DbError::NotFound(format!("entry {id}")))?;
@@ -662,10 +665,11 @@ pub(crate) fn update_entry_impl(conn: &Connection, id: &str, u: EntryUpdate, kee
     };
     tx.execute(
         "UPDATE entries SET name=?1, slug=?2, type=?3, subtype=?4, summary=?5, parent_id=?6, fields=?7, body=?8,
-                notes=?9, profile_asset_id=?10, template_id=?11, builtin_template=?12, body_text=?13, updated_at=?14, sort_order=?16 WHERE id=?15",
+                notes=?9, profile_asset_id=?10, template_id=?11, builtin_template=?12, body_text=?13, updated_at=?14, sort_order=?16,
+                group_id=CASE WHEN ?17 THEN NULL ELSE group_id END WHERE id=?15",
         params![
             name, slug, entry_type, subtype, summary, parent_id, fields.to_string(), body, notes, profile_asset_id,
-            template_id, builtin_template, body_text, now(), id, sort_order
+            template_id, builtin_template, body_text, now(), id, sort_order, entry_type != cur.summary.entry_type
         ],
     )?;
     if renamed {
