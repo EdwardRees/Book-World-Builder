@@ -32,7 +32,7 @@ describe('SideNav', () => {
     expect(list.getAttribute('aria-orientation')).toBe('vertical');
     expect(tabs().map((t) => t.textContent!.trim())).toEqual(NAV.map((a) => a.label));
     expect(tabs().filter((t) => t.getAttribute('aria-selected') === 'true').map((t) => t.textContent!.trim())).toEqual(['World']);
-    expect(tabs().map((t) => t.tabIndex)).toEqual([-1, 0, -1, -1, -1]);
+    expect(tabs().map((t) => t.tabIndex)).toEqual([-1, -1, 0, -1, -1]);
   });
   it('lists the viewed area pages in a nav landmark and marks the current page', () => {
     render();
@@ -44,13 +44,13 @@ describe('SideNav', () => {
   });
   it('Up and Down switch area (wrapping) and the list follows', async () => {
     render();
-    tabs()[1].focus();
-    key(tabs()[1], 'ArrowDown');
+    tabs()[2].focus();
+    key(tabs()[2], 'ArrowDown');
     await tick();
-    expect(document.activeElement).toBe(tabs()[2]);
-    expect(document.querySelector('nav')!.getAttribute('aria-label')).toBe('Book pages');
+    expect(document.activeElement).toBe(tabs()[3]);
+    expect(document.querySelector('nav')!.getAttribute('aria-label')).toBe('Publish pages');
     expect(links().some((a) => a.getAttribute('aria-current') === 'page')).toBe(false);
-    key(tabs()[2], 'End');
+    key(tabs()[3], 'End');
     await tick();
     key(tabs()[4], 'ArrowDown');
     await tick();
@@ -61,22 +61,22 @@ describe('SideNav', () => {
   });
   it('Right and Enter move into the list (current page first); Left and Esc return', async () => {
     render();
-    tabs()[1].focus();
-    key(tabs()[1], 'ArrowRight');
+    tabs()[2].focus();
+    key(tabs()[2], 'ArrowRight');
     await tick();
     expect(document.activeElement).toBe(links().find((a) => a.getAttribute('href') === '/timeline'));
     key(document.activeElement!, 'ArrowLeft');
-    expect(document.activeElement).toBe(tabs()[1]);
-    key(tabs()[1], 'Enter');
+    expect(document.activeElement).toBe(tabs()[2]);
+    key(tabs()[2], 'Enter');
     await tick();
     expect(document.activeElement).toBe(links().find((a) => a.getAttribute('href') === '/timeline'));
     key(document.activeElement!, 'Escape');
-    expect(document.activeElement).toBe(tabs()[1]);
+    expect(document.activeElement).toBe(tabs()[2]);
   });
   it('Up and Down move within the list without leaving it', async () => {
     render({ activeHref: '/world' });
-    tabs()[1].focus();
-    key(tabs()[1], 'ArrowRight');
+    tabs()[2].focus();
+    key(tabs()[2], 'ArrowRight');
     await tick();
     expect(document.activeElement).toBe(links()[0]);
     key(links()[0], 'ArrowDown');
@@ -110,7 +110,7 @@ describe('SideNav', () => {
     key(tabs()[0], 'ArrowRight');
     expect(onopenchange).toHaveBeenCalledWith(true);
     onopenchange.mockClear();
-    tabs()[2].click();
+    tabs()[0].click();
     flushSync();
     expect(onopenchange).toHaveBeenCalledWith(true);
     expect(document.querySelector('nav')!.getAttribute('aria-label')).toBe('Book pages');
@@ -118,14 +118,14 @@ describe('SideNav', () => {
   it('narrow: Esc closes the sheet from the list and from the tab strip; links report navigation', async () => {
     const { onopenchange, onnavigate } = render({ narrow: true, activeHref: '/world' });
     expect(document.querySelector('.scrim')).not.toBeNull();
-    tabs()[1].focus();
-    key(tabs()[1], 'Escape');
+    tabs()[2].focus();
+    key(tabs()[2], 'Escape');
     expect(onopenchange).toHaveBeenLastCalledWith(false);
-    key(tabs()[1], 'ArrowRight');
+    key(tabs()[2], 'ArrowRight');
     await tick();
     key(document.activeElement!, 'Escape');
     expect(onopenchange).toHaveBeenCalledTimes(2);
-    expect(document.activeElement).toBe(tabs()[1]);
+    expect(document.activeElement).toBe(tabs()[2]);
     links()[1].addEventListener('click', (e) => e.preventDefault());
     links()[1].click();
     expect(onnavigate).toHaveBeenCalledWith('/wiki');
@@ -133,33 +133,33 @@ describe('SideNav', () => {
   it('clicking the tab of another area asks the host to open its last page; the current area does not', () => {
     const onopenarea = vi.fn();
     render({ onopenarea });
-    tabs()[2].click();
+    tabs()[0].click();
     expect(onopenarea).toHaveBeenCalledWith('book');
     onopenarea.mockClear();
-    tabs()[1].click(); // the current area (World)
+    tabs()[2].click(); // the current area (World)
     expect(onopenarea).not.toHaveBeenCalled();
   });
   it('arrow keys only browse areas; they never open a page', async () => {
     const onopenarea = vi.fn();
     render({ onopenarea });
-    tabs()[1].focus();
-    key(tabs()[1], 'ArrowDown');
+    tabs()[2].focus();
+    key(tabs()[2], 'ArrowDown');
     await tick();
     expect(onopenarea).not.toHaveBeenCalled();
   });
   it('entering another area by keyboard lands on its remembered page', async () => {
-    render({ lastPages: { book: '/glossary' } });
-    tabs()[1].focus();
-    key(tabs()[1], 'ArrowDown');
+    render({ lastPages: { publish: '/export/wiki' } });
+    tabs()[2].focus();
+    key(tabs()[2], 'ArrowDown');
     await tick();
-    key(tabs()[2], 'ArrowRight');
+    key(tabs()[3], 'ArrowRight');
     await tick();
-    expect(document.activeElement).toBe(links().find((a) => a.getAttribute('href') === '/glossary'));
+    expect(document.activeElement).toBe(links().find((a) => a.getAttribute('href') === '/export/wiki'));
   });
   it('falls back to the first page when the remembered one is not in the area', async () => {
-    render({ lastPages: { book: '/timeline' } });
-    tabs()[1].focus();
-    key(tabs()[1], 'ArrowDown');
+    render({ lastPages: { publish: '/timeline' } });
+    tabs()[2].focus();
+    key(tabs()[2], 'ArrowDown');
     await tick();
     key(tabs()[2], 'ArrowRight');
     await tick();
@@ -167,8 +167,8 @@ describe('SideNav', () => {
   });
   it('wide: Esc in the list returns to the tab without closing it', async () => {
     const { onopenchange } = render({ activeHref: '/world' });
-    tabs()[1].focus();
-    key(tabs()[1], 'ArrowRight');
+    tabs()[2].focus();
+    key(tabs()[2], 'ArrowRight');
     await tick();
     key(document.activeElement!, 'Escape');
     expect(onopenchange).not.toHaveBeenCalled();

@@ -19,6 +19,16 @@ export type NavArea = {
 
 export const NAV: NavArea[] = [
   {
+    id: 'book', label: 'Book', description: 'Reference and health of this book',
+    pages: [
+      { href: '/home', label: 'Home', description: 'Your books' },
+      { href: '/bible', label: 'Bible', description: 'Series rules and notes' },
+      { href: '/glossary', label: 'Glossary', description: 'Terms and spellings' },
+      { href: '/progress', label: 'Progress', description: 'Goals and word counts' },
+      { href: '/audit', label: 'Audit', description: 'Problems to review' }
+    ]
+  },
+  {
     id: 'write', label: 'Write', description: 'Draft and revise chapters',
     pages: [
       { href: '/write', label: 'Write', description: 'Chapters and editor' },
@@ -38,16 +48,6 @@ export const NAV: NavArea[] = [
       { href: '/timeline', label: 'Timeline', description: 'Events and calendars' },
       { href: '/boards', label: 'Boards', description: 'Plot and mood boards' },
       { href: '/lens', label: 'Story lens', description: 'Who knows what' }
-    ]
-  },
-  {
-    id: 'book', label: 'Book', description: 'Reference and health of this book',
-    pages: [
-      { href: '/home', label: 'Home', description: 'Your books' },
-      { href: '/bible', label: 'Bible', description: 'Series rules and notes' },
-      { href: '/glossary', label: 'Glossary', description: 'Terms and spellings' },
-      { href: '/progress', label: 'Progress', description: 'Goals and word counts' },
-      { href: '/audit', label: 'Audit', description: 'Problems to review' }
     ]
   },
   {

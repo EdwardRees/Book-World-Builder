@@ -2,7 +2,7 @@ import type { OpenTarget, SaveTarget } from '../files';
 import type {
   BreakdownUpdate,
   AliasKind, AliasUpdate, AmbiguousReviewItem, Appearance, ChapterAmbiguous, ChapterEntryMention,
-  Entry, EntrySummary, EntryType, EntryUpdate, WorldAlias,
+  Entry, EntryGroup, EntryLayout, EntrySummary, EntryType, EntryUpdate, LayoutSlot, WorldAlias,
   TemplateRecord, TemplateInput, TemplateUpdate, EntryLinkRow, Backlink, BrokenLink, SlugResolution, Tag, IndexEntry, IndexSort,
   SearchScope, SearchResults, ManuscriptFind,
   GlossaryInput, GlossaryTerm, GlossaryUpdate, SpellCheckResult,
@@ -88,6 +88,13 @@ export interface DataAdapter {
   listEntries(worldId: string, type?: EntryType | null): Promise<EntrySummary[]>;
   reorderEntries(worldId: string, type: EntryType, orderedIds: string[]): Promise<EntrySummary[]>;
   clearEntryOrder(worldId: string, type: EntryType): Promise<EntrySummary[]>;
+  listEntryGroups(worldId: string): Promise<EntryGroup[]>;
+  createEntryGroup(worldId: string, type: EntryType, name: string): Promise<EntryGroup>;
+  renameEntryGroup(id: string, name: string): Promise<EntryGroup>;
+  deleteEntryGroup(id: string): Promise<void>;
+  setEntryGroupCollapsed(id: string, collapsed: boolean): Promise<EntryGroup>;
+  /** Stores a type's whole arrangement (group order, members, ungrouped) atomically; see `save_entry_layout`. */
+  saveEntryLayout(worldId: string, type: EntryType, slots: LayoutSlot[]): Promise<EntryLayout>;
   updateEntry(id: string, update: EntryUpdate): Promise<Entry>;
   deleteEntry(id: string): Promise<void>;
   /** Alias operations return the refreshed entry (including collision info). */
