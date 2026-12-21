@@ -157,14 +157,22 @@ class Manuscript {
    * open chapter stays), and only then is the world list reloaded: listing the old world would fail. When the active
    * book is in the target world, that world gained entries and a book, so world pages reload too. Refreshes the
    * shelf. Callers flush edits and take the safety backup first; a refused join rejects and changes nothing here.
+   * Once the join has committed this never rejects: a failed re-read falls back to the world the join returned (its
+   * id and books), and the shelf catches up on its next refresh, so a committed join never looks failed.
    */
   async joinSeries(bookId: string, targetWorldId: string, choices: JoinChoice[], newSeriesName: string | null = null) {
     if (this.replacing) throw new Error(REPLACE_RUNNING);
     const world = await data.joinSeries(bookId, targetWorldId, choices, newSeriesName);
-    if (this.book?.book_id === bookId) this.#setBook(await data.getBook());
-    else if (this.book?.world_id === targetWorldId) this.worldEpoch++;
-    await this.refreshBooks();
-    await this.refreshShelf();
+    if (this.book?.book_id === bookId) {
+      const before = this.book;
+      this.#setBook(await data.getBook().catch(() => ({ ...before, world_id: world.world_id })));
+    } else if (this.book?.world_id === targetWorldId) this.worldEpoch++;
+    try {
+      await this.refreshBooks();
+    } catch {
+      if (this.book?.world_id === world.world_id) this.books = world.books;
+    }
+    await this.#refreshShelfQuietly();
     return world;
   }
 

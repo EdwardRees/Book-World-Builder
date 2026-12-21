@@ -10,6 +10,7 @@
   import { plural } from '$lib/books';
   import { defaultChoices, setMerge, type JoinTarget } from '$lib/joinReview';
   import type { JoinChoice, JoinPreview } from '$lib/types';
+  import BackupNote from './BackupNote.svelte';
 
   let {
     bookTitle,
@@ -176,11 +177,7 @@
           {plural(preview.moving_entries, 'entry', 'entries')} of its world move in{#if merging > 0}; {plural(merging, 'entry', 'entries')} merge into ones already there{/if}.
         </p>
         {#if seriesOfOneName}<p class="warn">The series name '{seriesOfOneName}' will be removed.</p>{/if}
-        {#if isWeb}
-          <p>In the browser no backup is taken, so make one first if you might want it back. <a href="/backup">Download a backup first</a></p>
-        {:else}
-          <p>A safety backup is taken first.</p>
-        {/if}
+        <BackupNote {isWeb} />
         <div class="btns">
           <button type="button" class="btn" disabled={busy} onclick={oncancel}>Cancel</button>
           <button type="button" class="btn" disabled={busy} onclick={() => go(preview!.matches.length ? 'review' : 'pick')}>Back</button>
@@ -195,7 +192,7 @@
   .scrim { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / 40%); display: grid; place-items: center; padding: 1rem; }
   .dlg { background: var(--surface); color: var(--fg); border: 1px solid var(--divider); border-radius: calc(var(--radius) * 2); padding: 1rem; max-width: 30rem; width: 100%; max-height: 90vh; overflow: auto; box-shadow: 0 8px 32px rgb(0 0 0 / 35%); }
   h3 { margin: 0 0 0.5rem; font-size: 1rem; }
-  p { margin: 0 0 0.75rem; }
+  .dlg :global(p) { margin: 0 0 0.75rem; }
   fieldset { border: 1px solid var(--divider); border-radius: var(--radius); margin: 0 0 0.75rem; padding: 0.4rem 0.75rem 0.5rem; }
   legend { font-weight: 600; padding: 0 0.25rem; }
   .opt { display: block; margin: 0.25rem 0; }
