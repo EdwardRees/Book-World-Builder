@@ -1,6 +1,6 @@
 import { data } from '$lib/data';
 import { mergePatch } from '$lib/breakdown';
-import type { BookInfo, BookSummary, BookUpdate, BreakdownUpdate, Chapter, ChapterKind, ChapterMeta, ChapterSummary } from '$lib/types';
+import type { BookInfo, BookSummary, ShelfWorld, BookUpdate, BreakdownUpdate, Chapter, ChapterKind, ChapterMeta, ChapterSummary } from '$lib/types';
 
 /** Shown when a book is switched or deleted while a whole-book Find and Replace is writing. */
 const REPLACE_RUNNING = 'A replace is still running. Try again when it has finished.';
@@ -12,6 +12,10 @@ class Manuscript {
   book = $state<BookInfo | null>(null);
   /** Every book in the world, in story order (for the switcher and the world home). */
   books = $state<BookSummary[]>([]);
+  /** Every world with its books (series and standalone books), for the shelf. Loaded by `refreshShelf`. */
+  shelf = $state<ShelfWorld[]>([]);
+  /** Bumped when the active book changes to one in a different world, so world-scoped screens reload. */
+  worldEpoch = $state(0);
   chapters = $state<ChapterSummary[]>([]);
   current = $state<Chapter | null>(null);
   /** Bumped whenever `current` is replaced wholesale, so the editor remounts. */
@@ -52,10 +56,17 @@ class Manuscript {
     }
     const first = await data.getChapter(chapters[0].id);
     // book and chapters change together, so nothing sees a new book with the old outline
-    this.book = info;
+    this.#setBook(info);
     this.chapters = chapters;
     await this.#show(first);
     await this.refreshBooks();
+  }
+
+  /** Sets the active book, bumping `worldEpoch` when it lives in another world than the previous one. */
+  #setBook(info: BookInfo) {
+    const before = this.book?.world_id;
+    this.book = info;
+    if (before !== undefined && before !== info.world_id) this.worldEpoch++;
   }
 
   async #show(ch: Chapter) {
@@ -84,6 +95,18 @@ class Manuscript {
     } catch (e) {
       this.error = String(e);
     }
+  }
+
+  /** Reloads every world and its books for the shelf. */
+  async refreshShelf() {
+    this.shelf = await data.listShelf();
+  }
+
+  /** Creates a book in a new world of its own (not part of any series) and refreshes the shelf. */
+  async createStandalone(title: string, subtitle: string | null = null, author: string | null = null): Promise<BookInfo> {
+    const b = await data.createStandaloneBook(title, subtitle, author);
+    await this.refreshShelf();
+    return b;
   }
 
   async createBook(title: string, subtitle: string | null, author: string | null): Promise<BookInfo | null> {
@@ -133,7 +156,7 @@ class Manuscript {
     if (this.book && ch.book_id && ch.book_id !== this.book.book_id) {
       const info = await data.setActiveBook(ch.book_id);
       const chapters = await data.listChapters(ch.book_id);
-      this.book = info;
+      this.#setBook(info);
       this.chapters = chapters;
       await this.refreshBooks();
     }

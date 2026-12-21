@@ -59,7 +59,9 @@
 
   async function loadAll(id: string) {
     try {
-      [facts, entries, chapters] = await Promise.all([data.listFacts(id), data.listEntries(id), data.listWorldChapters(id)]);
+      const lists = await Promise.all([data.listFacts(id), data.listEntries(id), data.listWorldChapters(id)]);
+      if (worldId !== id) return; // another world was opened meanwhile
+      [facts, entries, chapters] = lists;
       error = null;
       if (!loaded) {
         const p = untrack(() => page.url.searchParams);
@@ -79,7 +81,17 @@
   onMount(async () => {
     try { await manuscript.flush(); } catch {}
   });
-  $effect(() => { if (worldId) void loadAll(worldId); });
+  // Another world: the open fact form and the as-of chapter belong to the old one.
+  let lensWorld: string | null = null;
+  $effect(() => {
+    const w = worldId;
+    if (!w) return;
+    untrack(() => {
+      if (lensWorld && lensWorld !== w) { factForm = null; asOf = ''; }
+      lensWorld = w;
+      void loadAll(w);
+    });
+  });
 
   async function loadLens() {
     lensError = null;
