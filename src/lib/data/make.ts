@@ -43,6 +43,9 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     listShelf: () => invoke('list_shelf_cmd'),
     createStandaloneBook: (title, subtitle = null, author = null) => invoke('create_standalone_book_cmd', { title, subtitle, author }),
     nameSeries: (worldId, name) => invoke('name_series_cmd', { worldId, name }),
+    previewJoin: (bookId, targetWorldId) => invoke('preview_join_cmd', { bookId, targetWorldId }),
+    joinSeries: (bookId, targetWorldId, choices, newSeriesName = null) =>
+      invoke('join_series_cmd', { bookId, targetWorldId, choices, newSeriesName }),
     safetyBackup: () => invoke('safety_backup_cmd'),
     purgeOrphanAssets: async () => {
       await invoke('purge_orphan_assets_cmd');

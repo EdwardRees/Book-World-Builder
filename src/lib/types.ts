@@ -30,6 +30,12 @@ export interface DeleteImpact {
 }
 /** One world on the shelf: a standalone book or a series, books in story order. */
 export interface ShelfWorld { world_id: string; name: string; is_series: boolean; books: BookSummary[] }
+/** An entry in the joining book that looks like one already in the series. */
+export interface MatchCandidate { incoming_id: string; incoming_name: string; entry_type: string; series_id: string; series_name: string }
+/** What joining would do, worked out without changing anything. */
+export interface JoinPreview { book_id: string; target_world_id: string; target_is_standalone: boolean; matches: MatchCandidate[]; moving_entries: number }
+/** The writer's decision for one matched entry: `merge_into: null` keeps it separate. */
+export interface JoinChoice { incoming_id: string; merge_into: string | null }
 export interface DeleteBookReport { impact: DeleteImpact; books: BookSummary[]; active: BookInfo }
 
 export interface ChapterSummary {
