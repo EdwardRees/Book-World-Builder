@@ -142,16 +142,16 @@
       if (el) { el.focus(); return; }
     }
   }
-  /** Saves pending edits, takes the safety backup (so it holds them), then joins; a rejection at any step is shown by
-   *  the dialog and nothing is joined. The book stays active; the store follows it into its new world. */
+  /** Saves pending edits, checks the join with a dry run (so a refusal leaves no backup behind), takes the safety
+   *  backup (so it holds the edits), then joins; a rejection at any step is shown by the dialog and nothing is joined.
+   *  The book stays active; the store follows it into its new world. */
   async function join(targetWorldId: string, choices: JoinChoice[], newSeriesName: string | null) {
     const j = joining;
     if (!j) return;
     const title = findBook(j.bookId)?.title ?? '';
-    const other = targets.find((t) => t.worldId === targetWorldId)?.standalone
-      ? manuscript.shelf.find((w) => w.world_id === targetWorldId)?.books[0]?.title
-      : undefined;
+    const other = targets.find((t) => t.worldId === targetWorldId)?.title;
     await manuscript.flush();
+    await data.checkJoin(j.bookId, targetWorldId, choices, newSeriesName);
     const backup = await data.safetyBackup();
     const world = await manuscript.joinSeries(j.bookId, targetWorldId, choices, newSeriesName);
     const series = seriesDisplayName(world.name);

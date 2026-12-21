@@ -52,7 +52,7 @@ describe('joinTargets', () => {
       { worldId: 'w1', label: 'The Saga', standalone: false },
       { worldId: 'w3', label: 'Untitled series', standalone: false },
       { worldId: 'w4', label: 'Solo Saga', standalone: false },
-      { worldId: 'w5', label: 'Combine with Other Book', standalone: true }
+      { worldId: 'w5', label: 'Combine with Other Book', standalone: true, title: 'Other Book' }
     ]);
   });
   it('a book in a named series of one can join any other world', () => {

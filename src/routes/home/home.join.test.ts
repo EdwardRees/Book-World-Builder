@@ -48,6 +48,7 @@ const api = vi.hoisted(() => ({
   saveChapterContent: vi.fn(),
   updateChapterBreakdown: vi.fn(),
   previewJoin: vi.fn(),
+  checkJoin: vi.fn(),
   joinSeries: vi.fn()
 }));
 const goto = vi.hoisted(() => vi.fn(async () => {}));
@@ -112,6 +113,7 @@ function wire() {
     const t = db.worlds.find((w) => w.id === target)!;
     return { book_id: bookId, target_world_id: target, target_is_standalone: !t.flag && t.books.length === 1, matches: db.matches, moving_entries: 3 };
   });
+  api.checkJoin.mockResolvedValue(undefined);
   api.joinSeries.mockImplementation(async (bookId: string, target: string, _choices: unknown, name: string | null) => {
     const from = worldOf(bookId);
     const t = db.worlds.find((w) => w.id === target)!;
@@ -234,6 +236,8 @@ describe('the join dialog', () => {
     expect(button(dialog()!, 'Next').disabled).toBe(false);
     submit();
     await settle();
+    expect(dialog()!.textContent).toContain('“Lone” and “Other Book” become the series “Twin Tales”, sharing one world.');
+    expect(document.activeElement!.textContent).toContain('become the series');
     button(dialog()!, 'Join').click();
     await settle();
     expect(api.joinSeries).toHaveBeenCalledWith('lone', 'w3', [], 'Twin Tales');
@@ -256,7 +260,9 @@ describe('the join dialog', () => {
     expect(groups[0].querySelector('legend')!.textContent).toContain('Ann 1');
     expect(groups[0].querySelector('legend')!.textContent).toContain('character');
     const opts = [...groups[0].querySelectorAll<HTMLInputElement>('input[type=radio]')];
-    expect(opts.map((r) => r.parentElement!.textContent!.trim())).toEqual(['Keep separate', 'Merge into Anne 1']);
+    expect(opts.map((r) => r.parentElement!.textContent!.trim())).toEqual(['Keep separate', 'Merge into Anne 1 (character)']);
+    expect(dialog()!.textContent).toContain('Entries kept separate share a name; mentions of that name count for both.');
+    expect(document.activeElement!.textContent).toContain('look like ones already in The Saga');
     expect(opts.map((r) => r.checked)).toEqual([true, false]);
   });
 
@@ -280,9 +286,12 @@ describe('the join dialog', () => {
     button(dialog()!, 'Join').click();
     await settle();
     expect(api.joinSeries).toHaveBeenCalledWith('lone', 'w1', [{ incoming_id: 'in1', merge_into: null }, { incoming_id: 'in2', merge_into: 'se2' }], null);
+    expect(api.checkJoin).toHaveBeenCalledWith('lone', 'w1', [{ incoming_id: 'in1', merge_into: null }, { incoming_id: 'in2', merge_into: 'se2' }], null);
     const save = api.saveChapterContent.mock.invocationCallOrder[0];
+    const check = api.checkJoin.mock.invocationCallOrder[0];
     const backup = api.safetyBackup.mock.invocationCallOrder[0];
-    expect(save).toBeLessThan(backup);
+    expect(save).toBeLessThan(check);
+    expect(check).toBeLessThan(backup);
     expect(backup).toBeLessThan(api.joinSeries.mock.invocationCallOrder[0]);
     expect(dialog()).toBeNull();
     expect(manuscript.book?.book_id).toBe('lone');
@@ -357,7 +366,7 @@ describe('the join dialog', () => {
     flushSync();
     submit();
     await settle();
-    expect(dialog()!.textContent).toContain("The series name 'Solo Saga' will be removed.");
+    expect(dialog()!.textContent).toContain('The series name “Solo Saga” will be removed.');
   });
 
   it('on the web shows the backup note with a link to the Backup page', async () => {
@@ -388,5 +397,85 @@ describe('the join dialog', () => {
     expect(dialog()).toBeNull();
     expect(api.joinSeries).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(trigger);
+  });
+});
+
+describe('the join dialog checks before the backup', () => {
+  it('a refusal from the dry run is shown; no backup is taken, nothing is joined, focus stays in the dialog', async () => {
+    api.checkJoin.mockRejectedValueOnce('Two sets of notes for one book.');
+    await show();
+    await openJoin();
+    inDialog('The Saga').click();
+    flushSync();
+    submit();
+    await settle();
+    button(dialog()!, 'Join').click();
+    await settle();
+    expect(api.checkJoin).toHaveBeenCalledWith('lone', 'w1', [], null);
+    expect(api.safetyBackup).not.toHaveBeenCalled();
+    expect(api.joinSeries).not.toHaveBeenCalled();
+    const d = dialog()!;
+    expect(d.querySelector('[role=alert]')!.textContent).toContain('Two sets of notes for one book.');
+    expect(d.querySelectorAll('[role=alert], [aria-live]')).toHaveLength(1);
+    expect(d.contains(document.activeElement)).toBe(true);
+    key('Escape');
+    await settle();
+    expect(dialog()).toBeNull();
+  });
+
+  it('keeps focus in the dialog while joining (the buttons are disabled)', async () => {
+    let release!: () => void;
+    api.checkJoin.mockImplementationOnce(() => new Promise<void>((r) => (release = r)));
+    await show();
+    await openJoin();
+    inDialog('The Saga').click();
+    flushSync();
+    submit();
+    await settle();
+    button(dialog()!, 'Join').click();
+    await settle();
+    expect(button(dialog()!, 'Join').disabled).toBe(true);
+    expect(dialog()!.contains(document.activeElement)).toBe(true);
+    release();
+    await settle();
+  });
+
+  it('Tab stays inside from the step summary: Shift+Tab goes to the last button', async () => {
+    await show();
+    await openJoin();
+    inDialog('The Saga').click();
+    flushSync();
+    submit();
+    await settle();
+    expect(document.activeElement!.tagName).toBe('P');
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(button(dialog()!, 'Join'));
+  });
+
+  it('going Back and on with the same target keeps the merge choices; another target starts afresh', async () => {
+    db.matches = [characterMatch(1)];
+    db.worlds.push({ id: 'w3', name: 'Other', flag: false, books: [sum('other', 'w3', 1, 'Other Book')], entries: 0 });
+    await show();
+    await openJoin();
+    inDialog('The Saga').click();
+    flushSync();
+    submit();
+    await settle();
+    inDialog('Merge into Anne 1 (character)').click();
+    flushSync();
+    button(dialog()!, 'Back').click();
+    await settle();
+    submit();
+    await settle();
+    expect(inDialog('Merge into Anne 1 (character)').checked).toBe(true);
+    button(dialog()!, 'Back').click();
+    await settle();
+    inDialog('Combine with Other Book').click();
+    flushSync();
+    type(dialog()!.querySelector<HTMLInputElement>('#join-series-name')!, 'Twins');
+    submit();
+    await settle();
+    expect(inDialog('Keep separate').checked).toBe(true);
+    expect(dialog()!.textContent).toContain('look like ones already in “Other Book”');
   });
 });

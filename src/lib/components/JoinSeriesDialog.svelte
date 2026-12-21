@@ -3,8 +3,8 @@
    * "Join a series…": brings a standalone book (and its world) into a series, or combines it with another standalone
    * book as a new series. Three steps: pick where it goes (a new series needs a name), review entries that look like
    * ones already there (each kept separate unless the writer chooses to merge it), then confirm. Errors from the
-   * preview or the join show here and the dialog stays open; nothing changes. Focus moves in on open, Tab stays
-   * inside, Escape cancels. Props and callbacks only: the page takes the backup and joins, then closes it.
+   * preview or the join show here and the dialog stays open; nothing changes. Focus moves in on open (and to each
+   * step's summary, and to the dialog while busy or after an error), Tab stays inside, Escape cancels. Props and callbacks only: the page takes the backup and joins, then closes it.
    */
   import { onMount, tick } from 'svelte';
   import { plural } from '$lib/books';
@@ -57,9 +57,21 @@
       return group.some((r) => r.checked) ? el.checked : group[0] === el;
     });
   }
+  /** Focuses the step's lead paragraph (so its summary is read), or else the first control. */
   async function focusStep() {
     await tick();
-    focusables()[0]?.focus();
+    (box?.querySelector<HTMLElement>('[data-lead]') ?? focusables()[0])?.focus();
+  }
+  /** Shows why a step failed. Focus stays on the dialog (moved there while busy, as the buttons are disabled). */
+  function fail(err: unknown) {
+    error = String(err);
+    box?.focus();
+  }
+  /** Starts a step's work: the buttons are disabled meanwhile, so focus moves to the dialog rather than the page. */
+  function start() {
+    error = null;
+    busy = true;
+    box?.focus();
   }
   onMount(() => { void focusStep(); });
 
@@ -74,7 +86,8 @@
     const f = focusables();
     if (!f.length) return;
     const first = f[0], last = f[f.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    // from the first control, or from the dialog or a step's lead paragraph (not in the list), Shift+Tab wraps
+    if (e.shiftKey && f.indexOf(document.activeElement as HTMLElement) <= 0) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 
@@ -86,13 +99,14 @@
   async function toReview(e: SubmitEvent) {
     e.preventDefault();
     if (!target || !canNext || busy) return;
-    error = null;
-    busy = true;
+    // the same target again (after Back) keeps the merge choices already made
+    const same = preview?.target_world_id === target.worldId;
+    start();
     try {
       preview = await onpreview(target.worldId);
-      choices = defaultChoices(preview);
+      if (!same) choices = defaultChoices(preview);
     } catch (err) {
-      error = String(err);
+      fail(err);
       return;
     } finally {
       busy = false;
@@ -106,12 +120,11 @@
   async function join(e: SubmitEvent) {
     e.preventDefault();
     if (!target || busy) return;
-    error = null;
-    busy = true;
+    start();
     try {
       await onconfirm(target.worldId, choices, target.standalone ? name.trim() : null);
     } catch (err) {
-      error = String(err);
+      fail(err);
     } finally {
       busy = false;
     }
@@ -121,7 +134,7 @@
 <div class="scrim">
   <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="join-t" bind:this={box} {onkeydown} tabindex="-1">
     <h3 id="join-t">Join “{bookTitle}” to a series</h3>
-    <div aria-live="assertive">{#if error}<p class="err" role="alert">{error}</p>{/if}</div>
+    <div role="alert">{#if error}<p class="err">{error}</p>{/if}</div>
 
     {#if step === 'pick'}
       {#if targets.length === 0}
@@ -148,7 +161,8 @@
       {/if}
     {:else if step === 'review' && preview}
       <form onsubmit={toConfirm}>
-        <p>These entries in “{bookTitle}” look like ones already in {target?.standalone ? 'the other book' : target?.label}. Each stays separate unless you choose to merge it.</p>
+        <p data-lead tabindex="-1">These entries in “{bookTitle}” look like ones already in {target?.standalone ? `“${target.title}”` : target?.label}. Each stays separate unless you choose to merge it.</p>
+        <p class="muted">Entries kept separate share a name; mentions of that name count for both.</p>
         <div class="matches">
           {#each preview.matches as m, i (`${m.incoming_id}-${m.series_id}-${i}`)}
             <fieldset data-match={m.incoming_id}>
@@ -156,7 +170,7 @@
               <label class="opt"><input type="radio" name={`merge-${i}`} checked={mergeOf(m.incoming_id) === null}
                 onchange={() => (choices = setMerge(choices, m.incoming_id, null))} /> Keep separate</label>
               <label class="opt"><input type="radio" name={`merge-${i}`} checked={mergeOf(m.incoming_id) === m.series_id}
-                onchange={() => (choices = setMerge(choices, m.incoming_id, m.series_id))} /> Merge into {m.series_name}</label>
+                onchange={() => (choices = setMerge(choices, m.incoming_id, m.series_id))} /> Merge into {m.series_name} ({m.entry_type})</label>
             </fieldset>
           {/each}
         </div>
@@ -169,14 +183,14 @@
     {:else if step === 'confirm' && preview && target}
       <form onsubmit={join}>
         {#if target.standalone}
-          <p>“{bookTitle}” and the other book become the series “{name.trim()}”, sharing one world.</p>
+          <p data-lead tabindex="-1">“{bookTitle}” and “{target.title}” become the series “{name.trim()}”, sharing one world.</p>
         {:else}
-          <p>“{bookTitle}” joins the series “{target.label}”.</p>
+          <p data-lead tabindex="-1">“{bookTitle}” joins the series “{target.label}”.</p>
         {/if}
         <p>
           {plural(preview.moving_entries, 'entry', 'entries')} of its world move in{#if merging > 0}; {plural(merging, 'entry', 'entries')} merge into ones already there{/if}.
         </p>
-        {#if seriesOfOneName}<p class="warn">The series name '{seriesOfOneName}' will be removed.</p>{/if}
+        {#if seriesOfOneName}<p class="warn">The series name “{seriesOfOneName}” will be removed.</p>{/if}
         <BackupNote {isWeb} />
         <div class="btns">
           <button type="button" class="btn" disabled={busy} onclick={oncancel}>Cancel</button>
