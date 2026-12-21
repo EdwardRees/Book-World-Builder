@@ -30,7 +30,7 @@ use boards::{BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink,
 use books::{BookSummary, BookUpdate, DeleteBookReport, DeleteImpact};
 use chapters::*;
 use entries::*;
-use entry_groups::EntryGroup;
+use entry_groups::{EntryGroup, EntryLayout, EntryLayoutSlot};
 use family::{
     CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership,
     PartnershipInput, PartnershipUpdate, SiblingLink, SiblingLinkInput, SiblingLinkUpdate, EntrySiblingLink, SiblingSuggestion,
@@ -247,6 +247,10 @@ pub fn delete_entry_group_cmd(db: State<Db>, id: String) -> DbResult<()> {
 
 pub fn set_entry_group_collapsed_cmd(db: State<Db>, id: String, collapsed: bool) -> DbResult<EntryGroup> {
     db.with(|c| entry_groups::set_entry_group_collapsed(c, &id, collapsed))
+}
+
+pub fn save_entry_layout_cmd(db: State<Db>, world_id: String, entry_type: String, slots: Vec<EntryLayoutSlot>) -> DbResult<EntryLayout> {
+    db.with(|c| entry_groups::save_entry_layout(c, &world_id, &entry_type, &slots))
 }
 
 pub fn update_entry_cmd(db: State<Db>, id: String, update: EntryUpdate) -> DbResult<Entry> {

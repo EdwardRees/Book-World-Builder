@@ -1,9 +1,10 @@
 //! Writer-made groups of entries inside one type (e.g. a family of characters). See the design in
 //! docs/superpowers/specs/2026-12-20-entry-groups-design.md.
-use super::entries::check_type;
+use super::entries::{check_type, list_entries, EntrySummary};
 use crate::db::{new_id, DbError, DbResult};
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 const MAX_NAME: usize = 80;
 
@@ -81,6 +82,76 @@ pub fn set_entry_group_collapsed(conn: &Connection, id: &str, collapsed: bool) -
     get_group(conn, id)?;
     conn.execute("UPDATE entry_groups SET collapsed=?1 WHERE id=?2", params![collapsed as i64, id])?;
     get_group(conn, id)
+}
+
+/// One block of a type's arrangement: a group (or `None` for the ungrouped entries) and its members in order.
+#[derive(Debug, Deserialize, Clone)]
+pub struct EntryLayoutSlot {
+    pub group_id: Option<String>,
+    pub entry_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct EntryLayout {
+    pub entries: Vec<EntrySummary>,
+    pub groups: Vec<EntryGroup>,
+}
+
+/// Stores the whole arrangement of one type in one transaction: the order of its groups (the order of the group
+/// slots), each entry's group, and every entry's position (1..n across the slots in order). The slots must name every
+/// group of that type exactly once (empty ones included), at most one ungrouped slot, and every entry of the type
+/// exactly once; otherwise nothing changes.
+pub fn save_entry_layout(conn: &Connection, world_id: &str, entry_type: &str, slots: &[EntryLayoutSlot]) -> DbResult<EntryLayout> {
+    check_type(entry_type)?;
+    let type_groups: Vec<String> = list_entry_groups(conn, world_id)?
+        .into_iter()
+        .filter(|g| g.entry_type == entry_type)
+        .map(|g| g.id)
+        .collect();
+    let mut seen_groups: HashSet<&str> = HashSet::new();
+    let mut ungrouped = 0;
+    for s in slots {
+        match &s.group_id {
+            None => ungrouped += 1,
+            Some(g) => {
+                if !type_groups.contains(g) {
+                    return Err(DbError::Invalid("That group does not belong to this list.".into()));
+                }
+                if !seen_groups.insert(g.as_str()) {
+                    return Err(DbError::Invalid("A group appears twice in the layout.".into()));
+                }
+            }
+        }
+    }
+    if ungrouped > 1 || seen_groups.len() != type_groups.len() {
+        return Err(DbError::Invalid("The layout must list every group of that type exactly once.".into()));
+    }
+    let mut want: Vec<String> = conn
+        .prepare("SELECT id FROM entries WHERE world_id=?1 AND type=?2")?
+        .query_map(params![world_id, entry_type], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut got: Vec<String> = slots.iter().flat_map(|s| s.entry_ids.iter().cloned()).collect();
+    want.sort_unstable();
+    got.sort_unstable();
+    if want != got {
+        return Err(DbError::Invalid("reorder list must contain every entry of that type exactly once".into()));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let mut group_pos = 0;
+    let mut entry_pos = 0;
+    for s in slots {
+        if let Some(g) = &s.group_id {
+            group_pos += 1;
+            tx.execute("UPDATE entry_groups SET sort_order=?1 WHERE id=?2", params![group_pos, g])?;
+        }
+        for id in &s.entry_ids {
+            entry_pos += 1;
+            tx.execute("UPDATE entries SET sort_order=?1, group_id=?2 WHERE id=?3", params![entry_pos, s.group_id, id])?;
+        }
+    }
+    tx.commit()?;
+    let groups = list_entry_groups(conn, world_id)?.into_iter().filter(|g| g.entry_type == entry_type).collect();
+    Ok(EntryLayout { entries: list_entries(conn, world_id, Some(entry_type))?, groups })
 }
 
 #[cfg(test)]
@@ -173,5 +244,101 @@ mod tests {
         put_in(&conn, &e.summary.id, &g.id);
         let l = crate::commands::entries::list_entries(&conn, &b.world_id, Some("character")).unwrap();
         assert_eq!(l[0].group_id.as_deref(), Some(g.id.as_str()));
+    }
+
+    fn mk(conn: &Connection, w: &str, ty: &str, names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| create_entry(conn, w, ty, n).unwrap().summary.id).collect()
+    }
+    fn slot(g: Option<&str>, ids: &[&str]) -> EntryLayoutSlot {
+        EntryLayoutSlot { group_id: g.map(String::from), entry_ids: ids.iter().map(|s| s.to_string()).collect() }
+    }
+
+    #[test]
+    fn layout_sets_groups_positions_and_group_order() {
+        let (conn, b) = setup();
+        let g1 = create_entry_group(&conn, &b.world_id, "character", "Smith").unwrap().id;
+        let g2 = create_entry_group(&conn, &b.world_id, "character", "Harrow").unwrap().id;
+        let e = mk(&conn, &b.world_id, "character", &["A", "B", "C", "D"]);
+        let out = save_entry_layout(
+            &conn,
+            &b.world_id,
+            "character",
+            &[slot(Some(&g2), &[&e[0], &e[1]]), slot(Some(&g1), &[&e[2]]), slot(None, &[&e[3]])],
+        )
+        .unwrap();
+        let by = |id: &str| out.entries.iter().find(|x| x.id == id).unwrap().clone();
+        assert_eq!((by(&e[0]).sort_order, by(&e[1]).sort_order, by(&e[2]).sort_order, by(&e[3]).sort_order), (Some(1), Some(2), Some(3), Some(4)));
+        assert_eq!(by(&e[0]).group_id.as_deref(), Some(g2.as_str()));
+        assert_eq!(by(&e[2]).group_id.as_deref(), Some(g1.as_str()));
+        assert_eq!(by(&e[3]).group_id, None);
+        let order = |id: &str| out.groups.iter().find(|g| g.id == id).unwrap().sort_order;
+        assert_eq!((order(&g2), order(&g1)), (1, 2));
+        assert_eq!(list_entry_groups(&conn, &b.world_id).unwrap(), {
+            let mut v = out.groups.clone();
+            v.sort_by_key(|g| (g.entry_type.clone(), g.sort_order));
+            v
+        });
+    }
+
+    #[test]
+    fn layout_with_no_groups_matches_reorder_entries() {
+        let (conn, b) = setup();
+        let e = mk(&conn, &b.world_id, "character", &["A", "B", "C"]);
+        let want: Vec<String> = vec![e[2].clone(), e[0].clone(), e[1].clone()];
+        let via_layout = save_entry_layout(&conn, &b.world_id, "character", &[EntryLayoutSlot { group_id: None, entry_ids: want.clone() }]).unwrap();
+        let via_reorder = crate::commands::entries::reorder_entries(&conn, &b.world_id, "character", &want).unwrap();
+        let key = |v: &[crate::commands::entries::EntrySummary]| {
+            let mut k = v.iter().map(|x| (x.id.clone(), x.sort_order)).collect::<Vec<_>>();
+            k.sort();
+            k
+        };
+        assert_eq!(key(&via_layout.entries), key(&via_reorder));
+    }
+
+    #[test]
+    fn layout_rejects_missing_or_duplicate_entries_with_the_refresh_message() {
+        let (conn, b) = setup();
+        let e = mk(&conn, &b.world_id, "character", &["A", "B"]);
+        let missing = save_entry_layout(&conn, &b.world_id, "character", &[slot(None, &[&e[0]])]).unwrap_err().to_string();
+        assert!(missing.contains("reorder list must contain every entry"), "{missing}");
+        let dup = save_entry_layout(&conn, &b.world_id, "character", &[slot(None, &[&e[0], &e[1], &e[0]])]).unwrap_err().to_string();
+        assert!(dup.contains("reorder list must contain every entry"), "{dup}");
+    }
+
+    #[test]
+    fn layout_rejects_entry_of_another_type_and_foreign_groups() {
+        let (conn, b) = setup();
+        let e = mk(&conn, &b.world_id, "character", &["A"]);
+        let p = mk(&conn, &b.world_id, "place", &["Hall"]);
+        let place_group = create_entry_group(&conn, &b.world_id, "place", "North").unwrap().id;
+        assert!(save_entry_layout(&conn, &b.world_id, "character", &[slot(None, &[&e[0], &p[0]])]).is_err());
+        assert!(save_entry_layout(&conn, &b.world_id, "character", &[slot(Some(&place_group), &[&e[0]])]).is_err());
+        assert!(save_entry_layout(&conn, &b.world_id, "character", &[slot(Some("nope"), &[&e[0]])]).is_err());
+    }
+
+    #[test]
+    fn layout_requires_every_group_once_and_allows_empty_ones() {
+        let (conn, b) = setup();
+        let g1 = create_entry_group(&conn, &b.world_id, "character", "Smith").unwrap().id;
+        let g2 = create_entry_group(&conn, &b.world_id, "character", "Empty").unwrap().id;
+        let e = mk(&conn, &b.world_id, "character", &["A"]);
+        assert!(save_entry_layout(&conn, &b.world_id, "character", &[slot(Some(&g1), &[&e[0]]), slot(None, &[])]).is_err(), "g2 left out");
+        assert!(save_entry_layout(&conn, &b.world_id, "character", &[slot(Some(&g1), &[&e[0]]), slot(Some(&g1), &[]), slot(Some(&g2), &[])]).is_err(), "g1 twice");
+        assert!(save_entry_layout(&conn, &b.world_id, "character", &[slot(Some(&g1), &[&e[0]]), slot(Some(&g2), &[]), slot(None, &[]), slot(None, &[])]).is_err(), "two ungrouped slots");
+        let ok = save_entry_layout(&conn, &b.world_id, "character", &[slot(Some(&g1), &[&e[0]]), slot(Some(&g2), &[])]).unwrap();
+        assert_eq!(ok.groups.len(), 2);
+    }
+
+    #[test]
+    fn a_rejected_layout_changes_nothing() {
+        let (conn, b) = setup();
+        let g1 = create_entry_group(&conn, &b.world_id, "character", "Smith").unwrap().id;
+        let e = mk(&conn, &b.world_id, "character", &["A", "B"]);
+        save_entry_layout(&conn, &b.world_id, "character", &[slot(Some(&g1), &[&e[1], &e[0]])]).unwrap();
+        assert!(save_entry_layout(&conn, &b.world_id, "character", &[slot(Some(&g1), &[&e[0]]), slot(None, &[&e[1], "ghost"])]).is_err());
+        let a = get_entry(&conn, &e[0]).unwrap().summary;
+        let bb = get_entry(&conn, &e[1]).unwrap().summary;
+        assert_eq!((a.sort_order, bb.sort_order), (Some(2), Some(1)));
+        assert_eq!((a.group_id.as_deref(), bb.group_id.as_deref()), (Some(g1.as_str()), Some(g1.as_str())));
     }
 }

@@ -92,6 +92,7 @@ pub fn run() {
             rename_entry_group_cmd,
             delete_entry_group_cmd,
             set_entry_group_collapsed_cmd,
+            save_entry_layout_cmd,
             update_entry_cmd,
             delete_entry_cmd,
             add_alias_cmd,
