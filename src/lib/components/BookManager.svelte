@@ -52,7 +52,7 @@
     const out: Group[] = [];
     const standalone: BookSummary[] = [];
     for (const it of items) {
-      if (it.kind === 'series') out.push({ key: it.worldId, worldId: it.worldId, label: seriesDisplayName(it.name), books: [...it.books].sort((a, b) => a.series_order - b.series_order) });
+      if (it.kind === 'series') out.push({ key: it.worldId, worldId: it.worldId, label: seriesDisplayName(it.name), books: it.books });
       else standalone.push(it.book);
     }
     if (standalone.length) out.push({ key: 'standalone', worldId: null, label: 'Standalone books', books: standalone });

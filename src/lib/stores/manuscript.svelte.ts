@@ -120,6 +120,7 @@ class Manuscript {
     if (!this.book) return;
     this.book = await data.updateBook(this.book.book_id, update);
     await this.refreshBooks();
+    await this.#refreshShelfQuietly();
   }
 
   /** Renames or edits any book (not only the active one). */
@@ -127,6 +128,17 @@ class Manuscript {
     const info = await data.updateBook(bookId, update);
     if (this.book?.book_id === bookId) this.book = info;
     await this.refreshBooks();
+    await this.#refreshShelfQuietly();
+  }
+
+  /** After a title or detail change the shelf (and the header switcher reading it) must follow; the edit itself
+   *  was saved, so a failed reload must not make it look failed: the shelf catches up on its next refresh. */
+  async #refreshShelfQuietly() {
+    try {
+      await this.refreshShelf();
+    } catch {
+      // stale until the next refresh
+    }
   }
 
   async reorderBooks(ids: string[]) {

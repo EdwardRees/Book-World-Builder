@@ -21,7 +21,6 @@
   const items = $derived(shelfItems(shelf));
   const all = $derived(shelf.flatMap((w) => w.books));
   const active = $derived(all.find((b) => b.book_id === activeId) ?? null);
-  const inOrder = <T extends { series_order: number }>(books: T[]) => [...books].sort((a, b) => a.series_order - b.series_order);
 </script>
 
 {#if all.length > 1}
@@ -31,7 +30,7 @@
       {#each items as item (item.kind === 'series' ? item.worldId : item.book.book_id)}
         {#if item.kind === 'series'}
           <optgroup label={seriesDisplayName(item.name)}>
-            {#each inOrder(item.books) as b (b.book_id)}<option value={b.book_id}>{b.series_order}. {b.title}</option>{/each}
+            {#each item.books as b (b.book_id)}<option value={b.book_id}>{b.series_order}. {b.title}</option>{/each}
           </optgroup>
         {:else}
           <option value={item.book.book_id}>{item.book.title}</option>

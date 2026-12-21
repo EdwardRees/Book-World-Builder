@@ -44,7 +44,7 @@
   const runs = $derived.by(() => {
     const out: Run[] = [];
     for (const it of items) {
-      if (it.kind === 'series') out.push({ kind: 'series', worldId: it.worldId, name: it.name, books: [...it.books].sort((a, b) => a.series_order - b.series_order) });
+      if (it.kind === 'series') out.push({ kind: 'series', worldId: it.worldId, name: it.name, books: it.books });
       else {
         const last = out.at(-1);
         if (last?.kind === 'books') last.items.push({ worldId: it.worldId, book: it.book });
