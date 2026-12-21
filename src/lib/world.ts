@@ -72,7 +72,8 @@ export function groupEntries(entries: EntrySummary[], filterType: EntryType | 'a
         .map((g) => ({ group: g, entries: mine.filter((e) => e.group_id === g.id).sort(compareEntries) }))
         .filter((b) => b.entries.length > 0 || !q);
       const loose = mine.filter((e) => !e.group_id || !known.has(e.group_id)).sort(compareEntries);
-      if (loose.length > 0) blocks.push({ group: null, entries: loose });
+      // With groups present the Ungrouped block always shows (when not searching), even empty: it is a drop target.
+      if (loose.length > 0 || (!q && own.length > 0)) blocks.push({ group: null, entries: loose });
       return { type: t.type, label: t.plural, entries: blocks.flatMap((b) => b.entries), blocks };
     })
     .filter((s) => s.entries.length > 0);

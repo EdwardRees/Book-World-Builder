@@ -84,6 +84,12 @@
     }
   }
 
+  /** Focuses an element by id once the DOM has settled (the focused control is often replaced by the action). */
+  async function focusId(id: string) {
+    await tick();
+    requestAnimationFrame(() => document.getElementById(id)?.focus());
+  }
+
   async function refocus(id: string) {
     await tick();
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-entry="${id}"]`)?.focus());
@@ -123,10 +129,12 @@
     if (next) void applyLayout(sec.type, next, id);
   }
 
-  function moveGroup(sec: TypeSection, groupId: string, delta: -1 | 1) {
+  async function moveGroup(sec: TypeSection, groupId: string, delta: -1 | 1) {
     if (!reorderOk) return;
     const next = moveGroupInLayout(slotsFor(sec), groupId, delta);
-    if (next) void applyLayout(sec.type, next);
+    if (!next) return;
+    await applyLayout(sec.type, next);
+    focusId(`${delta < 0 ? 'gup' : 'gdn'}-${groupId}`);
   }
 
   async function sortAlpha(sec: TypeSection) {
@@ -176,14 +184,17 @@
     if (!wid || !name) return;
     void guarded(async () => {
       if (renamingId) {
-        replaceGroup(await data.renameEntryGroup(renamingId, name));
+        const renamed = await data.renameEntryGroup(renamingId, name);
+        replaceGroup(renamed);
         announce(`Group renamed to ${name}`);
         renamingId = null;
+        void focusId(`grp-${renamed.id}`);
       } else if (newGroupType) {
         const created = await data.createEntryGroup(wid, newGroupType, name);
         groups = [...groups, created];
         announce(`Group ${name} created`);
         newGroupType = null;
+        void focusId(`grp-${created.id}`);
       }
       groupName = '';
     });
@@ -191,6 +202,11 @@
 
   function cancelGroupName(e: KeyboardEvent) {
     if (e.key === 'Escape') { renamingId = null; newGroupType = null; groupName = ''; }
+  }
+
+  function askDelete(g: EntryGroup) {
+    confirmDeleteId = confirmDeleteId === g.id ? null : g.id;
+    if (confirmDeleteId) void tick().then(() => document.querySelector<HTMLElement>(`[data-confirm-delete="${g.id}"]`)?.focus());
   }
 
   const toggleCollapsed = (g: EntryGroup) => guarded(async () => { replaceGroup(await data.setEntryGroupCollapsed(g.id, !g.collapsed)); });
@@ -202,6 +218,7 @@
       confirmDeleteId = null;
       announce(`Group ${g.name} deleted; its entries are ungrouped`);
       await refresh();
+      void focusId(`g-${g.type}`);
     });
   }
 
@@ -341,12 +358,12 @@
                     <button type="submit">Save</button>
                   </form>
                 {:else}
-                  <h4 id="grp-{grp.id}" data-group-name>{grp.name}</h4><span class="count">({blk.entries.length})</span>
+                  <h4 id="grp-{grp.id}" data-group-name tabindex="-1">{grp.name}</h4><span class="count">({blk.entries.length})</span>
                   <span class="gtools">
                     <button type="button" aria-label="Rename {grp.name}" onclick={() => startRename(grp)}>Rename</button>
-                    <button type="button" aria-label="Move {grp.name} up" disabled={!reorderOk} onclick={() => moveGroup(g, grp.id, -1)}>↑</button>
-                    <button type="button" aria-label="Move {grp.name} down" disabled={!reorderOk} onclick={() => moveGroup(g, grp.id, 1)}>↓</button>
-                    <button type="button" aria-label="Delete {grp.name} group" onclick={() => (confirmDeleteId = confirmDeleteId === grp.id ? null : grp.id)}>Delete</button>
+                    <button type="button" id="gup-{grp.id}" aria-label="Move {grp.name} up" disabled={!reorderOk} onclick={() => moveGroup(g, grp.id, -1)}>↑</button>
+                    <button type="button" id="gdn-{grp.id}" aria-label="Move {grp.name} down" disabled={!reorderOk} onclick={() => moveGroup(g, grp.id, 1)}>↓</button>
+                    <button type="button" aria-label="Delete {grp.name} group" aria-expanded={confirmDeleteId === grp.id} onclick={() => askDelete(grp)}>Delete</button>
                   </span>
                 {/if}
               {:else}
@@ -444,6 +461,7 @@
   .bhead { display: flex; align-items: center; gap: 0.3rem; margin: 0.4rem 0 0.1rem; padding: 0.1rem 0.2rem; border-radius: var(--radius); }
   .bhead.over { background: var(--accent-soft); }
   .bhead h4 { margin: 0; font-size: 0.85rem; }
+  .bhead h4:focus { outline: none; }
   .count { color: var(--muted); font-size: 0.75rem; }
   .tog { padding: 0 0.4rem; border-color: transparent; background: none; }
   .gtools { margin-left: auto; display: flex; gap: 0.15rem; }
