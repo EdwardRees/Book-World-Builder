@@ -1,6 +1,6 @@
 import { data } from '$lib/data';
 import { mergePatch } from '$lib/breakdown';
-import type { BookInfo, BookSummary, BookUpdate, BreakdownUpdate, Chapter, ChapterKind, ChapterMeta, ChapterSummary } from '$lib/types';
+import type { BookInfo, BookSummary, ShelfWorld, BookUpdate, JoinChoice, BreakdownUpdate, Chapter, ChapterKind, ChapterMeta, ChapterSummary } from '$lib/types';
 
 /** Shown when a book is switched or deleted while a whole-book Find and Replace is writing. */
 const REPLACE_RUNNING = 'A replace is still running. Try again when it has finished.';
@@ -12,6 +12,10 @@ class Manuscript {
   book = $state<BookInfo | null>(null);
   /** Every book in the world, in story order (for the switcher and the world home). */
   books = $state<BookSummary[]>([]);
+  /** Every world with its books (series and standalone books), for the shelf. Loaded by `refreshShelf`. */
+  shelf = $state<ShelfWorld[]>([]);
+  /** Bumped when the active book changes to one in a different world. (World-scoped pages watch `book.world_id` itself.) */
+  worldEpoch = $state(0);
   chapters = $state<ChapterSummary[]>([]);
   current = $state<Chapter | null>(null);
   /** Bumped whenever `current` is replaced wholesale, so the editor remounts. */
@@ -52,10 +56,17 @@ class Manuscript {
     }
     const first = await data.getChapter(chapters[0].id);
     // book and chapters change together, so nothing sees a new book with the old outline
-    this.book = info;
+    this.#setBook(info);
     this.chapters = chapters;
     await this.#show(first);
     await this.refreshBooks();
+  }
+
+  /** Sets the active book, bumping `worldEpoch` when it lives in another world than the previous one. */
+  #setBook(info: BookInfo) {
+    const before = this.book?.world_id;
+    this.book = info;
+    if (before !== undefined && before !== info.world_id) this.worldEpoch++;
   }
 
   async #show(ch: Chapter) {
@@ -86,10 +97,15 @@ class Manuscript {
     }
   }
 
-  async createBook(title: string, subtitle: string | null, author: string | null): Promise<BookInfo | null> {
-    if (!this.book) return null;
-    const b = await data.createBook(this.book.world_id, title, subtitle, author);
-    await this.refreshBooks();
+  /** Reloads every world and its books for the shelf. */
+  async refreshShelf() {
+    this.shelf = await data.listShelf();
+  }
+
+  /** Creates a book in a new world of its own (not part of any series) and refreshes the shelf. */
+  async createStandalone(title: string, subtitle: string | null = null, author: string | null = null): Promise<BookInfo> {
+    const b = await data.createStandaloneBook(title, subtitle, author);
+    await this.refreshShelf();
     return b;
   }
 
@@ -97,6 +113,7 @@ class Manuscript {
     if (!this.book) return;
     this.book = await data.updateBook(this.book.book_id, update);
     await this.refreshBooks();
+    await this.#refreshShelfQuietly();
   }
 
   /** Renames or edits any book (not only the active one). */
@@ -104,22 +121,98 @@ class Manuscript {
     const info = await data.updateBook(bookId, update);
     if (this.book?.book_id === bookId) this.book = info;
     await this.refreshBooks();
+    await this.#refreshShelfQuietly();
   }
 
-  async reorderBooks(ids: string[]) {
-    if (!this.book) return;
-    this.books = await data.reorderBooks(this.book.world_id, ids);
+  /** After a title or detail change the shelf (and the header switcher reading it) must follow; the edit itself
+   *  was saved, so a failed reload must not make it look failed: the shelf catches up on its next refresh. */
+  async #refreshShelfQuietly() {
+    try {
+      await this.refreshShelf();
+    } catch {
+      // stale until the next refresh
+    }
   }
 
-  /** Deletes a book. When it was the active one the neighbour the backend chose is loaded. */
+  /**
+   * Deletes a book (with its world when it was the world's only book). When it was the active one the book the
+   * backend chose is loaded, which may be in another world or a fresh blank book. `books` only takes the report's
+   * list when the deleted book was in the active world: for another world that list is not the active world's.
+   * Does not refresh the shelf; callers do.
+   */
   async deleteBook(bookId: string) {
     if (this.replacing) throw new Error(REPLACE_RUNNING);
     await this.flush();
     const wasActive = this.book?.book_id === bookId;
+    const inActiveWorld = this.books.some((b) => b.book_id === bookId);
     const report = await data.deleteBook(bookId, true);
-    this.books = report.books;
     if (wasActive) await this.#enter(report.active);
+    else if (inActiveWorld && !report.impact.world_deleted) this.books = report.books;
     return report;
+  }
+
+  /**
+   * Joins a standalone book into another world (a series, or another standalone book). The book's old world is
+   * deleted, so when it is the active book its info is re-read first (world pages follow its new `world_id`) and the
+   * open chapter is reloaded (a merge pointed its links at the series entries), and only then is the world list reloaded: listing the old world would fail. When the active
+   * book is in the target world, that world gained entries and a book: `worldEpoch` is bumped to record it, but
+   * nothing reads it yet (world pages watch `book.world_id`, which is unchanged here); the book list reloads below. Refreshes the shelf. Callers flush edits, check the join and take
+   * the safety backup first; a refused join rejects and changes nothing here.
+   * Once the join has committed this never rejects: a failed re-read falls back to the world the join returned (its
+   * id and books), and the shelf catches up on its next refresh, so a committed join never looks failed.
+   */
+  async joinSeries(bookId: string, targetWorldId: string, choices: JoinChoice[], newSeriesName: string | null = null) {
+    if (this.replacing) throw new Error(REPLACE_RUNNING);
+    const world = await data.joinSeries(bookId, targetWorldId, choices, newSeriesName);
+    if (this.book?.book_id === bookId) {
+      const before = this.book;
+      this.#setBook(await data.getBook().catch(() => ({ ...before, world_id: world.world_id })));
+      await this.#reloadOpen(bookId);
+    } else if (this.book?.world_id === targetWorldId) this.worldEpoch++;
+    try {
+      await this.refreshBooks();
+    } catch {
+      if (this.book?.world_id === world.world_id) this.books = world.books;
+    }
+    await this.#refreshShelfQuietly();
+    return world;
+  }
+
+  /** After a join or leave rewrote a book's links, reloads its open chapter so the editor never saves the old ids
+   *  back. A failed read keeps the chapter shown; the move has committed, so this never rejects. */
+  async #reloadOpen(bookId: string) {
+    const open = this.current;
+    if (open?.book_id !== bookId) return;
+    const fresh = await data.getChapter(open.id).catch(() => null);
+    if (fresh && this.current?.id === open.id) await this.#show(fresh);
+  }
+
+  /**
+   * Takes a book out of its series into a new standalone world. When it is the active book its info is re-read (world
+   * pages follow its new `world_id`) and the open chapter is reloaded, as the leave pointed its links, POV and location
+   * at the copies. When another book leaves the active book's series, that world lost mentions and chapter bounds:
+   * `worldEpoch` is bumped and its book list reloads. Refreshes the shelf. Callers flush edits and take the safety
+   * backup first; a refused leave rejects and changes nothing here.
+   * Once the leave has committed this never rejects: failed re-reads fall back to what is known (the new world's id and
+   * books, or the old list without the book), and the shelf catches up on its next refresh.
+   */
+  async leaveSeries(bookId: string) {
+    if (this.replacing) throw new Error(REPLACE_RUNNING);
+    const inActiveWorld = this.books.some((b) => b.book_id === bookId);
+    const world = await data.leaveSeries(bookId);
+    if (this.book?.book_id === bookId) {
+      const before = this.book;
+      this.#setBook(await data.getBook().catch(() => ({ ...before, world_id: world.world_id })));
+      await this.#reloadOpen(bookId);
+    } else if (inActiveWorld) this.worldEpoch++;
+    try {
+      await this.refreshBooks();
+    } catch {
+      if (this.book?.world_id === world.world_id) this.books = world.books;
+      else this.books = this.books.filter((b) => b.book_id !== bookId);
+    }
+    await this.#refreshShelfQuietly();
+    return world;
   }
 
   /**
@@ -133,7 +226,7 @@ class Manuscript {
     if (this.book && ch.book_id && ch.book_id !== this.book.book_id) {
       const info = await data.setActiveBook(ch.book_id);
       const chapters = await data.listChapters(ch.book_id);
-      this.book = info;
+      this.#setBook(info);
       this.chapters = chapters;
       await this.refreshBooks();
     }

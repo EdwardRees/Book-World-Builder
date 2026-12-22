@@ -18,7 +18,7 @@ let books: BookSummary[];
 const api = vi.hoisted(() => ({
   getBook: vi.fn(), listBooks: vi.fn(), setActiveBook: vi.fn(), listChapters: vi.fn(), createChapter: vi.fn(), getChapter: vi.fn(),
   createBook: vi.fn(), updateBook: vi.fn(), reorderBooks: vi.fn(), deleteBook: vi.fn(), saveChapterContent: vi.fn(),
-  updateChapterBreakdown: vi.fn()
+  updateChapterBreakdown: vi.fn(), listShelf: vi.fn(), createStandaloneBook: vi.fn(), joinSeries: vi.fn(), leaveSeries: vi.fn()
 }));
 vi.mock('$lib/data', () => ({ data: api }));
 import { manuscript } from './manuscript.svelte';
@@ -37,6 +37,7 @@ beforeEach(() => {
   api.getChapter.mockImplementation(async (id: string) => chapter(id, bookOf(id)));
   api.createChapter.mockImplementation(async ({ bookId }: { bookId: string }) => { chaptersOf[bookId].push('new-' + bookId); return sum('new-' + bookId); });
   api.saveChapterContent.mockResolvedValue({ word_count: 0, updated_at: 't', revision_created: false });
+  api.listShelf.mockResolvedValue([]);
   manuscript.error = null;
 });
 
@@ -113,18 +114,6 @@ describe('manuscript store with several books', () => {
     expect(api.createChapter).toHaveBeenCalledWith(expect.objectContaining({ bookId: 'b2', afterId: 'd1' }));
   });
 
-  it('creates a book and refreshes the list; a rejected create leaves the list alone', async () => {
-    await manuscript.init();
-    api.createBook.mockImplementation(async (_w: string, title: string) => { books = [...books, { ...summary(4), title }]; return { ...info(4), title }; });
-    const b = await manuscript.createBook('Four', null, null);
-    expect(api.createBook).toHaveBeenCalledWith('w', 'Four', null, null);
-    expect(b?.title).toBe('Four');
-    expect(manuscript.books).toHaveLength(4);
-    api.createBook.mockRejectedValueOnce('Title must be 1 to 300 characters');
-    await expect(manuscript.createBook('', null, null)).rejects.toContain('Title must be');
-    expect(manuscript.books).toHaveLength(4);
-  });
-
   it('renames the active book in both places and any other book in the list only', async () => {
     await manuscript.init();
     api.updateBook.mockImplementation(async (id: string, u: { title?: string }) => {
@@ -137,14 +126,6 @@ describe('manuscript store with several books', () => {
     await manuscript.updateBook({ title: 'Renamed one' });
     expect(manuscript.book?.title).toBe('Renamed one');
     expect(manuscript.books[0].title).toBe('Renamed one');
-  });
-
-  it('reorders books from the backend answer', async () => {
-    await manuscript.init();
-    api.reorderBooks.mockResolvedValue([summary(2, 1), summary(1, 2), summary(3, 3)]);
-    await manuscript.reorderBooks(['b2', 'b1', 'b3']);
-    expect(api.reorderBooks).toHaveBeenCalledWith('w', ['b2', 'b1', 'b3']);
-    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b2', 'b1', 'b3']);
   });
 
   it('deleting the active book loads the neighbour the backend picked; deleting another leaves the editor alone', async () => {
@@ -164,6 +145,32 @@ describe('manuscript store with several books', () => {
     expect(manuscript.book?.book_id).toBe('b2');
     expect(manuscript.chapters.map((c) => c.id)).toEqual(['d1']);
     expect(manuscript.current?.id).toBe('d1');
+  });
+
+  it('deleting a book of another world keeps the active world\'s book list', async () => {
+    await manuscript.init();
+    api.deleteBook.mockResolvedValueOnce({
+      impact: { chapter_count: 0, word_count: 0, cleared_references: 0, world_deleted: false, entry_count: 0 },
+      books: [{ ...summary(9), world_id: 'w2' }], active: info(1)
+    });
+    await manuscript.deleteBook('x1');
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b1', 'b2', 'b3']);
+    expect(manuscript.book?.book_id).toBe('b1');
+  });
+
+  it('deleting the active book with its world loads the fresh book the backend made, in a new world', async () => {
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    chaptersOf.fresh = [];
+    api.deleteBook.mockResolvedValueOnce({
+      impact: { chapter_count: 0, word_count: 0, cleared_references: 0, world_deleted: true, entry_count: 5 },
+      books: [], active: { ...info(1), book_id: 'fresh', world_id: 'w-new', title: 'Untitled' }
+    });
+    books = [{ ...summary(1), book_id: 'fresh', world_id: 'w-new' }];
+    await manuscript.deleteBook('b1');
+    expect(manuscript.book?.book_id).toBe('fresh');
+    expect(manuscript.worldEpoch).toBe(start + 1);
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['fresh']);
   });
 });
 
@@ -268,5 +275,243 @@ describe('reloadAfterReplace', () => {
     await manuscript.reloadAfterReplace();
     expect(manuscript.current?.id).toBe('c1');
     expect(manuscript.chapters.map((c) => c.id)).toEqual(['c1']);
+  });
+});
+
+describe('worlds', () => {
+  const other = (id: string): BookInfo => ({ ...info(Number(id.slice(1))), world_id: 'w2' });
+
+  it('bumps worldEpoch when switching to a book of another world, not within the same world', async () => {
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    await manuscript.switchBook('b2'); // same world
+    expect(manuscript.worldEpoch).toBe(start);
+    api.setActiveBook.mockImplementationOnce(async (id: string) => { activeId = id; return other(id); });
+    await manuscript.switchBook('b3'); // another world
+    expect(manuscript.book?.world_id).toBe('w2');
+    expect(manuscript.worldEpoch).toBe(start + 1);
+  });
+
+  it('bumps worldEpoch when opening a chapter of a book in another world', async () => {
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    api.setActiveBook.mockImplementationOnce(async (id: string) => { activeId = id; return other(id); });
+    await manuscript.open('d1');
+    expect(manuscript.book?.book_id).toBe('b2');
+    expect(manuscript.worldEpoch).toBe(start + 1);
+  });
+
+  it('refreshes the shelf, and creating a standalone book refreshes it too', async () => {
+    const shelf = [{ world_id: 'w', name: 'My World', is_series: true, books }];
+    api.listShelf.mockResolvedValue(shelf);
+    await manuscript.refreshShelf();
+    expect(manuscript.shelf).toEqual(shelf);
+    api.createStandaloneBook.mockResolvedValue(other('b9'));
+    api.listShelf.mockClear();
+    const b = await manuscript.createStandalone('Solo');
+    expect(api.createStandaloneBook).toHaveBeenCalledWith('Solo', null, null);
+    expect(b?.world_id).toBe('w2');
+    expect(api.listShelf).toHaveBeenCalledTimes(1);
+  });
+
+  it('renaming a book (the active one or any) refreshes the shelf, so the header switcher shows the new title', async () => {
+    await manuscript.init();
+    const shelfNow = () => [{ world_id: 'w', name: 'My World', is_series: true, books: books.map((b) => ({ ...b })) }];
+    api.listShelf.mockImplementation(async () => shelfNow());
+    await manuscript.refreshShelf();
+    api.updateBook.mockImplementation(async (id: string, u: { title?: string }) => {
+      books = books.map((b) => (b.book_id === id ? { ...b, title: u.title ?? b.title } : b));
+      return { ...info(Number(id.slice(1))), title: u.title ?? '' };
+    });
+    await manuscript.updateBook({ title: 'Renamed' });
+    expect(manuscript.shelf[0].books.find((b) => b.book_id === 'b1')!.title).toBe('Renamed');
+    await manuscript.updateAnyBook('b2', { title: 'Other' });
+    expect(manuscript.shelf[0].books.find((b) => b.book_id === 'b2')!.title).toBe('Other');
+  });
+});
+
+describe('joinSeries', () => {
+  const inWorld = (n: number, world: string): BookSummary => ({ ...summary(n), world_id: world });
+
+  it('the active book joining: follows it into the new world (worldEpoch bumps), keeps it active and open, lists its new world', async () => {
+    activeId = 'b3';
+    chaptersOf.b3 = ['e1'];
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    const opened = manuscript.current?.id;
+    // after the join the backend reports b3 in world "s"; the old world is gone
+    api.joinSeries.mockImplementation(async () => {
+      api.getBook.mockImplementation(async () => ({ ...info(3), world_id: 's' }));
+      api.listBooks.mockImplementation(async (w: string) => (w === 's' ? [inWorld(1, 's'), inWorld(3, 's')] : Promise.reject(new Error(`no world ${w}`))));
+      return { world_id: 's', name: 'Saga', is_series: true, books: [inWorld(1, 's'), inWorld(3, 's')] };
+    });
+    const choices = [{ incoming_id: 'e', merge_into: null }];
+    await manuscript.joinSeries('b3', 's', choices, null);
+    expect(api.joinSeries).toHaveBeenCalledWith('b3', 's', choices, null);
+    expect(manuscript.book?.book_id).toBe('b3');
+    expect(manuscript.book?.world_id).toBe('s');
+    expect(manuscript.worldEpoch).toBe(start + 1);
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b1', 'b3']);
+    expect(manuscript.current?.id).toBe(opened);
+    expect(api.listShelf).toHaveBeenCalled();
+  });
+
+  it('the active book joining reloads the open chapter, as a merge pointed its links at the series entries', async () => {
+    activeId = 'b3';
+    chaptersOf.b3 = ['e1'];
+    await manuscript.init();
+    const version = manuscript.version;
+    api.joinSeries.mockImplementation(async () => {
+      api.getBook.mockImplementation(async () => ({ ...info(3), world_id: 's' }));
+      api.getChapter.mockImplementation(async (id: string) => ({ ...chapter(id, 'b3'), content: '{"merged":true}' }));
+      return { world_id: 's', name: 'Saga', is_series: true, books: [inWorld(1, 's'), inWorld(3, 's')] };
+    });
+    await manuscript.joinSeries('b3', 's', [{ incoming_id: 'e', merge_into: 'x' }], null);
+    expect(api.getChapter).toHaveBeenLastCalledWith('e1');
+    expect(manuscript.current?.content).toBe('{"merged":true}');
+    expect(manuscript.version).toBe(version + 1);
+  });
+
+  it('another book joining the active book\'s world: the active book stays, its world list gains the book and world pages reload', async () => {
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    api.joinSeries.mockImplementation(async () => {
+      books = [...books, inWorld(9, 'w')];
+      return { world_id: 'w', name: 'Saga', is_series: true, books };
+    });
+    await manuscript.joinSeries('b9', 'w', [], null);
+    expect(manuscript.book?.book_id).toBe('b1');
+    expect(manuscript.books.map((b) => b.book_id)).toContain('b9');
+    expect(manuscript.worldEpoch).toBe(start + 1);
+  });
+
+  it('a join elsewhere leaves the active book and its world alone', async () => {
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    api.joinSeries.mockResolvedValue({ world_id: 'x', name: 'X', is_series: true, books: [] });
+    await manuscript.joinSeries('b9', 'x', [], 'X');
+    expect(manuscript.book?.world_id).toBe('w');
+    expect(manuscript.worldEpoch).toBe(start);
+  });
+
+  it('a committed join still resolves when the re-sync reads fail; the world id falls back to the joined world', async () => {
+    activeId = 'b3';
+    chaptersOf.b3 = ['e1'];
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    api.joinSeries.mockImplementation(async () => {
+      api.getBook.mockRejectedValue(new Error('read failed'));
+      api.listBooks.mockRejectedValue(new Error('read failed'));
+      api.listShelf.mockRejectedValue(new Error('read failed'));
+      return { world_id: 's', name: 'Saga', is_series: true, books: [inWorld(1, 's'), inWorld(3, 's')] };
+    });
+    await expect(manuscript.joinSeries('b3', 's', [], null)).resolves.toMatchObject({ world_id: 's' });
+    expect(manuscript.book?.book_id).toBe('b3');
+    expect(manuscript.book?.world_id).toBe('s');
+    expect(manuscript.worldEpoch).toBe(start + 1);
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b1', 'b3']);
+  });
+
+  it('a refused join changes nothing and rejects', async () => {
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    api.joinSeries.mockRejectedValue('Two states for the same book');
+    await expect(manuscript.joinSeries('b9', 'w', [], null)).rejects.toBe('Two states for the same book');
+    expect(manuscript.worldEpoch).toBe(start);
+    expect(manuscript.book?.book_id).toBe('b1');
+  });
+});
+
+describe('leaveSeries', () => {
+  const inWorld = (n: number, world: string, order = n): BookSummary => ({ ...summary(n, order), world_id: world });
+
+  it('the active book leaving: follows it into its new world (worldEpoch bumps), keeps it active, re-reads the open chapter', async () => {
+    activeId = 'b2';
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    const opened = manuscript.current?.id;
+    const version = manuscript.version;
+    // after the leave the backend reports b2 alone in world "n"; the series "w" keeps b1 and b3
+    api.leaveSeries.mockImplementation(async () => {
+      api.getBook.mockImplementation(async () => ({ ...info(2), world_id: 'n' }));
+      api.listBooks.mockImplementation(async (w: string) => (w === 'n' ? [inWorld(2, 'n', 1)] : [summary(1), summary(3, 2)]));
+      return { world_id: 'n', name: 'Book 2', is_series: false, books: [inWorld(2, 'n', 1)] };
+    });
+    api.getChapter.mockClear();
+    await manuscript.leaveSeries('b2');
+    expect(api.leaveSeries).toHaveBeenCalledWith('b2');
+    expect(manuscript.book?.book_id).toBe('b2');
+    expect(manuscript.book?.world_id).toBe('n');
+    expect(manuscript.worldEpoch).toBe(start + 1);
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b2']);
+    // the leave rewrote links in the book's chapters to the copies, so the editor reloads the open chapter
+    expect(manuscript.current?.id).toBe(opened);
+    expect(api.getChapter).toHaveBeenCalledWith(opened);
+    expect(manuscript.version).toBe(version + 1);
+    expect(api.listShelf).toHaveBeenCalled();
+  });
+
+  it('another book leaving the active book\'s series: the active book stays, its world list loses the book and world pages reload', async () => {
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    api.leaveSeries.mockImplementation(async () => {
+      books = books.filter((b) => b.book_id !== 'b2');
+      return { world_id: 'n', name: 'Book 2', is_series: false, books: [inWorld(2, 'n', 1)] };
+    });
+    await manuscript.leaveSeries('b2');
+    expect(manuscript.book?.book_id).toBe('b1');
+    expect(manuscript.book?.world_id).toBe('w');
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b1', 'b3']);
+    expect(manuscript.worldEpoch).toBe(start + 1);
+  });
+
+  it('a leave in another series leaves the active book and its world alone', async () => {
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    api.leaveSeries.mockResolvedValue({ world_id: 'n', name: 'Book 9', is_series: false, books: [inWorld(9, 'n', 1)] });
+    await manuscript.leaveSeries('b9');
+    expect(manuscript.book?.world_id).toBe('w');
+    expect(manuscript.worldEpoch).toBe(start);
+  });
+
+  it('a committed leave still resolves when the re-sync reads fail; the world id falls back to the new world', async () => {
+    activeId = 'b2';
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    const opened = manuscript.current?.id;
+    api.leaveSeries.mockImplementation(async () => {
+      api.getBook.mockRejectedValue(new Error('read failed'));
+      api.getChapter.mockRejectedValue(new Error('read failed'));
+      api.listBooks.mockRejectedValue(new Error('read failed'));
+      api.listShelf.mockRejectedValue(new Error('read failed'));
+      return { world_id: 'n', name: 'Book 2', is_series: false, books: [inWorld(2, 'n', 1)] };
+    });
+    await expect(manuscript.leaveSeries('b2')).resolves.toMatchObject({ world_id: 'n' });
+    expect(manuscript.book?.book_id).toBe('b2');
+    expect(manuscript.book?.world_id).toBe('n');
+    expect(manuscript.worldEpoch).toBe(start + 1);
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b2']);
+    expect(manuscript.current?.id).toBe(opened);
+  });
+
+  it('a committed leave of another book still resolves when the reads fail; the active world\'s list drops it', async () => {
+    await manuscript.init();
+    api.leaveSeries.mockImplementation(async () => {
+      api.listBooks.mockRejectedValue(new Error('read failed'));
+      api.listShelf.mockRejectedValue(new Error('read failed'));
+      return { world_id: 'n', name: 'Book 2', is_series: false, books: [inWorld(2, 'n', 1)] };
+    });
+    await expect(manuscript.leaveSeries('b2')).resolves.toMatchObject({ world_id: 'n' });
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b1', 'b3']);
+  });
+
+  it('a refused leave changes nothing and rejects', async () => {
+    await manuscript.init();
+    const start = manuscript.worldEpoch;
+    api.leaveSeries.mockRejectedValue('Only book of its world');
+    await expect(manuscript.leaveSeries('b2')).rejects.toBe('Only book of its world');
+    expect(manuscript.worldEpoch).toBe(start);
+    expect(manuscript.book?.book_id).toBe('b1');
+    expect(manuscript.books.map((b) => b.book_id)).toEqual(['b1', 'b2', 'b3']);
   });
 });

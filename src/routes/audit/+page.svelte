@@ -25,28 +25,38 @@
   const worldId = $derived(manuscript.book?.world_id ?? null);
   const summary = $derived(report ? summarize(report) : null);
 
-  async function run(announce = false) {
-    if (!worldId || running) return;
+  let ticket = 0;
+  async function run(announce = false, newWorld = false) {
+    const w = worldId;
+    if (!w || (running && !newWorld)) return;
+    const mine = ++ticket;
     running = true;
     error = null;
     try {
-      report = await data.runAudit(worldId, showDismissed);
+      const r = await data.runAudit(w, showDismissed);
+      if (mine !== ticket) return; // a newer run (another world) owns the page now
+      report = r;
       if (announce) {
-        const s = summarize(report);
+        const s = summarize(r);
         status = `Audit finished. ${summaryLine(s)}`;
       }
     } catch (e) {
-      error = String(e);
+      if (mine === ticket) error = String(e);
     } finally {
-      running = false;
+      if (mine === ticket) running = false;
     }
   }
-  // The audit runs on demand: once when the page opens, then only from "Run again".
-  let started = false;
+  // The audit runs on demand: once when the page opens (and again for another world), then only from "Run again".
+  let auditedFor: string | null = null;
   $effect(() => {
-    if (worldId && !started) {
-      started = true;
-      untrack(() => void run());
+    const w = worldId;
+    if (w && w !== auditedFor) {
+      const newWorld = auditedFor !== null;
+      auditedFor = w;
+      untrack(() => {
+        if (newWorld) { report = null; open = {}; typeFor = {}; }
+        void run(false, newWorld);
+      });
     }
   });
 

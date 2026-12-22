@@ -907,7 +907,7 @@ fn nearest_people(conn: &Connection, data: &FamilyData, shown: &Ids, rank: &Hash
     }
     order.sort();
     let mut kept: Ids = Ids::new();
-    let mut keep = |kept: &mut Ids, id: &str| {
+    let keep = |kept: &mut Ids, id: &str| {
         if kept.insert(id.to_string()) {
             for q in data.partner_ids(id) {
                 if shown.contains(&q) {

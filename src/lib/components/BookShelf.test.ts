@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { BookSummary } from '$lib/types';
+import { shelfItems, type ShelfItem } from '$lib/bookshelf';
 import BookShelf from './BookShelf.svelte';
 import Harness from '$lib/testing/BookShelfHarness.svelte';
 
@@ -14,9 +15,11 @@ const onopen = vi.fn();
 const oncreate = vi.fn();
 let app: ReturnType<typeof mount> | undefined;
 
+/** The books as one series, through `shelfItems` as the page does (an empty list is an empty shelf). */
+const series = (books: BookSummary[]): ShelfItem[] => shelfItems([{ world_id: 'w', name: 'Saga', is_series: true, books }]);
 function render(books: BookSummary[], extra: Record<string, unknown> = {}) {
   onopen.mockClear(); oncreate.mockClear();
-  app = mount(BookShelf, { target: document.body, props: { books, activeId: 'b2', onopen, oncreate, worldHref: '/world', ...extra } });
+  app = mount(BookShelf, { target: document.body, props: { items: series(books), activeId: 'b2', onopen, oncreate, worldHref: '/world', ...extra } });
   flushSync();
 }
 afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });
@@ -58,6 +61,27 @@ describe('BookShelf', () => {
     expect(document.querySelector('button[aria-label="Add a book"]')).not.toBeNull();
   });
 
+  it('says whose world the World book opens: the series of the active book, or the active standalone book', () => {
+    render([mk(1), mk(2)]);
+    expect(document.querySelector('a[href="/world"]')!.getAttribute('aria-label')).toBe('Open the world of Saga: entries, wiki and bible');
+    unmount(app!);
+    document.body.innerHTML = '';
+    const items = shelfItems([
+      { world_id: 'w', name: 'Saga', is_series: true, books: [mk(1)] },
+      { world_id: 'w2', name: 'Solo world', is_series: false, books: [mk(2, { world_id: 'w2', title: 'Lone Star' })] }
+    ]);
+    app = mount(BookShelf, { target: document.body, props: { items, activeId: 'b2', onopen, oncreate, worldHref: '/world' } });
+    flushSync();
+    expect(document.querySelector('a[href="/world"]')!.getAttribute('aria-label')).toBe('Open the world of Lone Star: entries, wiki and bible');
+  });
+
+  it('limits a series name to 80 characters, as the backend does', () => {
+    render([mk(1)], { onnameseries: vi.fn(async () => {}) });
+    document.querySelector<HTMLButtonElement>('[data-act="rename-series"]')!.click();
+    flushSync();
+    expect(document.querySelector('form.name-series input')!.getAttribute('maxlength')).toBe('80');
+  });
+
   it('shows a cover image and falls back to the generated cover on error', () => {
     render([mk(1)], { covers: { b1: { assetId: 'a', url: 'blob:x', alt: 'A red door' } } });
     const img = document.querySelector<HTMLImageElement>('img')!;
@@ -88,7 +112,7 @@ describe('BookShelf', () => {
   });
 
   it('retries the cover when its url changes after a load failure', () => {
-    const h = mount(Harness, { target: document.body, props: { books: [mk(1)], covers: { b1: { assetId: 'a', url: 'blob:old', alt: 'Old' } } } });
+    const h = mount(Harness, { target: document.body, props: { items: series([mk(1)]), covers: { b1: { assetId: 'a', url: 'blob:old', alt: 'Old' } } } });
     flushSync();
     document.querySelector('img')!.dispatchEvent(new Event('error'));
     flushSync();

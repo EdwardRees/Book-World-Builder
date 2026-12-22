@@ -322,6 +322,54 @@ fn rotation_keeps_only_the_newest_n_and_only_of_its_kind() {
 }
 
 #[test]
+fn safety_backup_is_kept_by_rotation() {
+    use chrono::TimeZone;
+    let e = env();
+    e.chapter("Alpha", "words here");
+    let now = chrono::Utc.with_ymd_and_hms(2026, 3, 1, 9, 30, 0).unwrap();
+    let info = safety_backup(&e.conn, &e.data, now).unwrap();
+    assert_eq!(info.file_name, "safety-20260301T093000Z.zip");
+    assert_eq!(info.manifest.kind, "safety");
+    // a second one in the same second gets its own file
+    assert_eq!(safety_backup(&e.conn, &e.data, now).unwrap().file_name, "safety-20260301T093000Z-2.zip");
+    let dir = backups_dir(&e.data);
+    for day in 1..=8 {
+        std::fs::write(dir.join(format!("auto-202601{day:02}T030000Z.zip")), b"x").unwrap();
+    }
+    assert_eq!(rotate(&e.data, "auto", KEEP_AUTO).unwrap(), 3);
+    assert_eq!(rotate(&e.data, "pre-restore", 0).unwrap(), 0);
+    assert_eq!(rotate(&e.data, "safety", 0).unwrap(), 0, "safety backups are never rotated");
+    assert!(dir.join("safety-20260301T093000Z.zip").exists() && dir.join("safety-20260301T093000Z-2.zip").exists());
+    // still a valid backup, restorable by choosing the file
+    let p = dir.join("safety-20260301T093000Z.zip").to_string_lossy().into_owned();
+    assert!(inspect_backup(&e.conn, &e.data, &BackupRef::File { path: p }).is_ok());
+}
+
+#[test]
+fn safety_backups_are_listed_and_restorable_by_name() {
+    use chrono::TimeZone;
+    let mut e = env();
+    e.chapter("Alpha", "words here");
+    let now = chrono::Utc.with_ymd_and_hms(2026, 3, 1, 9, 30, 0).unwrap();
+    let info = safety_backup(&e.conn, &e.data, now).unwrap();
+    let listed = list_backups(&e.data);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, info.file_name);
+    assert_eq!(listed[0].kind, "safety");
+    assert_eq!(listed[0].created_at, "2026-03-01T09:30:00Z");
+    assert_eq!(status(&e.data).backups, listed, "the Backup page status lists it");
+    let named = BackupRef::Named { name: info.file_name.clone() };
+    assert!(resolve_ref(&e.data, &named).is_ok());
+    assert!(inspect_backup(&e.conn, &e.data, &named).is_ok());
+    let report = e.restore_ref(named).unwrap();
+    assert_eq!(report.restored.kind, "safety");
+    // restoring makes a pre-restore backup and rotates those, but the safety one stays
+    assert!(backups_dir(&e.data).join(&info.file_name).exists());
+    assert_eq!(rotate(&e.data, "safety", 0).unwrap(), 0);
+    assert!(backups_dir(&e.data).join(&info.file_name).exists());
+}
+
+#[test]
 fn automatic_backup_runs_once_a_day_only_when_changed_and_rotates() {
     use chrono::TimeZone;
     let e = env();

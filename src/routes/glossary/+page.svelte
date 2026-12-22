@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import { dictionary } from '$lib/stores/dictionary.svelte';
@@ -25,17 +26,37 @@
     return q ? terms.filter((t) => t.term.toLowerCase().includes(q) || (t.definition ?? '').toLowerCase().includes(q)) : terms;
   });
 
+  /** Loads the active world's terms; an answer that arrives after a switch to another world is dropped. */
   async function refresh() {
-    if (!worldId) return;
+    const wid = worldId;
+    if (!wid) return;
     try {
-      terms = await data.listGlossary(worldId);
+      const list = await data.listGlossary(wid);
+      if (worldId !== wid) return;
+      terms = list;
       loaded = true;
     } catch (e) {
-      error = String(e);
+      if (worldId === wid) error = String(e);
     }
-    void dictionary.refresh(worldId); // autocorrect protection follows the glossary
+    if (worldId === wid) void dictionary.refresh(wid); // autocorrect protection follows the glossary
   }
-  $effect(() => { if (worldId) void refresh(); });
+  // Another world: the open form and the list belong to the old one, so they close (Save must not edit the old term).
+  let loadedWorld: string | null = null;
+  $effect(() => {
+    const w = worldId;
+    if (!w) return;
+    untrack(() => {
+      if (loadedWorld && loadedWorld !== w) {
+        closeForm();
+        confirmDeleteId = null;
+        error = null;
+        terms = [];
+        loaded = false;
+      }
+      loadedWorld = w;
+      void refresh();
+    });
+  });
 
   function openForm(t: GlossaryTerm | null) {
     editing = t ? t.id : 'new';
@@ -51,11 +72,12 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    if (!worldId) return;
+    const wid = worldId;
+    if (!wid) return;
     formError = null;
     try {
       const input = { term: fTerm, definition: fDef.trim() || null, ignore_spellcheck: fIgnore, protect_from_autocorrect: fProtect };
-      if (editing === 'new') await data.createGlossaryTerm(worldId, input);
+      if (editing === 'new') await data.createGlossaryTerm(wid, input);
       else if (editing) await data.updateGlossaryTerm(editing, input);
       closeForm();
       await refresh();

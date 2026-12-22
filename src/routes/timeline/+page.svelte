@@ -10,7 +10,7 @@
   import { LANE_MODES } from '$lib/timelineAxis';
   import type { LaneMode } from '$lib/timelineAxis';
   import { chapterRefLabel } from '$lib/world';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { CalendarInput, CalendarRecord, EntrySummary, TimelineEvent, TimelineEventInput, WorldChapter } from '$lib/types';
 
   const worldId = $derived(manuscript.book?.world_id ?? null);
@@ -66,9 +66,12 @@
   }
 
   async function loadAll() {
-    if (!worldId) return;
+    const w = worldId;
+    if (!w) return;
     try {
-      [calendars, entries, chapters] = await Promise.all([data.listCalendars(worldId), data.listEntries(worldId), data.listWorldChapters(worldId)]);
+      const loadedLists = await Promise.all([data.listCalendars(w), data.listEntries(w), data.listWorldChapters(w)]);
+      if (worldId !== w) return; // another world was opened meanwhile
+      [calendars, entries, chapters] = loadedLists;
       if (!calendarId || !calendars.some((c) => c.id === calendarId)) calendarId = calendars.find((c) => c.is_default)?.id ?? calendars[0]?.id ?? null;
       await loadEvents();
       loaded = true;
@@ -80,7 +83,21 @@
     if (!worldId || !calendar) return;
     events = await data.listTimeline(worldId, { calendarId: calendar.id, entryId: filterEntry });
   }
-  $effect(() => { if (worldId) void loadAll(); });
+  // Another world: its filters, selection and open forms name the old world's entries, chapters and events.
+  let timelineWorld: string | null = null;
+  $effect(() => {
+    const w = worldId;
+    if (!w) return;
+    untrack(() => {
+      if (timelineWorld && timelineWorld !== w) {
+        loaded = false; // no event reload for the old calendar until loadAll has the new world's
+        filterEntry = null; asOfChapter = null; selectedId = null; editing = null; editingCal = null;
+        confirmDelete = null; confirmCalDelete = null;
+      }
+      timelineWorld = w;
+      void loadAll();
+    });
+  });
   // Reload when the calendar or the participant filter changes.
   $effect(() => {
     void calendarId; void filterEntry;

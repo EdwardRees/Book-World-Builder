@@ -12,3 +12,5 @@ vite.config.ts.timestamp-*
 # Web build output (src-tauri/web-tests/build.sh web)
 /static/wasm
 /.playwright-mcp
+/docs/superpowers
+/.claude

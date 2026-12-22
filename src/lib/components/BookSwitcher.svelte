@@ -1,27 +1,41 @@
 <script lang="ts">
-  /** Header control for the active book. With one book it is just the title; with several, a labelled select. */
-  import type { BookSummary } from '$lib/types';
+  /**
+   * Header control for the active book. It lists the books of every world: a series' books grouped under the
+   * series name in story order, standalone books on their own. With one book in all it is just the title.
+   */
+  import { seriesDisplayName, shelfItems } from '$lib/bookshelf';
+  import type { ShelfWorld } from '$lib/types';
 
   let {
-    books,
+    shelf,
     activeId,
     fallbackTitle = 'InkAlly',
     onselect
   }: {
-    books: BookSummary[];
+    shelf: ShelfWorld[];
     activeId: string | null;
     fallbackTitle?: string;
     onselect: (bookId: string) => void;
   } = $props();
 
-  const active = $derived(books.find((b) => b.book_id === activeId) ?? null);
+  const items = $derived(shelfItems(shelf));
+  const all = $derived(shelf.flatMap((w) => w.books));
+  const active = $derived(all.find((b) => b.book_id === activeId) ?? null);
 </script>
 
-{#if books.length > 1}
+{#if all.length > 1}
   <label class="switcher">
     <span class="visually-hidden">Active book</span>
     <select value={activeId ?? ''} onchange={(e) => onselect(e.currentTarget.value)} title="Switch the active book">
-      {#each books as b (b.book_id)}<option value={b.book_id}>{b.series_order}. {b.title}</option>{/each}
+      {#each items as item (item.kind === 'series' ? item.worldId : item.book.book_id)}
+        {#if item.kind === 'series'}
+          <optgroup label={seriesDisplayName(item.name)}>
+            {#each item.books as b (b.book_id)}<option value={b.book_id}>{b.series_order}. {b.title}</option>{/each}
+          </optgroup>
+        {:else}
+          <option value={item.book.book_id}>{item.book.title}</option>
+        {/if}
+      {/each}
     </select>
   </label>
 {:else}

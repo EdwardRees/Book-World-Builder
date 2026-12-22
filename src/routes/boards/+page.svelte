@@ -280,12 +280,29 @@
 
   // ---- boards ----
   async function refreshBoards() {
-    if (!worldId) return;
-    const [b, e] = await Promise.all([data.listBoards(worldId), data.listEntries(worldId)]);
+    const w = worldId;
+    if (!w) return;
+    const [b, e] = await Promise.all([data.listBoards(w), data.listEntries(w)]);
+    if (worldId !== w) return;
     boards = b;
     entries = e;
   }
-  $effect(() => { if (worldId) void run(refreshBoards); });
+  // Another world: the open board belongs to the old one, so it closes (its pending saves still go out).
+  let boardsWorld: string | null = null;
+  $effect(() => {
+    const w = worldId;
+    if (!w) return;
+    untrack(() => {
+      if (boardsWorld && boardsWorld !== w) {
+        void flushAll();
+        loadToken++;
+        detail = null; boardId = null; selectedIds = []; confirmBoardDelete = false; loaded = false; loading = false;
+        clearHistory();
+      }
+      boardsWorld = w;
+      void run(refreshBoards);
+    });
+  });
 
   async function loadImages(items: BoardItem[]) {
     for (const i of items) {

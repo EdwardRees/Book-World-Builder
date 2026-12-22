@@ -39,7 +39,8 @@
   const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : 'never');
   const size = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
   const n = (x: number) => x.toLocaleString();
-  const kindLabel = (k: string) => (k === 'pre-restore' ? 'Before a restore' : k === 'auto' ? 'Automatic' : 'Manual');
+  const KIND_LABELS: Record<string, string> = { 'pre-restore': 'Before a restore', auto: 'Automatic', safety: 'Safety' };
+  const kindLabel = (k: string) => KIND_LABELS[k] ?? 'Manual';
 
   function stamp() {
     const d = new Date();
@@ -192,12 +193,13 @@
       <h2 id="auto-h">Automatic backups</h2>
       <p class="muted">InkAlly keeps the {status?.keep_auto ?? 5} most recent automatic backups (at most one a day, made
         when you open the app after the book has changed) in <code>{status?.dir ?? ''}</code>. Backups made just before a
-        restore are listed too and are kept separately.</p>
+        restore are listed too and are kept separately, as are safety backups (made just before a book is deleted), which
+        are never removed automatically.</p>
       {#if status && status.backups.length === 0}
         <p>No automatic backups yet.</p>
       {:else if status}
         <table>
-          <caption class="sr">Automatic and pre-restore backups, newest first</caption>
+          <caption class="sr">Automatic, pre-restore and safety backups, newest first</caption>
           <thead><tr><th scope="col">Made</th><th scope="col">Type</th><th scope="col" class="num">Size</th><th scope="col"><span class="sr">Action</span></th></tr></thead>
           <tbody>
             {#each status.backups as f (f.name)}

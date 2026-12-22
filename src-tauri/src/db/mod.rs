@@ -18,6 +18,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0014_entry_order", include_str!("migrations/0014_entry_order.sql")),
     ("0015_sibling_links", include_str!("migrations/0015_sibling_links.sql")),
     ("0016_entry_groups", include_str!("migrations/0016_entry_groups.sql")),
+    ("0017_series", include_str!("migrations/0017_series.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -516,6 +517,36 @@ pub(crate) mod tests {
         assert_eq!(crate::commands::family::seed_sibling_links(&conn).unwrap(), 0, "running the seed again adds nothing");
         migrate(&conn).unwrap(); // running again changes nothing
         assert_eq!(conn.query_row("SELECT count(*) FROM sibling_links", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+    }
+
+    #[test]
+    fn migration_0017_flags_multi_book_worlds() {
+        let conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrate_to(&conn, 16).unwrap();
+        conn.execute_batch(
+            "INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w1','One','t','t'), ('w2','Two','t','t');
+             INSERT INTO books (id, world_id, title, series_order, created_at, updated_at) VALUES
+               ('b1','w1','A',1,'t','t'), ('b2','w1','B',2,'t','t'), ('b3','w1','C',3,'t','t'), ('b4','w2','D',1,'t','t');",
+        )
+        .unwrap();
+        let snapshot = |c: &Connection| -> Vec<(String, String, String, String)> {
+            c.prepare("SELECT id, name, created_at, updated_at FROM worlds ORDER BY id")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        let before = snapshot(&conn);
+        migrate(&conn).unwrap();
+        let flag = |id: &str| conn.query_row("SELECT is_series FROM worlds WHERE id=?1", [id], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(flag("w1"), 1);
+        assert_eq!(flag("w2"), 0);
+        assert_eq!(snapshot(&conn), before, "no other column changed");
+        assert_eq!(conn.query_row("SELECT count(*) FROM books", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
+        migrate(&conn).unwrap(); // running again changes nothing
+        assert_eq!(flag("w1"), 1);
     }
 
     #[test]
