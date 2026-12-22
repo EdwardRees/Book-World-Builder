@@ -375,7 +375,8 @@ pub struct DeleteReport {
     pub usage: AssetUsage,
 }
 
-/// Deletes an asset and its file. Refuses (deleted = false) while anything still references it,
+/// Deletes an asset and its file (the file stays while another asset row names it: a book that left its series took
+/// a copy of the row, not of the file). Refuses (deleted = false) while anything still references it,
 /// unless `force`; with `force`, references are left dangling (entry/map profile links are cleared by
 /// the schema's ON DELETE SET NULL, and board image items are removed) and the report says what was affected.
 pub fn delete_asset(conn: &Connection, data_dir: &Path, id: &str, force: bool) -> DbResult<DeleteReport> {
@@ -391,6 +392,11 @@ pub fn delete_asset(conn: &Connection, data_dir: &Path, id: &str, force: bool) -
     }
     let path = resolve_asset_path(data_dir, &rel)?;
     conn.execute("DELETE FROM assets WHERE id=?1", [id])?;
+    // A book that left a series took a copy of the row naming the same file: the file stays while one names it.
+    let shared: i64 = conn.query_row("SELECT count(*) FROM assets WHERE rel_path=?1", [&rel], |r| r.get(0))?;
+    if shared > 0 {
+        return Ok(DeleteReport { deleted: true, usage });
+    }
     match std::fs::remove_file(&path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -743,6 +749,26 @@ mod tests {
         // unreferenced assets delete without force
         let b = import_asset(&c, &data, &w, &t.file("q.png", &png(1, 1, 4))).unwrap();
         assert!(delete_asset(&c, &data, &b.id, false).unwrap().deleted);
+    }
+
+    #[test]
+    fn delete_keeps_a_file_another_asset_row_shares() {
+        // A book leaving a series takes a copy of the asset row that names the same file.
+        let (c, w, t, data) = setup();
+        let a = import_asset(&c, &data, &w, &t.file("p.png", &png(1, 1, 5))).unwrap();
+        let copy = new_id();
+        c.execute(
+            "INSERT INTO assets (id, world_id, rel_path, file_name, mime_type, byte_size, sha256, alt_text, created_at)
+             SELECT ?1, world_id, rel_path, file_name, mime_type, byte_size, sha256, alt_text, created_at FROM assets WHERE id=?2",
+            params![copy, a.id],
+        )
+        .unwrap();
+        let file = data.join(format!("assets/{}.png", a.id));
+        assert!(delete_asset(&c, &data, &a.id, false).unwrap().deleted);
+        assert!(file.is_file(), "the copy still shows it");
+        assert_eq!(read_asset_bytes(&c, &data, &copy, &format!("assets/{}.png", a.id)).unwrap(), png(1, 1, 5));
+        assert!(delete_asset(&c, &data, &copy, false).unwrap().deleted);
+        assert!(!file.exists(), "the last row takes the file with it");
     }
 
     #[test]

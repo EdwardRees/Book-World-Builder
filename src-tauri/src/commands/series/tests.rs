@@ -553,7 +553,7 @@ fn combine_requires_a_valid_name_and_sets_is_series() {
 }
 
 /// Every row of every table (search tables and their shadow tables included), sorted.
-fn snapshot(c: &Connection) -> Vec<String> {
+pub(super) fn snapshot(c: &Connection) -> Vec<String> {
     let tables: Vec<String> = c
         .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
         .unwrap()

@@ -409,8 +409,8 @@ pub fn join_series(
     join_series_with(conn, book_id, target_world_id, choices, new_series_name, None)
 }
 
-// Used by leave_series (next task); until then only the tests call it.
-#[allow(dead_code)]
+// Only the tests reach leave_series until its command lands (plan C, Task 3), which re-exports it.
+#[cfg_attr(not(test), allow(dead_code))]
 mod leave;
 mod merge;
 
