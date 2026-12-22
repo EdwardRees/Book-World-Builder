@@ -20,7 +20,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # `desktop` is the Tauri app (the default). `web` is the in-browser build (see WEB.md): build it with
 # `--no-default-features --features web --target wasm32-unknown-unknown`.
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-plugin-dialog", "dep:tauri-build", "rusqlite/bundled"]
+desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-plugin-dialog", "dep:tauri-build", "dep:reqwest", "dep:sysinfo", "dep:fs4", "rusqlite/bundled"]
 web = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:sqlite-wasm-rs", "dep:sqlite-wasm-vfs", "chrono/wasmbind", "uuid/js"]
 
 [[bin]]
@@ -54,6 +54,9 @@ spellbook = "0.4.2"
 sha2 = "0.11.2"
 imagesize = "0.15.0"
 base64 = "0.23.1"
+reqwest = { version = "0.13.5", default-features = false, optional = true }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"], optional = true }
+fs4 = { version = "1.1.1", default-features = false, features = ["sync"], optional = true }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

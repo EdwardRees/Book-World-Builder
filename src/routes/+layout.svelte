@@ -11,7 +11,7 @@
   import BookSwitcher from '$lib/components/BookSwitcher.svelte';
   import SideNav from '$lib/components/SideNav.svelte';
   import { goto } from '$app/navigation';
-  import { NAV, areaTarget, locate } from '$lib/nav';
+  import { NAV, areaTarget, locate, navFor } from '$lib/nav';
   import { dataReady, inTauri } from '$lib/data';
   import { web } from '$lib/stores/web.svelte';
   import WebNotices from '$lib/components/WebNotices.svelte';
@@ -143,7 +143,7 @@
   <WebNotices />
   {#if manuscript.error}<div class="err" role="alert">{manuscript.error}</div>{/if}
   <div class="shell">
-    <SideNav areas={NAV} activeAreaId={here?.area.id ?? null} activeHref={here?.page.href ?? null}
+    <SideNav areas={navFor(inTauri)} activeAreaId={here?.area.id ?? null} activeHref={here?.page.href ?? null}
              open={listOpen} {narrow} onopenchange={setListOpen} onnavigate={() => { if (narrow) sheetOpen = false; }}
              lastPages={settings.lastPages} onopenarea={openArea} />
     <div class="body">{@render children()}</div>

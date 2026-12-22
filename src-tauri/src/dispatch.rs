@@ -178,6 +178,16 @@ mod tests {
         assert_eq!(snake_to_camel("id"), "id");
     }
 
+    /// Commands that exist only in the desktop build: the shared list, plus the lists of desktop-gated modules (so their
+    /// names are never compiled into the web build).
+    fn desktop_only() -> Vec<&'static str> {
+        #[allow(unused_mut)]
+        let mut v: Vec<&'static str> = DESKTOP_ONLY.to_vec();
+        #[cfg(feature = "desktop")]
+        v.extend(crate::local_ai::commands::COMMAND_NAMES);
+        v
+    }
+
     /// The names inside `tauri::generate_handler![...]` in lib.rs.
     fn registered() -> Vec<String> {
         let src = include_str!("lib.rs");
@@ -194,7 +204,7 @@ mod tests {
     fn every_desktop_command_is_in_the_dispatch_table_or_on_the_desktop_only_list() {
         let table: Vec<&str> = COMMAND_NAMES.iter().map(|(n, _)| *n).collect();
         for name in registered() {
-            assert!(table.contains(&name.as_str()) || DESKTOP_ONLY.contains(&name.as_str()), "{name} is registered with Tauri but is neither in the dispatch table nor DESKTOP_ONLY");
+            assert!(table.contains(&name.as_str()) || desktop_only().contains(&name.as_str()), "{name} is registered with Tauri but is neither in the dispatch table nor DESKTOP_ONLY");
         }
     }
 
@@ -204,7 +214,7 @@ mod tests {
         for (n, _) in COMMAND_NAMES {
             assert!(reg.iter().any(|r| r == n), "{n} is in the dispatch table but not registered in lib.rs generate_handler!");
         }
-        for n in DESKTOP_ONLY {
+        for n in desktop_only() {
             assert!(reg.iter().any(|r| r == n), "{n} is DESKTOP_ONLY but not registered");
         }
         let mut sorted: Vec<&str> = COMMAND_NAMES.iter().map(|(n, _)| *n).collect();

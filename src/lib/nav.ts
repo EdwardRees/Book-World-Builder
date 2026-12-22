@@ -8,6 +8,8 @@ export type NavPage = {
   description: string;
   /** Further routes (SvelteKit patterns, e.g. `/wiki/[slug]`) that belong to this page. */
   covers?: string[];
+  /** Not listed in the browser version (the page is there, but only explains that it needs the desktop app). */
+  desktopOnly?: boolean;
 };
 
 export type NavArea = {
@@ -62,10 +64,17 @@ export const NAV: NavArea[] = [
     id: 'system', label: 'System', description: 'App and data',
     pages: [
       { href: '/backup', label: 'Backup', description: 'Snapshots and restore' },
+      { href: '/local-ai', label: 'Local AI', description: 'Run AI on this computer', desktopOnly: true },
       { href: '/themes', label: 'Themes', description: 'Colours and fonts for the app' }
     ]
   }
 ];
+
+/** The navigation for the running app: the browser version drops pages that only exist on the desktop. */
+export function navFor(desktop: boolean, nav: NavArea[] = NAV): NavArea[] {
+  if (desktop) return nav;
+  return nav.map((a) => ({ ...a, pages: a.pages.filter((p) => !p.desktopOnly) })).filter((a) => a.pages.length > 0);
+}
 
 /** Routes deliberately outside the navigation (they render without app chrome). */
 export const CHROMELESS_ROUTES = ['/print'];

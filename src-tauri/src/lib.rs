@@ -9,6 +9,8 @@ mod export;
 mod import;
 #[cfg(feature = "desktop")]
 mod legacy;
+#[cfg(feature = "desktop")]
+mod local_ai;
 mod mentions;
 mod spell;
 #[cfg(feature = "web")]
@@ -37,6 +39,11 @@ pub fn run() {
             std::fs::create_dir_all(dir.join("assets"))?;
             commands::themes::seed_examples(&commands::themes::themes_dir(&dir));
             app.manage(AppDir(dir.clone()));
+            app.manage(local_ai::commands::AiState::new(local_ai::service::LocalAi::new(
+                dir.clone(),
+                local_ai::client::Endpoint::from_env_value(std::env::var("OLLAMA_HOST").ok().as_deref()),
+                Box::new(local_ai::service::RealMachine),
+            )));
             // Safety net: at most one automatic backup a day, off the main thread. It runs under the
             // database lock (so it cannot overlap a restore) and never blocks or fails startup.
             let handle = app.handle().clone();
@@ -60,6 +67,13 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            local_ai::commands::local_ai_status,
+            local_ai::commands::local_ai_start_ollama,
+            local_ai::commands::local_ai_pull,
+            local_ai::commands::local_ai_cancel_pull,
+            local_ai::commands::ai_embed,
+            local_ai::commands::ai_chat,
+            local_ai::commands::ai_cancel_chat,
             get_book,
             list_books_cmd,
             create_book_cmd,
