@@ -10,6 +10,8 @@ mod import;
 #[cfg(feature = "desktop")]
 mod legacy;
 #[cfg(feature = "desktop")]
+mod extensions;
+#[cfg(feature = "desktop")]
 mod local_ai;
 mod mentions;
 mod spell;
