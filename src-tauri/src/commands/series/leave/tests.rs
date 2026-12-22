@@ -241,6 +241,7 @@ fn closure_takes_maps_and_glossary_terms_the_book_references() {
     let vex = term("Vexstone");
     term("Orb");
     term("Nimbus");
+    term("  "); // blank: matches nothing
 
     let k = leave_closure(&c, &two).unwrap();
     assert_eq!(k.map_ids, sorted(&[&m_place, &m_pin]));
@@ -259,4 +260,53 @@ fn closure_refuses_the_only_book_of_a_world() {
     assert!(matches!(err, DbError::Invalid(_)), "{err}");
     assert!(err.to_string().contains("only book"), "{err}");
     assert!(matches!(leave_closure(&c, "nope"), Err(DbError::NotFound(_))));
+}
+
+#[test]
+fn closure_takes_assets_the_book_embeds_in_its_text_and_style() {
+    let c = open_in_memory().unwrap();
+    let (w, _, two) = series(&c);
+    let elsewhere = create_standalone_book(&c, "Else", None, None).unwrap();
+    let (img, brk, note, style, foreign) = (asset(&c, &w), asset(&c, &w), asset(&c, &w), asset(&c, &w), asset(&c, &elsewhere.world_id));
+    asset(&c, &w); // not used
+    let ch = chapter(&c, &two, "x");
+    let content = serde_json::json!({"type":"doc","content":[
+        {"type":"paragraph","content":[{"type":"image","attrs":{"assetId": img, "alt":"a"}}]},
+        {"type":"sceneBreak","attrs":{"style":"asset","assetId": brk}},
+        {"type":"image","attrs":{"assetId": foreign}},
+        {"type":"image","attrs":{"assetId": "missing"}}]});
+    crate::commands::chapters::save_chapter_content(&c, &ch, &content.to_string(), 300).unwrap();
+    let notes = serde_json::json!({"type":"doc","content":[{"type":"image","attrs":{"assetId": note}}]});
+    c.execute("UPDATE chapters SET notes=?1 WHERE id=?2", [&notes.to_string(), &ch]).unwrap();
+    let cfg = serde_json::json!({"scene_break":{"style":"asset","asset_id": style}});
+    c.execute("UPDATE book_styles SET config=?2 WHERE book_id=?1", [&two, &cfg.to_string()]).unwrap();
+    let k = leave_closure(&c, &two).unwrap();
+    assert_eq!(k.asset_ids, sorted(&[&img, &brk, &note, &style]));
+}
+
+#[test]
+fn cleared_links_are_every_optional_link_of_a_copied_table() {
+    let c = open_in_memory().unwrap();
+    let tables = [
+        "entries", "aliases", "tags", "entry_tags", "entry_groups", "entry_templates", "assets", "relationships", "memberships",
+        "family_links", "sibling_links", "partnerships", "timeline_events", "timeline_event_participants", "calendars", "facts",
+        "fact_knowledge", "maps", "map_pins", "map_regions", "map_paths", "glossary_terms",
+    ];
+    let mut schema = Vec::new();
+    for t in tables {
+        let mut st = c.prepare("SELECT \"from\", \"table\", on_delete FROM pragma_foreign_key_list(?1) WHERE \"table\" <> 'worlds'").unwrap();
+        for r in st.query_map([t], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).unwrap() {
+            let (col, target, on_delete) = r.unwrap();
+            if on_delete == "SET NULL" {
+                schema.push((t.to_string(), col, target));
+            } else {
+                assert_eq!(on_delete, "CASCADE", "{t}.{col}: a required link must point inside the closure");
+            }
+        }
+    }
+    schema.sort();
+    let mut listed: Vec<(String, String, String)> =
+        CLEARED_LINKS.iter().map(|(t, c, x)| (t.to_string(), c.to_string(), x.to_string())).collect();
+    listed.sort();
+    assert_eq!(listed, schema);
 }
