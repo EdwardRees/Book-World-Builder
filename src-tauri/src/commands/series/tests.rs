@@ -1532,3 +1532,16 @@ fn check_join_of_a_valid_join_is_ok_and_changes_nothing() {
     join_series(&c, &book, &target, &[merge(&im, &sm)], None).unwrap();
     assert_eq!(n(&c, "SELECT count(*) FROM worlds WHERE id=?1", [&old]), 0);
 }
+
+#[test]
+fn merge_repoints_entry_link_fields() {
+    let c = open_in_memory().unwrap();
+    let (target, book, old) = series_and_solo(&c);
+    let survivor = entry(&c, &target, "character", "Anna");
+    let incoming = entry(&c, &old, "character", "Anna");
+    let fort = entry(&c, &old, "place", "Fort");
+    c.execute("UPDATE entries SET fields=?1 WHERE id=?2", [&json!({"ruler": incoming, "note": "old"}).to_string(), &fort]).unwrap();
+    join_series(&c, &book, &target, &[merge(&incoming, &survivor)], None).unwrap();
+    let fields: serde_json::Value = serde_json::from_str(&s(&c, "SELECT fields FROM entries WHERE id=?1", [&fort])).unwrap();
+    assert_eq!(fields, json!({"ruler": survivor, "note": "old"}), "the entry-link follows the merge");
+}

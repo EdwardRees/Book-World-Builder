@@ -902,6 +902,17 @@ fn leave_rolls_back_on_failure() {
     let c = open_in_memory().unwrap();
     let f = fixture(&c);
     tag(&c, &f.w, "crew", &[&f.mira]);
+    let pic = asset(&c, &f.w);
+    c.execute("INSERT INTO asset_blobs (asset_id, bytes) VALUES (?1, x'00')", [&pic]).unwrap();
+    c.execute("UPDATE entries SET profile_asset_id=?1 WHERE id=?2", [&pic, &f.mira]).unwrap();
+    crate::commands::books::set_active_book(&c, &f.two).unwrap();
+    c.execute("INSERT INTO settings (key, value) VALUES ('chapters_pov', ?1)", [&f.povo])
+        .unwrap();
+    c.execute(
+        "INSERT INTO slug_redirects (world_id, old_slug, entry_id) VALUES (?1,'mira-old',?2)",
+        [&f.w, &f.mira],
+    )
+    .unwrap();
     let cal = calendar(&c, &f.w, true);
     add(
         &c,
@@ -1094,6 +1105,13 @@ fn after_leave_every_link_stays_inside_one_world() {
     )
     .unwrap();
     uses(&c, &f.one, &f.mira);
+    // Entry-link infobox fields: one to an entry left behind, one to a copied entry.
+    c.execute(
+        "UPDATE entries SET fields=?1 WHERE id=?2",
+        [&json!({"rival": f.una, "ally": f.ben, "role": "pilot"}).to_string(), &f.mira],
+    )
+    .unwrap();
+    crate::commands::chapters::create_manual_revision(&c, &f.ch2).unwrap();
     links_stay_inside_one_world(&c);
 
     let nw = leave_series(&c, &f.two).unwrap().world_id;
@@ -1103,6 +1121,18 @@ fn after_leave_every_link_stays_inside_one_world() {
     let mut text = strs(&c, "SELECT body || notes || fields FROM entries WHERE world_id=?1", [&nw]);
     text.extend(strs(&c, "SELECT content || notes FROM chapters WHERE book_id=?1", [&f.two]));
     text.extend(strs(&c, "SELECT config FROM book_styles WHERE book_id=?1", [&f.two]));
+    text.extend(strs(
+        &c,
+        "SELECT content FROM chapter_revisions WHERE chapter_id IN (SELECT id FROM chapters WHERE book_id=?1)",
+        [&f.two],
+    ));
+    assert!(n(&c, "SELECT count(*) FROM chapter_revisions WHERE chapter_id=?1", [&f.ch2]) > 0);
+    let fields: serde_json::Value = serde_json::from_str(&s(&c, "SELECT fields FROM entries WHERE id=?1", [&copy_of(&c, &nw, &f.mira)])).unwrap();
+    assert_eq!(
+        fields,
+        json!({"ally": copy_of(&c, &nw, &f.ben), "role": "pilot"}),
+        "a link to an entry left behind is cleared"
+    );
     let text = text.join("\n");
     for t in strs(
         &c,

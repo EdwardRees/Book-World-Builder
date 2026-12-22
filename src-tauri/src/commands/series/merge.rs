@@ -566,8 +566,9 @@ fn check_place_loop(tx: &Connection, survivor: &str) -> DbResult<()> {
 // Entry ids inside documents
 // ---------------------------------------------------------------
 
-/// `wikiLink` nodes store the linked entry's id (`attrs.entryId`) as a hint that survives renames. Points the hints
-/// at merged-away entries to their survivors, in every rich-text document of the target world.
+/// Entry ids stored in documents: `wikiLink` nodes' `attrs.entryId` (a hint that survives renames) and entry-link
+/// infobox fields (the linked entry's id). Points those naming merged-away entries at their survivors, in every
+/// document and fields object of the target world.
 fn rewrite_link_ids(tx: &Connection, target: &str, map: &HashMap<String, String>) -> DbResult<()> {
     if map.is_empty() {
         return Ok(());
@@ -576,46 +577,20 @@ fn rewrite_link_ids(tx: &Connection, target: &str, map: &HashMap<String, String>
     let places = [
         ("entries", "body", "world_id=?1".to_string()),
         ("entries", "notes", "world_id=?1".to_string()),
+        ("entries", "fields", "world_id=?1".to_string()),
         ("chapters", "content", format!("book_id IN ({books})")),
         ("chapters", "notes", format!("book_id IN ({books})")),
         ("chapter_revisions", "content", format!("chapter_id IN (SELECT id FROM chapters WHERE book_id IN ({books}))")),
     ];
     for (t, col, scope) in places {
-        let rows: Vec<(String, String)> = tx
-            .prepare(&format!("SELECT id, {col} FROM {t} WHERE {scope} AND instr({col}, '\"entryId\"') > 0"))?
-            .query_map([target], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<_, _>>()?;
+        let rows: Vec<(String, String)> =
+            tx.prepare(&format!("SELECT id, {col} FROM {t} WHERE {scope}"))?.query_map([target], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
         for (id, text) in rows {
             let Ok(mut v) = serde_json::from_str::<Value>(&text) else { continue };
-            if repoint_link_ids(&mut v, map) {
+            if super::remap_ids(&mut v, map) {
                 tx.execute(&format!("UPDATE {t} SET {col}=?1 WHERE id=?2"), params![v.to_string(), id])?;
             }
         }
     }
     Ok(())
-}
-
-fn repoint_link_ids(v: &mut Value, map: &HashMap<String, String>) -> bool {
-    let mut changed = false;
-    match v {
-        Value::Object(o) => {
-            let is_link = o.get("type").and_then(Value::as_str) == Some("wikiLink");
-            if let Some(attrs) = o.get_mut("attrs").and_then(Value::as_object_mut).filter(|_| is_link)
-                && let Some(to) = attrs.get("entryId").and_then(Value::as_str).and_then(|id| map.get(id)).cloned()
-            {
-                attrs.insert("entryId".into(), Value::String(to));
-                changed = true;
-            }
-            for child in o.values_mut() {
-                changed |= repoint_link_ids(child, map);
-            }
-        }
-        Value::Array(a) => {
-            for child in a {
-                changed |= repoint_link_ids(child, map);
-            }
-        }
-        _ => {}
-    }
-    changed
 }
