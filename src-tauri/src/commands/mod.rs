@@ -154,6 +154,10 @@ pub fn join_series_cmd(
     db.with(|c| series::join_series(c, &book_id, &target_world_id, &choices, new_series_name))
 }
 
+pub fn leave_series_cmd(db: State<Db>, book_id: String) -> DbResult<ShelfWorld> {
+    db.with(|c| series::leave_series(c, &book_id))
+}
+
 pub fn set_active_book_cmd(db: State<Db>, book_id: String) -> DbResult<BookInfo> {
     db.with(|c| books::set_active_book(c, &book_id))
 }

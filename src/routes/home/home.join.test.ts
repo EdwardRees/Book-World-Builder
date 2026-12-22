@@ -180,7 +180,9 @@ describe('Join a series… in the book menus', () => {
       await settle();
       expect(document.querySelector(`[data-book="${id}"] [data-menu="join-series"]`)!.textContent).toBe('Join a series…');
     }
-    expect(document.querySelector('[data-book="s1"] [data-menu="join-series"], [data-book="s1"] [data-act="menu"]')).toBeNull();
+    document.querySelector<HTMLButtonElement>('[data-book="s1"] [data-act="menu"]')!.click();
+    await settle();
+    expect(document.querySelector('[data-book="s1"] [data-menu="join-series"]')).toBeNull();
   });
 
   it('is offered in Manage for standalone books only, and opens the same dialog', async () => {
@@ -301,7 +303,8 @@ describe('the join dialog', () => {
     expect(shelfGroups()[0]).toEqual({ label: 'The Saga', books: ['s1', 's2', 'lone'] });
     await new Promise((r) => setTimeout(r, 60)); // the live region is cleared, then filled, so a repeat is read again
     expect(document.querySelector('[data-home-status]')!.textContent).toBe('“Lone” joined the series “The Saga”.');
-    expect(document.activeElement).toBe(document.querySelector('[data-book="lone"] button.book'));
+    // the book in its series still has a menu (to leave), so focus returns to the button the dialog was opened from
+    expect(document.activeElement).toBe(document.querySelector('[data-book="lone"] [data-act="menu"]'));
   });
 
   it('with no matches goes straight from the target to the confirm step', async () => {

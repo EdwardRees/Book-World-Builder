@@ -309,6 +309,31 @@ mod tests {
     }
 
     #[test]
+    fn leave_series_is_a_web_command() {
+        assert!(COMMAND_NAMES.contains(&("leave_series_cmd", false)), "leave_series_cmd takes no file or folder");
+    }
+
+    #[test]
+    fn dispatch_leaves_a_series() {
+        let c = ctx();
+        let first = dispatch(&c, "get_book", &json!({})).unwrap();
+        let world_id = first["world_id"].as_str().unwrap().to_string();
+        let second = dispatch(&c, "create_book_cmd", &json!({ "worldId": world_id, "title": "Second", "subtitle": null })).unwrap();
+        let second_id = second["book_id"].as_str().unwrap().to_string();
+        let left = dispatch(&c, "leave_series_cmd", &json!({ "bookId": second_id })).unwrap();
+        assert_eq!(left["name"], "Second");
+        assert_eq!(left["is_series"], false);
+        assert_ne!(left["world_id"], world_id);
+        assert_eq!(left["books"].as_array().unwrap().len(), 1);
+        assert_eq!(left["books"][0]["book_id"], second_id);
+        assert_eq!(dispatch(&c, "list_shelf_cmd", &json!({})).unwrap().as_array().unwrap().len(), 2);
+        // the book now alone in its world cannot leave; the refusal is the leave's own, not a bad argument
+        let err = dispatch(&c, "leave_series_cmd", &json!({ "bookId": second_id })).unwrap_err();
+        assert!(!err.is_empty() && !err.contains("Invalid argument"), "{err}");
+        assert!(dispatch(&c, "leave_series_cmd", &json!({})).unwrap_err().contains("bookId"));
+    }
+
+    #[test]
     fn commit_import_takes_an_optional_paragraph_default() {
         let c = ctx();
         let book = dispatch(&c, "get_book", &json!({})).unwrap();

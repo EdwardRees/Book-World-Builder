@@ -178,6 +178,38 @@ class Manuscript {
   }
 
   /**
+   * Takes a book out of its series into a new standalone world. When it is the active book its info is re-read (world
+   * pages follow its new `world_id`) and the open chapter is reloaded, as the leave pointed its links, POV and location
+   * at the copies. When another book leaves the active book's series, that world lost mentions and chapter bounds:
+   * `worldEpoch` is bumped and its book list reloads. Refreshes the shelf. Callers flush edits and take the safety
+   * backup first; a refused leave rejects and changes nothing here.
+   * Once the leave has committed this never rejects: failed re-reads fall back to what is known (the new world's id and
+   * books, or the old list without the book), and the shelf catches up on its next refresh.
+   */
+  async leaveSeries(bookId: string) {
+    if (this.replacing) throw new Error(REPLACE_RUNNING);
+    const inActiveWorld = this.books.some((b) => b.book_id === bookId);
+    const world = await data.leaveSeries(bookId);
+    if (this.book?.book_id === bookId) {
+      const before = this.book;
+      this.#setBook(await data.getBook().catch(() => ({ ...before, world_id: world.world_id })));
+      const open = this.current;
+      if (open?.book_id === bookId) {
+        const fresh = await data.getChapter(open.id).catch(() => null);
+        if (fresh && this.current?.id === open.id) await this.#show(fresh);
+      }
+    } else if (inActiveWorld) this.worldEpoch++;
+    try {
+      await this.refreshBooks();
+    } catch {
+      if (this.book?.world_id === world.world_id) this.books = world.books;
+      else this.books = this.books.filter((b) => b.book_id !== bookId);
+    }
+    await this.#refreshShelfQuietly();
+    return world;
+  }
+
+  /**
    * Opens a chapter in the editor. A chapter of another book (reached from "appears in", the wiki, the
    * timeline, search...) makes that book the active one first, so the outline and the editor agree.
    */

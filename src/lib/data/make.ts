@@ -48,6 +48,7 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
       invoke('check_join_cmd', { bookId, targetWorldId, choices, newSeriesName }),
     joinSeries: (bookId, targetWorldId, choices, newSeriesName = null) =>
       invoke('join_series_cmd', { bookId, targetWorldId, choices, newSeriesName }),
+    leaveSeries: (bookId) => invoke('leave_series_cmd', { bookId }),
     safetyBackup: () => invoke('safety_backup_cmd'),
     purgeOrphanAssets: async () => {
       await invoke('purge_orphan_assets_cmd');

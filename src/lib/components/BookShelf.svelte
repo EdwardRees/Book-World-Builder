@@ -21,6 +21,7 @@
     onaddtoseries,
     onnameseries,
     onjoinseries,
+    onleaveseries,
     worldHref
   }: {
     items: ShelfItem[];
@@ -36,6 +37,8 @@
     onnameseries?: (worldId: string, name: string) => Promise<void>;
     /** "Join a series…" for a book alone in its world (standalone, or a named series of one); the page opens the dialog. */
     onjoinseries?: (bookId: string) => void;
+    /** "Leave series…" for a book of a world with 2+ books; the page opens the dialog. */
+    onleaveseries?: (bookId: string) => void;
     worldHref: string;
   } = $props();
 
@@ -70,16 +73,18 @@
   });
 
   /**
-   * The book menu. Each entry is one line; Plan B/C add "Join a series…" and "Leave series…" here.
+   * The book menu. Each entry is one line: a book alone in its world can start a series or join one; a book sharing
+   * its world with others can leave it.
    */
   type Action = { id: string; label: string; run: () => void };
   function bookActions(worldId: string, book: BookSummary, inSeries: boolean, alone: boolean): Action[] {
     const acts: Action[] = [];
     if (!inSeries && onnameseries) acts.push({ id: 'start-series', label: 'Start new series with this book', run: () => startNaming(worldId, book.book_id, '') });
     if (alone && onjoinseries) acts.push({ id: 'join-series', label: 'Join a series…', run: () => onjoinseries(book.book_id) });
+    if (!alone && onleaveseries) acts.push({ id: 'leave-series', label: 'Leave series…', run: () => onleaveseries(book.book_id) });
     return acts;
   }
-  /** How many books each world holds: only a book alone in its world can join a series. */
+  /** How many books each world holds: only a book alone in its world can join a series, only one with company can leave. */
   const worldSize = $derived(items.reduce((m, it) => m.set(it.worldId, (m.get(it.worldId) ?? 0) + (it.kind === 'series' ? it.books.length : 1)), new Map<string, number>()));
 
   let menuFor = $state<string | null>(null);

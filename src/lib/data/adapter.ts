@@ -44,6 +44,9 @@ export interface DataAdapter {
   /** Moves the book into the target world with one choice per matched entry. A one-book target becomes a series
    *  (named newSeriesName). Take the safety backup first. */
   joinSeries(bookId: string, targetWorldId: string, choices: JoinChoice[], newSeriesName?: string | null): Promise<ShelfWorld>;
+  /** Takes a book out of its series (a world with 2+ books) into a new standalone world named after it, with copies of
+   *  the entries it uses; the series keeps everything. Resolves to the new world. Take the safety backup first. */
+  leaveSeries(bookId: string): Promise<ShelfWorld>;
   /** Desktop: writes a safety-<time>.zip into the backups folder (listed on the Backup page, never rotated away) and
    *  resolves to its file name. Web: resolves to null at once (it relies on transactions). */
   safetyBackup(): Promise<string | null>;
