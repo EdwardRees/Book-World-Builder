@@ -17,7 +17,7 @@ import type {
   PartnershipInput, PartnershipUpdate, PlaceChild, PlaceConnections, PlaceRef, PlaceTreeNode,
   AuditCheckId, AuditDismissal, AuditReport,
   AgeInfo, CalendarInput, CalendarRecord, LifeDates, StoryDate, TimelineEvent, TimelineEventInput,
-  Asset, AssetUsage, ThemeList, UserTheme, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, LegacyFound, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterOverview, ChapterSummary, ImportChapterInput, ImportPreview, ParaFormat, ReplaceEdit, ReplaceResult, Revision, SaveResult
+  Asset, AssetUsage, ThemeList, UserTheme, BookInfo, BookLayoutSettings, BookLayoutState, BookStyle, BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, DeleteReport, ShelfWorld, MatchCandidate, JoinPreview, JoinChoice, MissingAlt, BackupInfo, BackupPreview, BackupRef, BackupStatus, LegacyFound, RestoreReport, ExportOptions, ExportResult, WikiExportResult, WikiSiteOptions, WikiSiteReport, EpubOptions, EpubPreview, PrintDocument, PrintOptions, Chapter, ChapterKind, ChapterMeta, ChapterOverview, ChapterSummary, ImportChapterInput, ImportPreview, ParaFormat, ReplaceEdit, ReplaceResult, Revision, SaveResult
 } from '$lib/types';
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -30,6 +30,29 @@ export interface DataAdapter {
   listBooks(worldId: string): Promise<BookSummary[]>;
   /** Appended at the end of the story order. Title is required. */
   createBook(worldId: string, title: string, subtitle?: string | null, author?: string | null): Promise<BookInfo>;
+  /** Every world with its books, oldest world first: standalone books and series. */
+  listShelf(): Promise<ShelfWorld[]>;
+  /** A new book in a world of its own. Title is required. */
+  createStandaloneBook(title: string, subtitle?: string | null, author?: string | null): Promise<BookInfo>;
+  /** Names a world as a series (1 to 80 characters); a one-book world becomes a series too. */
+  nameSeries(worldId: string, name: string): Promise<ShelfWorld>;
+  /** What joining the book into the target world would do (matches to decide on, entries that move). Changes nothing. */
+  previewJoin(bookId: string, targetWorldId: string): Promise<JoinPreview>;
+  /** A dry run of joinSeries with the same arguments: resolves when the join would go through, rejects with the join's
+   *  own refusal otherwise. Changes nothing; call it before the safety backup so a refused join leaves no backup. */
+  checkJoin(bookId: string, targetWorldId: string, choices: JoinChoice[], newSeriesName?: string | null): Promise<void>;
+  /** Moves the book into the target world with one choice per matched entry. A one-book target becomes a series
+   *  (named newSeriesName). Take the safety backup first. */
+  joinSeries(bookId: string, targetWorldId: string, choices: JoinChoice[], newSeriesName?: string | null): Promise<ShelfWorld>;
+  /** Takes a book out of its series (a world with 2+ books) into a new standalone world named after it, with copies of
+   *  the entries it uses; the series keeps everything. Resolves to the new world. Take the safety backup first. */
+  leaveSeries(bookId: string): Promise<ShelfWorld>;
+  /** Desktop: writes a safety-<time>.zip into the backups folder (listed on the Backup page, never rotated away) and
+   *  resolves to its file name. Web: resolves to null at once (it relies on transactions). */
+  safetyBackup(): Promise<string | null>;
+  /** Desktop: deletes image files no asset record refers to (left behind when a world is deleted). Web: resolves at
+   *  once (images live in the database and go with their rows). */
+  purgeOrphanAssets(): Promise<void>;
   /** Must list every book of the world exactly once; renumbers 1..n. */
   reorderBooks(worldId: string, orderedIds: string[]): Promise<BookSummary[]>;
   /** What deleting would remove (for the confirmation). */

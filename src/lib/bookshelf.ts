@@ -1,4 +1,5 @@
 import { contrastRatio } from '$lib/themes/contrast';
+import type { BookSummary, ShelfWorld } from '$lib/types';
 
 /** The home page view: books as a shelf of spines, or the manage list. */
 export type HomeView = 'shelf' | 'manage';
@@ -42,4 +43,24 @@ export function spineColors(bookId: string): { bg: string; fg: string } {
     }
     light -= 0.02;
   }
+}
+
+/** One thing on the shelf: a series (a world shown as a series) or a standalone book. */
+export type ShelfItem =
+  | { kind: 'series'; worldId: string; name: string; books: BookSummary[] }
+  | { kind: 'book'; worldId: string; book: BookSummary };
+
+/** Series stay grouped, their books in story order (`series_order`); any other world shows its book on its own. World order is kept. */
+export function shelfItems(shelf: ShelfWorld[]): ShelfItem[] {
+  return shelf.flatMap((w): ShelfItem[] =>
+    w.is_series
+      ? [{ kind: 'series', worldId: w.world_id, name: w.name, books: [...w.books].sort((a, b) => a.series_order - b.series_order) }]
+      : w.books.map((book) => ({ kind: 'book', worldId: w.world_id, book }))
+  );
+}
+
+/** A series' name for display: the default world name and blanks read as "Untitled series". */
+export function seriesDisplayName(name: string): string {
+  const n = name.trim();
+  return n === '' || n === 'My World' ? 'Untitled series' : n;
 }

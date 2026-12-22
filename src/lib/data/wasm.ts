@@ -21,4 +21,10 @@ export const webCore = createClient(() => {
   if (typeof Worker === 'undefined') throw new Error('This browser does not support Web Workers, which InkAlly needs. Please use a current version of Chrome, Edge, Firefox or Safari.');
   return new Worker(new URL('./web/worker.ts', import.meta.url), { type: 'module' }) as never;
 }, beforeInit);
-export const wasmAdapter = makeAdapter(webCore.invoke, { call: webCore.callBytes, download: downloadFile, print: (html, title) => printHtml(html, title) });
+export const wasmAdapter = {
+  ...makeAdapter(webCore.invoke, { call: webCore.callBytes, download: downloadFile, print: (html, title) => printHtml(html, title) }),
+  /** The browser has no zip backup; edits run in transactions, so a safety backup is a no-op here. */
+  safetyBackup: async () => null,
+  /** Images live in the database here and are deleted with their rows: no files to clean up. */
+  purgeOrphanAssets: async () => {},
+};

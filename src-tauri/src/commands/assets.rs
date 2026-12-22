@@ -79,15 +79,20 @@ pub fn assets_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(ASSETS_SUBDIR)
 }
 
+/// The file name inside the assets folder that a stored `rel_path` names: exactly `assets/<single file name>`, not
+/// hidden. None for anything else (including the browser build's `db/<id>.<ext>`, which names no file).
+fn stored_file_name(rel_path: &str) -> Option<&str> {
+    let comps: Vec<Component> = Path::new(rel_path).components().collect();
+    let [Component::Normal(dir), Component::Normal(name)] = comps.as_slice() else { return None };
+    let name = name.to_str()?;
+    (*dir == ASSETS_SUBDIR && !name.is_empty() && !name.starts_with('.')).then_some(name)
+}
+
 /// Resolves a stored `rel_path` to a file inside the assets directory, or errors. Accepts exactly
 /// `assets/<single file name>`; anything with `..`, roots, extra components or a symlink escape is refused.
 pub fn resolve_asset_path(data_dir: &Path, rel_path: &str) -> DbResult<PathBuf> {
     let bad = || DbError::Invalid("asset path is outside the assets folder".into());
-    let comps: Vec<Component> = Path::new(rel_path).components().collect();
-    let [Component::Normal(dir), Component::Normal(name)] = comps.as_slice() else { return Err(bad()) };
-    if *dir != ASSETS_SUBDIR || name.to_str().is_none_or(|n| n.is_empty() || n.starts_with('.')) {
-        return Err(bad());
-    }
+    let name = stored_file_name(rel_path).ok_or_else(bad)?;
     let full = assets_dir(data_dir).join(name);
     // If anything exists there, its real location must still be inside the real assets dir.
     if full.exists() {
@@ -370,7 +375,8 @@ pub struct DeleteReport {
     pub usage: AssetUsage,
 }
 
-/// Deletes an asset and its file. Refuses (deleted = false) while anything still references it,
+/// Deletes an asset and its file (the file stays while another asset row names it: a book that left its series took
+/// a copy of the row, not of the file). Refuses (deleted = false) while anything still references it,
 /// unless `force`; with `force`, references are left dangling (entry/map profile links are cleared by
 /// the schema's ON DELETE SET NULL, and board image items are removed) and the report says what was affected.
 pub fn delete_asset(conn: &Connection, data_dir: &Path, id: &str, force: bool) -> DbResult<DeleteReport> {
@@ -386,12 +392,77 @@ pub fn delete_asset(conn: &Connection, data_dir: &Path, id: &str, force: bool) -
     }
     let path = resolve_asset_path(data_dir, &rel)?;
     conn.execute("DELETE FROM assets WHERE id=?1", [id])?;
+    // A book that left a series took a copy of the row naming the same file: the file stays while one names it.
+    let shared: i64 = conn.query_row("SELECT count(*) FROM assets WHERE rel_path=?1", [&rel], |r| r.get(0))?;
+    if shared > 0 {
+        return Ok(DeleteReport { deleted: true, usage });
+    }
     match std::fs::remove_file(&path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(DbError::Invalid(format!("Removed the record but not the file: {e}"))),
     }
     Ok(DeleteReport { deleted: true, usage })
+}
+
+// ---------------------------------------------------------------
+// Orphaned files
+// ---------------------------------------------------------------
+
+/// Extensions `sniff_mime` gives stored files (`assets/<id>.<ext>`).
+const STORED_EXTS: [&str; 4] = ["png", "jpg", "gif", "webp"];
+
+#[derive(Debug, Serialize, Clone, Copy, Default, PartialEq)]
+pub struct PurgeReport {
+    /// Asset files no `assets` row refers to, now deleted.
+    pub removed: usize,
+    /// Asset files left on disk: still referenced, or they could not be removed.
+    pub kept: usize,
+}
+
+/// True for a name the app gives a stored image: `<uuid>.<png|jpg|gif|webp>`. Anything else in the folder
+/// (a `.tmp` mid-import, `.DS_Store`, a user's own file) is not ours to delete.
+fn is_stored_name(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(stem, ext)| STORED_EXTS.contains(&ext) && uuid::Uuid::try_parse(stem).is_ok())
+}
+
+/// Deletes image files in `assets_dir` that no `assets` row (of any world) refers to, e.g. after a world was deleted
+/// (its rows cascade away; its files would stay and be copied into every backup). Only regular files with a stored
+/// name are touched; subfolders, symlinks and other files are ignored. A missing or unreadable folder, or a file that
+/// cannot be removed, is counted (or skipped), never an error. Must run under the database lock, like imports, so a
+/// file written but not yet recorded is never seen as an orphan.
+pub fn purge_orphan_assets(conn: &Connection, assets_dir: &Path) -> DbResult<PurgeReport> {
+    purge_with(conn, assets_dir, |p| std::fs::remove_file(p))
+}
+
+fn purge_with(conn: &Connection, dir: &Path, mut remove: impl FnMut(&Path) -> std::io::Result<()>) -> DbResult<PurgeReport> {
+    let mut report = PurgeReport::default();
+    let Ok(rd) = std::fs::read_dir(dir) else { return Ok(report) };
+    // The whole referenced set first; a database error stops here, before anything is deleted. Names are compared
+    // without letter case so a case-insensitive file system can never lose a referenced file.
+    let mut referenced = std::collections::HashSet::new();
+    let mut st = conn.prepare("SELECT rel_path FROM assets")?;
+    for rel in st.query_map([], |r| r.get::<_, String>(0))? {
+        if let Some(name) = stored_file_name(&rel?) {
+            referenced.insert(name.to_lowercase());
+        }
+    }
+    for e in rd.flatten() {
+        let (Ok(t), Some(name)) = (e.file_type(), e.file_name().to_str().map(str::to_string)) else { continue };
+        if !t.is_file() || !is_stored_name(&name) {
+            continue;
+        }
+        if referenced.contains(&name.to_lowercase()) {
+            report.kept += 1;
+            continue;
+        }
+        match remove(&e.path()) {
+            Ok(()) => report.removed += 1,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => report.removed += 1,
+            Err(_) => report.kept += 1,
+        }
+    }
+    Ok(report)
 }
 
 // ---------------------------------------------------------------
@@ -681,6 +752,26 @@ mod tests {
     }
 
     #[test]
+    fn delete_keeps_a_file_another_asset_row_shares() {
+        // A book leaving a series takes a copy of the asset row that names the same file.
+        let (c, w, t, data) = setup();
+        let a = import_asset(&c, &data, &w, &t.file("p.png", &png(1, 1, 5))).unwrap();
+        let copy = new_id();
+        c.execute(
+            "INSERT INTO assets (id, world_id, rel_path, file_name, mime_type, byte_size, sha256, alt_text, created_at)
+             SELECT ?1, world_id, rel_path, file_name, mime_type, byte_size, sha256, alt_text, created_at FROM assets WHERE id=?2",
+            params![copy, a.id],
+        )
+        .unwrap();
+        let file = data.join(format!("assets/{}.png", a.id));
+        assert!(delete_asset(&c, &data, &a.id, false).unwrap().deleted);
+        assert!(file.is_file(), "the copy still shows it");
+        assert_eq!(read_asset_bytes(&c, &data, &copy, &format!("assets/{}.png", a.id)).unwrap(), png(1, 1, 5));
+        assert!(delete_asset(&c, &data, &copy, false).unwrap().deleted);
+        assert!(!file.exists(), "the last row takes the file with it");
+    }
+
+    #[test]
     fn profile_image_set_validated_and_cleared() {
         use crate::commands::entries::{get_entry, update_entry, EntryUpdate};
         let (c, w, t, data) = setup();
@@ -765,5 +856,151 @@ mod tests {
         assert_eq!(r.word_count, 6);
         let n: i64 = c.query_row("SELECT coalesce(sum(mention_count),0) FROM mentions WHERE chapter_id=?1", [&ch.id], |r| r.get(0)).unwrap();
         assert_eq!(n, 2); // alt text and captions are not scanned
+    }
+
+    // ---- orphan purge ----
+
+    #[test]
+    fn stored_names_match_what_imports_write() {
+        for b in [&png(1, 1, 0)[..], &[0xFF, 0xD8, 0xFF], b"GIF89a", b"RIFF\0\0\0\0WEBP"] {
+            let (_, ext) = sniff_mime(b).unwrap();
+            assert!(is_stored_name(&format!("{}.{ext}", new_id())), "{ext}");
+        }
+        assert!(!is_stored_name("holiday.png") && !is_stored_name(&format!("{}.tmp", new_id())));
+    }
+
+    #[test]
+    fn purge_removes_only_unreferenced_files() {
+        use crate::commands::books::{create_standalone_book, delete_book};
+        let (c, w, t, data) = setup();
+        let lone = create_standalone_book(&c, "Lone", None, None).unwrap();
+        let keep1 = import_asset(&c, &data, &w, &t.file("k1.png", &png(1, 1, 1))).unwrap();
+        let keep_same = import_asset(&c, &data, &w, &t.file("same.png", &png(1, 1, 7))).unwrap();
+        let gone1 = import_asset(&c, &data, &lone.world_id, &t.file("g1.png", &png(1, 1, 2))).unwrap();
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend_from_slice(&[5, 0, 4, 0, 0, 0, 0]);
+        let gone2 = import_asset(&c, &data, &lone.world_id, &t.file("g2.gif", &gif)).unwrap();
+        // identical bytes in both worlds: two rows, two files (de-duplication is per world)
+        let gone_same = import_asset(&c, &data, &lone.world_id, &t.file("same.png", &png(1, 1, 7))).unwrap();
+        assert_ne!(gone_same.id, keep_same.id);
+        // the standalone book uses one as its cover: still only referenced through its asset row
+        c.execute("UPDATE books SET cover_asset_id=?1 WHERE id=?2", params![gone1.id, lone.book_id]).unwrap();
+        let file = |a: &Asset, ext: &str| data.join(format!("assets/{}.{ext}", a.id));
+
+        assert!(delete_book(&c, &lone.book_id, true).unwrap().impact.world_deleted);
+        let n: i64 = c.query_row("SELECT count(*) FROM assets", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2, "the world's asset rows cascade away");
+        // ...but its files are still on disk until purged
+        assert!(file(&gone1, "png").is_file() && file(&gone2, "gif").is_file() && file(&gone_same, "png").is_file());
+
+        let r = purge_orphan_assets(&c, &assets_dir(&data)).unwrap();
+        assert_eq!(r, PurgeReport { removed: 3, kept: 2 });
+        assert!(!file(&gone1, "png").exists());
+        assert!(!file(&gone2, "gif").exists());
+        assert!(!file(&gone_same, "png").exists());
+        assert!(file(&keep1, "png").is_file());
+        assert!(file(&keep_same, "png").is_file());
+        // the remaining assets still display
+        assert!(asset_data_url(&c, &data, &keep1.id).is_ok());
+        // a second run finds nothing to do
+        assert_eq!(purge_orphan_assets(&c, &assets_dir(&data)).unwrap(), PurgeReport { removed: 0, kept: 2 });
+    }
+
+    #[test]
+    fn purge_keeps_a_file_whose_row_differs_only_in_letter_case() {
+        let (c, w, t, data) = setup();
+        let a = import_asset(&c, &data, &w, &t.file("a.png", &png(1, 1, 1))).unwrap();
+        let upper = format!("assets/{}.PNG", a.id.to_uppercase());
+        c.execute("UPDATE assets SET rel_path=?1 WHERE id=?2", params![upper, a.id]).unwrap();
+        assert_eq!(purge_orphan_assets(&c, &assets_dir(&data)).unwrap(), PurgeReport { removed: 0, kept: 1 });
+        assert!(data.join(format!("assets/{}.png", a.id)).is_file());
+    }
+
+    #[test]
+    fn purge_ignores_unknown_files_and_missing_dir() {
+        let (c, w, t, data) = setup();
+        // no assets folder at all
+        assert!(!assets_dir(&data).exists());
+        assert_eq!(purge_orphan_assets(&c, &assets_dir(&data)).unwrap(), PurgeReport::default());
+        assert!(!assets_dir(&data).exists(), "purge does not create the folder");
+
+        let kept = import_asset(&c, &data, &w, &t.file("k.png", &png(1, 1, 1))).unwrap();
+        let dir = assets_dir(&data);
+        let orphan_id = new_id();
+        let foreign = [
+            "notes.txt".to_string(),
+            ".DS_Store".to_string(),
+            format!("{orphan_id}.tmp"),       // an import in progress (write_atomic)
+            format!("{orphan_id}.svg"),       // not a type the app stores
+            "holiday.png".to_string(),        // not named by the app
+            format!(".{orphan_id}.png"),      // hidden
+            format!("{orphan_id}.png.bak"),
+        ];
+        for n in &foreign {
+            std::fs::write(dir.join(n), b"x").unwrap();
+        }
+        // a subfolder, even one with an asset-like name
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub").join(format!("{}.png", new_id())), b"x").unwrap();
+        std::fs::create_dir_all(dir.join(format!("{}.png", new_id()))).unwrap();
+        // one genuine orphan
+        let orphan = dir.join(format!("{orphan_id}.png"));
+        std::fs::write(&orphan, png(1, 1, 3)).unwrap();
+
+        let r = purge_orphan_assets(&c, &dir).unwrap();
+        assert_eq!(r, PurgeReport { removed: 1, kept: 1 });
+        assert!(!orphan.exists());
+        assert!(data.join(format!("assets/{}.png", kept.id)).is_file());
+        for n in &foreign {
+            assert!(dir.join(n).is_file(), "{n} must be left alone");
+        }
+        assert_eq!(std::fs::read_dir(dir.join("sub")).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn purge_ignores_symlinks() {
+        let (c, _w, t, data) = setup();
+        let dir = assets_dir(&data);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = t.file("outside.png", &png(1, 1, 1));
+        let link = dir.join(format!("{}.png", new_id()));
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(purge_orphan_assets(&c, &dir).unwrap(), PurgeReport::default());
+        assert!(link.symlink_metadata().is_ok() && target.is_file());
+    }
+
+    #[test]
+    fn purge_never_fails_on_one_unreadable_file() {
+        let (c, _w, _t, data) = setup();
+        let dir = assets_dir(&data);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stuck = dir.join(format!("{}.png", new_id()));
+        let free = dir.join(format!("{}.jpg", new_id()));
+        std::fs::write(&stuck, b"x").unwrap();
+        std::fs::write(&free, b"x").unwrap();
+        let r = purge_with(&c, &dir, |p| {
+            if p == stuck.as_path() {
+                Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "locked"))
+            } else {
+                std::fs::remove_file(p)
+            }
+        })
+        .unwrap();
+        assert_eq!(r, PurgeReport { removed: 1, kept: 1 }, "the file that could not be removed is counted, not raised");
+        assert!(stuck.is_file());
+        assert!(!free.exists());
+        // a file that vanished before it could be removed is not an error either
+        let gone = dir.join(format!("{}.webp", new_id()));
+        std::fs::write(&gone, b"x").unwrap();
+        let r = purge_with(&c, &dir, |p| {
+            if p == gone.as_path() {
+                std::fs::remove_file(p).and_then(|_| std::fs::remove_file(p))
+            } else {
+                Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "locked"))
+            }
+        })
+        .unwrap();
+        assert_eq!(r, PurgeReport { removed: 1, kept: 1 });
     }
 }

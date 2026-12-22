@@ -23,7 +23,19 @@ export interface DeleteImpact {
   chapter_count: number; word_count: number;
   /** Relationship, membership, family, reveal and timeline rows whose chapter link is cleared (the rows stay). */
   cleared_references: number;
+  /** True when this was the world's only book, so the world (its entries, maps, glossary and so on) goes too. */
+  world_deleted: boolean;
+  /** Entries in the world (what is lost when `world_deleted`). */
+  entry_count: number;
 }
+/** One world on the shelf: a standalone book or a series, books in story order. */
+export interface ShelfWorld { world_id: string; name: string; is_series: boolean; books: BookSummary[] }
+/** An entry in the joining book that looks like one already in the series. */
+export interface MatchCandidate { incoming_id: string; incoming_name: string; entry_type: string; series_id: string; series_name: string }
+/** What joining would do, worked out without changing anything. */
+export interface JoinPreview { book_id: string; target_world_id: string; target_is_standalone: boolean; matches: MatchCandidate[]; moving_entries: number }
+/** The writer's decision for one matched entry: `merge_into: null` keeps it separate. */
+export interface JoinChoice { incoming_id: string; merge_into: string | null }
 export interface DeleteBookReport { impact: DeleteImpact; books: BookSummary[]; active: BookInfo }
 
 export interface ChapterSummary {
@@ -411,14 +423,14 @@ export interface BackupCounts {
 }
 export interface BackupManifest {
   app: string; format: number; app_version: string; schema_version: number; created_at: string;
-  kind: 'manual' | 'auto' | 'pre-restore' | string; counts: BackupCounts;
+  kind: 'manual' | 'auto' | 'pre-restore' | 'safety' | string; counts: BackupCounts;
 }
 export interface BackupInfo { path: string; file_name: string; size: number; manifest: BackupManifest }
 /** A backup to read: a file the user picked, or an automatic/pre-restore backup by bare file name. */
 export type BackupRef = { kind: 'file'; path: string } | { kind: 'named'; name: string };
 export interface BackupPreview { file_name: string; size: number; manifest: BackupManifest; current: BackupCounts }
 export interface RestoreReport { pre_restore: BackupInfo; restored: BackupManifest }
-export interface BackupFile { name: string; kind: 'auto' | 'pre-restore'; size: number; created_at: string }
+export interface BackupFile { name: string; kind: 'auto' | 'pre-restore' | 'safety'; size: number; created_at: string }
 export interface BackupStatus {
   dir: string; keep_auto: number; last_auto_at: string | null; last_manual_at: string | null; backups: BackupFile[];
 }

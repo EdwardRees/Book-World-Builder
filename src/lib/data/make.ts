@@ -40,6 +40,19 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     getBook: () => invoke('get_book'),
     listBooks: (worldId) => invoke('list_books_cmd', { worldId }),
     createBook: (worldId, title, subtitle = null, author = null) => invoke('create_book_cmd', { worldId, title, subtitle, author }),
+    listShelf: () => invoke('list_shelf_cmd'),
+    createStandaloneBook: (title, subtitle = null, author = null) => invoke('create_standalone_book_cmd', { title, subtitle, author }),
+    nameSeries: (worldId, name) => invoke('name_series_cmd', { worldId, name }),
+    previewJoin: (bookId, targetWorldId) => invoke('preview_join_cmd', { bookId, targetWorldId }),
+    checkJoin: (bookId, targetWorldId, choices, newSeriesName = null) =>
+      invoke('check_join_cmd', { bookId, targetWorldId, choices, newSeriesName }),
+    joinSeries: (bookId, targetWorldId, choices, newSeriesName = null) =>
+      invoke('join_series_cmd', { bookId, targetWorldId, choices, newSeriesName }),
+    leaveSeries: (bookId) => invoke('leave_series_cmd', { bookId }),
+    safetyBackup: () => invoke('safety_backup_cmd'),
+    purgeOrphanAssets: async () => {
+      await invoke('purge_orphan_assets_cmd');
+    },
     reorderBooks: (worldId, orderedIds) => invoke('reorder_books_cmd', { worldId, orderedIds }),
     bookDeleteImpact: (bookId) => invoke('book_delete_impact_cmd', { bookId }),
     deleteBook: (bookId, confirm) => invoke('delete_book_cmd', { bookId, confirm }),

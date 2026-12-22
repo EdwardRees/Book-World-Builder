@@ -7,7 +7,11 @@ const mk = (n: number, cover: string | null = null): BookSummary => ({
   book_id: `b${n}`, world_id: 'w', title: `Book ${n}`, subtitle: null, author: null, series_order: n, trim_size: '5x8', chapter_count: n, word_count: n * 10, last_edited: '2026-01-02T00:00:00Z', cover_asset_id: cover
 });
 const api = vi.hoisted(() => ({
-  bookDeleteImpact: vi.fn(async () => ({ chapter_count: 1, word_count: 10, cleared_references: 0 })),
+  bookDeleteImpact: vi.fn(async () => ({ chapter_count: 1, word_count: 10, cleared_references: 0, world_deleted: false, entry_count: 4 })),
+  safetyBackup: vi.fn(async () => {}),
+  reorderBooks: vi.fn(async (_w: string, _ids: string[]) => []),
+  createBook: vi.fn(async (_w: string, title: string) => ({ book_id: 'b8', title })),
+  nameSeries: vi.fn(async () => ({})),
   getAsset: vi.fn(async (id: string) => ({ id, alt_text: 'A ship' })),
   setBookCover: vi.fn(async () => 'alt' as string | null),
   deleteAsset: vi.fn(async () => ({ deleted: true }))
@@ -22,13 +26,16 @@ const m = vi.hoisted(() => ({
     book: { book_id: 'b1', title: 'Book 1', world_id: 'w' },
     ready: true,
     books: [] as BookSummary[],
+    /** One series holding `books`, as listShelf would return it. */
+    get shelf() { return [{ world_id: 'w', name: 'My World', is_series: true, books: this.books }]; },
+    worldEpoch: 0,
     error: null as string | null,
+    refreshShelf: vi.fn(async () => {}),
+    createStandalone: vi.fn(async (title: string) => ({ book_id: 'b9', title, world_id: 'w9' })),
     flush: vi.fn(async () => {}),
     refreshBooks: vi.fn(async () => {}),
     switchBook: vi.fn(async () => {}),
-    createBook: vi.fn(async (title: string) => ({ book_id: 'b9', title })),
     updateAnyBook: vi.fn(async () => {}),
-    reorderBooks: vi.fn(async () => {}),
     deleteBook: vi.fn(async () => ({}))
   }
 }));
@@ -38,6 +45,7 @@ vi.mock('$lib/data', () => ({ data: api }));
 vi.mock('$lib/assets', () => assets);
 vi.mock('$lib/stores/manuscript.svelte', () => m);
 vi.mock('$app/navigation', () => ({ goto }));
+vi.mock('$lib/stores/web.svelte', () => ({ web: { active: false } }));
 vi.mock('$lib/stores/settings.svelte', async () => {
   const { reactive } = await import('$lib/testing/reactive.svelte');
   const settings = reactive({ loaded: true, homeView: 'shelf', setHomeView: vi.fn(async (v: string) => { settings.homeView = v; }) });
@@ -61,7 +69,7 @@ beforeEach(() => {
   (m.manuscript as { book: unknown }).book = { book_id: 'b1', title: 'Book 1', world_id: 'w' };
   (m.manuscript as { ready: boolean }).ready = true;
   m.manuscript.switchBook.mockClear();
-  m.manuscript.createBook.mockClear();
+  m.manuscript.createStandalone.mockClear();
 });
 afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });
 const radio = (label: string) => [...document.querySelectorAll<HTMLInputElement>('input[type=radio]')].find((r) => r.parentElement!.textContent!.trim() === label)!;
@@ -69,7 +77,8 @@ const radio = (label: string) => [...document.querySelectorAll<HTMLInputElement>
 describe('bookshelf home', () => {
   it('shows the shelf by default with a View choice, and not the cards manager', async () => {
     await show();
-    expect(document.querySelectorAll('ul.books > li')).toHaveLength(4); // three books and "+"
+    expect(document.querySelectorAll('[data-book]')).toHaveLength(3);
+    expect(document.querySelector('button.add')).not.toBeNull();
     expect(document.querySelector('a[href="/world"]')).not.toBeNull();
     expect(document.querySelector('form.create')).toBeNull();
     const group = document.querySelector('[role="radiogroup"]')!;
@@ -93,7 +102,7 @@ describe('bookshelf home', () => {
   });
   it('opening a shelf book makes it active and goes to the editor', async () => {
     await show();
-    document.querySelector<HTMLButtonElement>('ul.books > li:nth-child(3) button')!.click();
+    document.querySelector<HTMLButtonElement>('[data-book="b3"] button.book')!.click();
     await settle();
     expect(m.manuscript.switchBook).toHaveBeenCalledWith('b3');
     expect(goto).toHaveBeenCalledWith('/write');
@@ -111,7 +120,7 @@ describe('bookshelf home', () => {
     flushSync();
     document.querySelector('form.create')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
-    expect(m.manuscript.createBook).toHaveBeenCalledWith('Fourth', null, null);
+    expect(m.manuscript.createStandalone).toHaveBeenCalledWith('Fourth', null, null);
     expect(m.manuscript.switchBook).toHaveBeenCalledWith('b9');
   });
   it('opening Manage directly does not take focus; only the + action puts the cursor in the title field', async () => {

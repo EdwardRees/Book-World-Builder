@@ -48,6 +48,10 @@ pub struct DeleteImpact {
     /// Relationship, membership, family, partnership, reveal and timeline rows tied to this book's chapters.
     /// They are kept, but their chapter reference is cleared (see [`delete_book`]).
     pub cleared_references: i64,
+    /// True when this is the world's only book, so deleting it deletes the whole world.
+    pub world_deleted: bool,
+    /// Entries in the book's world (all deleted when `world_deleted`; shared with the other books otherwise).
+    pub entry_count: i64,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -212,6 +216,71 @@ pub fn create_book(conn: &Connection, world_id: &str, title: &str, subtitle: Opt
     Ok(BookInfo { world_id: world_id.into(), book_id: id, title, subtitle, author, trim_size: trim })
 }
 
+/// One world on the shelf: a standalone book or a series, with its books in story order.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct ShelfWorld {
+    pub world_id: String,
+    pub name: String,
+    /// True when the world was named as a series or holds two or more books.
+    pub is_series: bool,
+    pub books: Vec<BookSummary>,
+}
+
+pub(crate) fn shelf_world(conn: &Connection, world_id: &str, name: String, flag: bool) -> DbResult<ShelfWorld> {
+    let books = list_books(conn, world_id)?;
+    Ok(ShelfWorld { world_id: world_id.into(), name, is_series: flag || books.len() >= 2, books })
+}
+
+/// Every world with its books, oldest world first.
+pub fn list_shelf(conn: &Connection) -> DbResult<Vec<ShelfWorld>> {
+    let worlds: Vec<(String, String, bool)> = conn
+        .prepare("SELECT id, name, is_series FROM worlds ORDER BY created_at, id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? == 1)))?
+        .collect::<Result<_, _>>()?;
+    worlds.into_iter().map(|(id, name, flag)| shelf_world(conn, &id, name, flag)).collect()
+}
+
+/// Creates a book in a brand-new world named after the title. Language and trim size are copied from the
+/// active book when there is one (nothing is created to find out); otherwise 'en' and '5x8'.
+pub fn create_standalone_book(conn: &Connection, title: &str, subtitle: Option<String>, author: Option<String>) -> DbResult<BookInfo> {
+    let title = clean_title(title)?;
+    let subtitle = clean_optional(subtitle, "Subtitle")?;
+    let author = clean_optional(author, "Author")?;
+    let tx = conn.unchecked_transaction()?;
+    let (trim, lang) = match get_setting(&tx, ACTIVE_BOOK_KEY)? {
+        Some(id) => tx
+            .query_row("SELECT trim_size, language FROM books WHERE id=?1", [&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .optional()?,
+        None => None,
+    }
+    .unwrap_or_else(|| ("5x8".into(), "en".into()));
+    let (wid, bid, ts) = (new_id(), new_id(), now());
+    tx.execute("INSERT INTO worlds (id, name, is_series, created_at, updated_at) VALUES (?1, ?2, 0, ?3, ?3)", params![wid, title, ts])?;
+    tx.execute(
+        "INSERT INTO books (id, world_id, title, subtitle, author, series_order, language, trim_size, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, ?8, ?8)",
+        params![bid, wid, title, subtitle, author, lang, trim, ts],
+    )?;
+    tx.execute("INSERT INTO book_styles (book_id, config, updated_at) VALUES (?1, '{}', ?2)", params![bid, ts])?;
+    tx.commit()?;
+    Ok(BookInfo { world_id: wid, book_id: bid, title, subtitle, author, trim_size: trim })
+}
+
+/// Names a series (the world's name) and marks the world as a series, even with one book.
+pub fn name_series(conn: &Connection, world_id: &str, name: &str) -> DbResult<ShelfWorld> {
+    let name = name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err(DbError::Invalid("Series name must be 1 to 80 characters".into()));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let n = tx.execute("UPDATE worlds SET name=?1, is_series=1, updated_at=?2 WHERE id=?3", params![name, now(), world_id])?;
+    if n == 0 {
+        return Err(DbError::NotFound(format!("world {world_id}")));
+    }
+    tx.commit()?;
+    shelf_world(conn, world_id, name, true)
+}
+
 /// Rewrites series orders to 1..n in the given order. The list must hold every book of the world once;
 /// nothing changes otherwise. Story order (and so every "as of chapter" range) follows the new order.
 pub fn reorder_books(conn: &Connection, world_id: &str, ordered_ids: &[String]) -> DbResult<Vec<BookSummary>> {
@@ -256,16 +325,27 @@ pub fn delete_impact(conn: &Connection, book_id: &str) -> DbResult<DeleteImpact>
         let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {table} WHERE {cond}"), [book_id], |r| r.get(0))?;
         refs += n;
     }
-    Ok(DeleteImpact { chapter_count, word_count, cleared_references: refs })
+    let (book_count, entry_count): (i64, i64) = conn.query_row(
+        "SELECT (SELECT count(*) FROM books WHERE world_id=b.world_id), (SELECT count(*) FROM entries WHERE world_id=b.world_id)
+         FROM books b WHERE b.id=?1",
+        [book_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(DeleteImpact { chapter_count, word_count, cleared_references: refs, world_deleted: book_count <= 1, entry_count })
 }
 
-/// Deletes a book and everything inside it. Needs `confirm`, and refuses to remove a world's last book.
+/// Deletes a book and everything inside it. Needs `confirm`.
 ///
 /// Cascades (foreign keys, with the FTS triggers firing for each chapter): chapters, their revisions
 /// and mentions, imports and the book style. References to the book's chapters elsewhere are set to NULL
 /// and the rows are kept: relationship, membership, family-link and partnership bounds (NULL start means
 /// "from the start", NULL end means "ongoing"), entry reveal chapters, and timeline events' chapter links.
 /// Remaining books are renumbered 1..n. When the deleted book was the active one, its neighbour becomes active.
+///
+/// The only book of a world takes the world with it: everything in the world (entries, maps, assets, timeline,
+/// boards, facts, ...) cascades from the world row, and the search index rows go with them (triggers). If that
+/// book was active, the first book in shelf order becomes active; with no book left, [`active_book`] creates a
+/// fresh blank one.
 pub fn delete_book(conn: &Connection, book_id: &str, confirm: bool) -> DbResult<DeleteBookReport> {
     if !confirm {
         return Err(DbError::Invalid("Deleting a book needs confirmation".into()));
@@ -275,14 +355,26 @@ pub fn delete_book(conn: &Connection, book_id: &str, confirm: bool) -> DbResult<
     if fk != 1 {
         return Err(DbError::Invalid("foreign keys are off; refusing to delete".into()));
     }
-    let before = list_books(conn, &book.world_id)?;
-    if before.len() <= 1 {
-        return Err(DbError::Invalid("A world needs at least one book, so the last one can't be deleted".into()));
-    }
     let impact = delete_impact(conn, book_id)?;
+    let was_active = get_setting(conn, ACTIVE_BOOK_KEY)?.as_deref() == Some(book_id);
+    if impact.world_deleted {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM worlds WHERE id=?1", [&book.world_id])?;
+        if was_active {
+            let first = list_shelf(&tx)?.into_iter().find_map(|w| w.books.into_iter().next());
+            match first {
+                Some(b) => set_setting(&tx, ACTIVE_BOOK_KEY, &b.book_id)?,
+                None => {
+                    tx.execute("DELETE FROM settings WHERE key=?1", [ACTIVE_BOOK_KEY])?;
+                }
+            }
+        }
+        tx.commit()?;
+        return Ok(DeleteBookReport { impact, books: Vec::new(), active: active_book(conn)? });
+    }
+    let before = list_books(conn, &book.world_id)?;
     let idx = before.iter().position(|b| b.book_id == book_id).unwrap_or(0);
     let neighbour = before.get(idx + 1).or_else(|| idx.checked_sub(1).and_then(|i| before.get(i))).map(|b| b.book_id.clone());
-    let was_active = get_setting(conn, ACTIVE_BOOK_KEY)?.as_deref() == Some(book_id);
     let tx = conn.unchecked_transaction()?;
     // The book's entry states cascade away, so the search text derived from them must be rebuilt.
     let stated: Vec<String> = tx
@@ -418,6 +510,61 @@ mod tests {
     use crate::commands::chapters::ensure_default_book;
     use crate::db::open_in_memory;
     use serde_json::json;
+
+    #[test]
+    fn shelf_lists_every_world_in_creation_order() {
+        let c = open_in_memory().unwrap();
+        let a = ensure_default_book(&c).unwrap();
+        let b = create_standalone_book(&c, "Second", None, None).unwrap();
+        let shelf = list_shelf(&c).unwrap();
+        assert_eq!(shelf.iter().map(|w| w.world_id.as_str()).collect::<Vec<_>>(), vec![a.world_id.as_str(), b.world_id.as_str()]);
+        assert_eq!(shelf[1].name, "Second");
+        assert!(shelf.iter().all(|w| !w.is_series && w.books.len() == 1));
+        create_book(&c, &a.world_id, "Sequel", None, None).unwrap();
+        let shelf = list_shelf(&c).unwrap();
+        assert!(shelf[0].is_series && shelf[0].books.len() == 2 && !shelf[1].is_series);
+    }
+
+    #[test]
+    fn standalone_book_gets_its_own_world() {
+        let c = open_in_memory().unwrap();
+        let a = create_standalone_book(&c, "  One ", Some("Sub".into()), None).unwrap();
+        let b = create_standalone_book(&c, "Two", None, None).unwrap();
+        assert_ne!(a.world_id, b.world_id);
+        assert_eq!(a.title, "One");
+        assert_eq!(list_books(&c, &a.world_id).unwrap().len(), 1);
+        assert_eq!(list_books(&c, &b.world_id).unwrap()[0].series_order, 1);
+        assert!(create_standalone_book(&c, "  ", None, None).is_err());
+        // Nothing is created to find defaults, and the active book's trim size is copied.
+        update_book(&c, &a.book_id, BookUpdate { trim_size: Some("6x9".into()), ..Default::default() }).unwrap();
+        set_active_book(&c, &a.book_id).unwrap();
+        assert_eq!(create_standalone_book(&c, "Three", None, None).unwrap().trim_size, "6x9");
+        let styles: i64 = c.query_row("SELECT count(*) FROM book_styles", [], |r| r.get(0)).unwrap();
+        assert_eq!(styles, 3);
+    }
+
+    #[test]
+    fn name_series_validates_and_flags() {
+        let c = open_in_memory().unwrap();
+        let a = create_standalone_book(&c, "One", None, None).unwrap();
+        for bad in ["", "   ", &"x".repeat(81)] {
+            assert!(matches!(name_series(&c, &a.world_id, bad), Err(DbError::Invalid(_))), "{bad}");
+        }
+        assert!(matches!(name_series(&c, "nope", "S"), Err(DbError::NotFound(_))));
+        let w = name_series(&c, &a.world_id, "  The Saga ").unwrap();
+        assert_eq!((w.name.as_str(), w.is_series, w.books.len()), ("The Saga", true, 1));
+        assert!(list_shelf(&c).unwrap()[0].is_series);
+    }
+
+    #[test]
+    fn existing_create_book_still_adds_to_the_same_world() {
+        let c = open_in_memory().unwrap();
+        let a = ensure_default_book(&c).unwrap();
+        let b = create_book(&c, &a.world_id, "Next", None, None).unwrap();
+        assert_eq!(b.world_id, a.world_id);
+        assert_eq!(list_books(&c, &a.world_id).unwrap().iter().map(|x| x.series_order).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(list_shelf(&c).unwrap().len(), 1);
+    }
 
     #[test]
     fn trim_sizes_validate() {
@@ -625,21 +772,20 @@ mod tests {
         let b = ensure_default_book(&c).unwrap();
         assert_eq!(active_book(&c).unwrap().book_id, b.book_id);
         assert_eq!(get_setting(&c, ACTIVE_BOOK_KEY).unwrap(), None, "reading the active book writes nothing");
-        assert!(delete_book(&c, &b.book_id, true).is_err());
     }
 
     #[test]
-    fn deleting_needs_confirmation_and_keeps_the_last_book() {
+    fn confirm_false_still_rejected() {
         let f = world3();
         write(&f.c, &f.b2, "X", "text");
         assert!(delete_book(&f.c, &f.b2, false).is_err());
         assert_eq!(count(&f.c, "SELECT count(*) FROM books"), 3);
         assert!(matches!(delete_book(&f.c, "nope", true), Err(DbError::NotFound(_))));
-        delete_book(&f.c, &f.b3, true).unwrap();
-        delete_book(&f.c, &f.b2, true).unwrap();
-        let e = delete_book(&f.c, &f.b1, true).unwrap_err().to_string();
-        assert!(e.contains("at least one book"), "{e}");
-        assert_eq!(titles(&f.c, &f.w), ["One"]);
+        // a standalone book is refused without confirmation too, and its world stays
+        let s = create_standalone_book(&f.c, "Alone", None, None).unwrap();
+        assert!(delete_book(&f.c, &s.book_id, false).is_err());
+        assert_eq!(count(&f.c, "SELECT count(*) FROM worlds"), 2);
+        assert_eq!(titles(&f.c, &s.world_id), ["Alone"]);
     }
 
     #[test]
@@ -672,7 +818,7 @@ mod tests {
         let words = list_books(c, &f.w).unwrap()[1].word_count;
 
         let impact = delete_impact(c, &f.b2).unwrap();
-        assert_eq!(impact, DeleteImpact { chapter_count: 2, word_count: words, cleared_references: 6 });
+        assert_eq!(impact, DeleteImpact { chapter_count: 2, word_count: words, cleared_references: 6, world_deleted: false, entry_count: 3 });
         set_active_book(c, &f.b2).unwrap();
         let rep = delete_book(c, &f.b2, true).unwrap();
         assert_eq!(rep.impact, impact);
@@ -870,5 +1016,184 @@ mod tests {
         assert!(crate::commands::assets::get_asset(&f.c, "a1").is_ok(), "the image stays in the asset store");
         assert!(!crate::commands::assets::asset_usage(&f.c, "a1").unwrap().in_use());
         assert_eq!(f.c.prepare("PRAGMA foreign_key_check").unwrap().query_map([], |_| Ok(())).unwrap().count(), 0);
+    }
+
+    // ---- deleting a standalone book deletes its world ----
+
+    use crate::commands::boards::{create_board, create_item, BoardItemInput};
+    use crate::commands::entries::add_alias;
+    use crate::commands::entry_groups::create_entry_group;
+    use crate::commands::glossary::{create_glossary_term, GlossaryInput};
+    use crate::commands::knowledge::{create_fact, create_knowledge, FactEdit, KnowledgeEdit};
+    use crate::commands::maps::{create_map, create_pin, MapInput, PinInput};
+    use crate::commands::tags::add_entry_tag;
+
+    fn pin_world_time(c: &Connection, world: &str, ts: &str) {
+        c.execute("UPDATE worlds SET created_at=?1 WHERE id=?2", params![ts, world]).unwrap();
+    }
+
+    /// Fills a world with one of nearly everything a world can hold. `tok` prefixes every searchable word.
+    fn populate(c: &Connection, w: &str, b: &str, tok: &str) {
+        let e = create_entry(c, w, "character", &format!("{tok}hero")).unwrap().summary.id;
+        add_alias(c, &e, &format!("{tok}alias"), "alias", false, false).unwrap();
+        add_entry_tag(c, &e, &format!("{tok}tag")).unwrap();
+        let ch = write(c, b, "Chapter", &format!("{tok}word and {tok}hero"));
+        let a = format!("{tok}asset");
+        asset(c, &a, w, "image/png", "alt");
+        c.execute("INSERT INTO asset_blobs (asset_id, bytes) VALUES (?1, x'00')", [&a]).unwrap();
+        let map = create_map(c, w, MapInput { name: "Map".into(), image_asset_id: Some(a.clone()), parent_map_id: None, entry_id: None, scale_note: None }).unwrap();
+        create_pin(c, &map.id, PinInput { label: "Pin".into(), x: 0.5, y: 0.5, icon: None, entry_id: Some(e.clone()) }).unwrap();
+        create_glossary_term(c, w, GlossaryInput { term: format!("{tok}term"), ..Default::default() }).unwrap();
+        create_timeline_event(c, w, TimelineEventInput { title: "Event".into(), start: crate::calendar::Date { year: 1, ..Default::default() }, chapter_id: Some(ch.clone()), ..Default::default() }).unwrap();
+        let board = create_board(c, w, "Board").unwrap();
+        create_item(c, &board.id, BoardItemInput { kind: "entry".into(), x: 0.0, y: 0.0, width: None, height: None, text: None, color: None, entry_id: Some(e.clone()), asset_id: None }).unwrap();
+        let fact = create_fact(c, w, FactEdit { text: format!("{tok}secret"), about_entry_id: Some(e.clone()), is_true: true, ..Default::default() }).unwrap();
+        create_knowledge(c, &fact.id, &e, KnowledgeEdit { learned_chapter_id: Some(ch), stance: "knows".into(), how: None, notes: None }).unwrap();
+        create_entry_group(c, w, "character", "Group").unwrap();
+    }
+
+    /// Row counts for one world in every table (FTS tables included) that has a `world_id` column.
+    fn world_rows(c: &Connection, world: &str) -> Vec<(String, i64)> {
+        let tables: Vec<String> = c
+            .prepare("SELECT m.name FROM sqlite_master m WHERE m.type='table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name='world_id') ORDER BY m.name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        tables
+            .into_iter()
+            .map(|t| {
+                let n: i64 = c.query_row(&format!("SELECT count(*) FROM {t} WHERE world_id=?1"), [world], |r| r.get(0)).unwrap();
+                (t, n)
+            })
+            .collect()
+    }
+
+    fn fts_hits(c: &Connection, table: &str, word: &str) -> i64 {
+        c.query_row(&format!("SELECT count(*) FROM {table} WHERE {table} MATCH ?1"), [word], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn default_book_is_oldest_world_then_series_order() {
+        let fresh = open_in_memory().unwrap();
+        let d = ensure_default_book(&fresh).unwrap();
+        assert_eq!(list_shelf(&fresh).unwrap()[0].name, "Untitled Book", "the default world is named after its book");
+        assert_eq!(d.title, "Untitled Book");
+
+        let c = open_in_memory().unwrap();
+        let newer = create_standalone_book(&c, "Newer", None, None).unwrap();
+        let older = create_standalone_book(&c, "Older", None, None).unwrap();
+        let older2 = create_book(&c, &older.world_id, "Older two", None, None).unwrap();
+        pin_world_time(&c, &newer.world_id, "2002-01-01T00:00:00.000Z");
+        pin_world_time(&c, &older.world_id, "2001-01-01T00:00:00.000Z");
+        // the newer world's book is the oldest book and shares series_order 1, but world age decides
+        c.execute("UPDATE books SET created_at='1999-01-01T00:00:00.000Z' WHERE id=?1", [&newer.book_id]).unwrap();
+        assert_eq!(ensure_default_book(&c).unwrap().book_id, older.book_id);
+        reorder_books(&c, &older.world_id, &[older2.book_id.clone(), older.book_id.clone()]).unwrap();
+        assert_eq!(ensure_default_book(&c).unwrap().book_id, older2.book_id, "then series order within the world");
+        assert_eq!(ensure_default_book(&c).unwrap().book_id, list_shelf(&c).unwrap()[0].books[0].book_id);
+    }
+
+    #[test]
+    fn deleting_a_standalone_book_deletes_its_world() {
+        let c = open_in_memory().unwrap();
+        let keep = create_standalone_book(&c, "Keep", None, None).unwrap();
+        let gone = create_standalone_book(&c, "Gone", None, None).unwrap();
+        populate(&c, &keep.world_id, &keep.book_id, "keepq");
+        populate(&c, &gone.world_id, &gone.book_id, "goneq");
+        let kept_before = world_rows(&c, &keep.world_id);
+        assert_eq!(kept_before, world_rows(&c, &gone.world_id), "both worlds are seeded alike");
+        for t in ["entries", "maps", "assets", "glossary_terms", "tags", "timeline_events", "boards", "facts", "entry_groups", "entries_fts", "chapters_fts", "facts_fts"] {
+            assert!(kept_before.iter().any(|(n, k)| n == t && *k >= 1), "{t} is seeded");
+        }
+        let children = ["aliases", "entry_tags", "map_pins", "board_items", "fact_knowledge", "asset_blobs", "chapters", "mentions", "book_styles"];
+        let child_before: Vec<i64> = children.iter().map(|t| count(&c, &format!("SELECT count(*) FROM {t}"))).collect();
+        for w in ["goneqhero", "goneqalias", "goneqword"] {
+            assert!(fts_hits(&c, "entries_fts", w) + fts_hits(&c, "chapters_fts", w) >= 1, "{w} is searchable before");
+        }
+
+        let impact = delete_impact(&c, &gone.book_id).unwrap();
+        assert!(impact.world_deleted);
+        assert_eq!((impact.entry_count, impact.chapter_count), (1, 1));
+        let rep = delete_book(&c, &gone.book_id, true).unwrap();
+        assert_eq!(rep.impact, impact);
+        assert!(rep.books.is_empty(), "the world is gone, so no books remain in it");
+
+        assert_eq!(count(&c, &format!("SELECT count(*) FROM worlds WHERE id='{}'", gone.world_id)), 0);
+        assert_eq!(count(&c, &format!("SELECT count(*) FROM books WHERE id='{}'", gone.book_id)), 0);
+        for (t, n) in world_rows(&c, &gone.world_id) {
+            assert_eq!(n, 0, "{t} still holds rows of the deleted world");
+        }
+        assert_eq!(world_rows(&c, &keep.world_id), kept_before, "the other world is untouched");
+        for (t, before) in children.iter().zip(child_before) {
+            assert_eq!(count(&c, &format!("SELECT count(*) FROM {t}")) * 2, before, "{t}: only the kept world's rows remain");
+        }
+        for w in ["goneqhero", "goneqalias", "goneqword", "goneqsecret"] {
+            assert_eq!(fts_hits(&c, "entries_fts", w) + fts_hits(&c, "chapters_fts", w) + fts_hits(&c, "facts_fts", w), 0, "{w} no longer found");
+        }
+        assert_eq!((fts_hits(&c, "entries_fts", "keepqalias"), fts_hits(&c, "chapters_fts", "keepqword"), fts_hits(&c, "facts_fts", "keepqsecret")), (1, 1, 1));
+        let found = crate::commands::search::search(&c, &keep.world_id, "keepqhero", crate::commands::search::SearchScope::All, 10).unwrap();
+        assert_eq!(found.entries.len(), 1);
+        assert_eq!(c.prepare("PRAGMA foreign_key_check").unwrap().query_map([], |_| Ok(())).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn deleting_active_standalone_book_falls_back_to_another_world() {
+        let c = open_in_memory().unwrap();
+        let first = ensure_default_book(&c).unwrap();
+        let solo = create_standalone_book(&c, "Solo", None, None).unwrap();
+        let third = create_standalone_book(&c, "Third", None, None).unwrap();
+        pin_world_time(&c, &solo.world_id, "2001-01-01T00:00:00.000Z");
+        pin_world_time(&c, &third.world_id, "2002-01-01T00:00:00.000Z");
+        pin_world_time(&c, &first.world_id, "2003-01-01T00:00:00.000Z");
+        set_active_book(&c, &solo.book_id).unwrap();
+        let rep = delete_book(&c, &solo.book_id, true).unwrap();
+        assert!(rep.impact.world_deleted && rep.books.is_empty());
+        assert_eq!(rep.active.book_id, third.book_id, "the first book in shelf order becomes active");
+        assert_eq!(get_setting(&c, ACTIVE_BOOK_KEY).unwrap().as_deref(), Some(third.book_id.as_str()));
+        assert_eq!(count(&c, "SELECT count(*) FROM worlds"), 2);
+        // deleting an inactive standalone book keeps the active choice
+        let rep = delete_book(&c, &first.book_id, true).unwrap();
+        assert_eq!(rep.active.book_id, third.book_id);
+    }
+
+    #[test]
+    fn deleting_the_only_book_in_the_database_leaves_a_blank_default() {
+        let c = open_in_memory().unwrap();
+        let b = ensure_default_book(&c).unwrap();
+        write(&c, &b.book_id, "A", "Some words here.");
+        create_entry(&c, &b.world_id, "character", "Mira").unwrap();
+        set_active_book(&c, &b.book_id).unwrap();
+        let rep = delete_book(&c, &b.book_id, true).unwrap();
+        assert!(rep.impact.world_deleted);
+        assert_eq!(rep.impact.entry_count, 1);
+        assert!(rep.books.is_empty());
+        assert_ne!(rep.active.book_id, b.book_id);
+        assert_ne!(rep.active.world_id, b.world_id);
+        assert_eq!(rep.active.title, "Untitled Book");
+        assert_eq!((count(&c, "SELECT count(*) FROM worlds"), count(&c, "SELECT count(*) FROM books")), (1, 1));
+        assert_eq!((count(&c, "SELECT count(*) FROM chapters"), count(&c, "SELECT count(*) FROM entries")), (0, 0));
+        assert_eq!(active_book(&c).unwrap().book_id, rep.active.book_id);
+        // and again, with no active choice saved
+        c.execute("DELETE FROM settings WHERE key=?1", [ACTIVE_BOOK_KEY]).unwrap();
+        let again = delete_book(&c, &rep.active.book_id, true).unwrap();
+        assert_ne!(again.active.book_id, rep.active.book_id);
+        assert_eq!(count(&c, "SELECT count(*) FROM books"), 1);
+    }
+
+    #[test]
+    fn deleting_one_book_of_a_series_keeps_the_world_and_renumbers() {
+        let f = world3();
+        create_entry(&f.c, &f.w, "character", "Mira").unwrap();
+        set_active_book(&f.c, &f.b2).unwrap();
+        let impact = delete_impact(&f.c, &f.b2).unwrap();
+        assert!(!impact.world_deleted);
+        assert_eq!(impact.entry_count, 1);
+        let rep = delete_book(&f.c, &f.b2, true).unwrap();
+        assert_eq!(rep.impact, impact);
+        assert_eq!(rep.books.iter().map(|b| (b.title.as_str(), b.series_order)).collect::<Vec<_>>(), [("One", 1), ("Three", 2)]);
+        assert_eq!(rep.active.book_id, f.b3);
+        assert_eq!((count(&f.c, "SELECT count(*) FROM worlds"), count(&f.c, "SELECT count(*) FROM entries")), (1, 1));
     }
 }

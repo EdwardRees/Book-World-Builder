@@ -228,7 +228,7 @@ mod tests {
     fn every_command_that_needs_files_has_a_web_answer() {
         use crate::commands::{WEB_BYTES, WEB_DIR_OK, WEB_UNSUPPORTED};
         let needs_os: Vec<&str> = COMMAND_NAMES.iter().filter(|(_, os)| *os).map(|(n, _)| *n).collect();
-        assert_eq!(needs_os.len(), 24, "commands taking `dir`, `path` or `dest_path`");
+        assert_eq!(needs_os.len(), 26, "commands taking `dir`, `path` or `dest_path`");
         for n in &needs_os {
             let lists = [WEB_BYTES, WEB_DIR_OK, WEB_UNSUPPORTED].iter().filter(|l| l.contains(n)).count();
             assert_eq!(lists, 1, "{n} must be in exactly one of WEB_BYTES, WEB_DIR_OK, WEB_UNSUPPORTED");
@@ -259,6 +259,78 @@ mod tests {
         assert_eq!(books.as_array().unwrap().len(), 2);
         let err = dispatch(&c, "list_books_cmd", &json!({})).unwrap_err();
         assert!(err.contains("worldId"), "{err}");
+    }
+
+    #[test]
+    fn dispatch_runs_the_series_commands() {
+        let c = ctx();
+        dispatch(&c, "get_book", &json!({})).unwrap(); // creates the default book
+        let shelf = dispatch(&c, "list_shelf_cmd", &json!({})).unwrap();
+        assert_eq!(shelf.as_array().unwrap().len(), 1);
+        assert_eq!(shelf[0]["is_series"], false);
+        let world_id = shelf[0]["world_id"].as_str().unwrap().to_string();
+        let named = dispatch(&c, "name_series_cmd", &json!({ "worldId": world_id, "name": "The Saga" })).unwrap();
+        assert_eq!(named["name"], "The Saga");
+        assert_eq!(named["is_series"], true);
+        let b = dispatch(&c, "create_standalone_book_cmd", &json!({ "title": "Solo", "subtitle": null, "author": null })).unwrap();
+        assert_eq!(b["title"], "Solo");
+        assert_eq!(dispatch(&c, "list_shelf_cmd", &json!({})).unwrap().as_array().unwrap().len(), 2);
+        // desktop-only: the zip backup answers "not available" on the web
+        assert_eq!(dispatch(&c, "safety_backup_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
+        assert_eq!(dispatch(&c, "purge_orphan_assets_cmd", &json!({})).unwrap_err(), UNAVAILABLE_ON_WEB);
+    }
+
+    #[test]
+    fn dispatch_previews_and_joins_a_book_into_a_series() {
+        let c = ctx();
+        let first = dispatch(&c, "get_book", &json!({})).unwrap();
+        let world_id = first["world_id"].as_str().unwrap().to_string();
+        let solo = dispatch(&c, "create_standalone_book_cmd", &json!({ "title": "Solo", "subtitle": null, "author": null })).unwrap();
+        let solo_id = solo["book_id"].as_str().unwrap().to_string();
+        let pv = dispatch(&c, "preview_join_cmd", &json!({ "bookId": solo_id, "targetWorldId": world_id })).unwrap();
+        assert_eq!(pv["target_is_standalone"], true);
+        assert_eq!(pv["matches"].as_array().unwrap().len(), 0);
+        let choices = json!([{ "incoming_id": "x", "merge_into": null }, { "incoming_id": "y" }]);
+        // the dry run: a valid join checks out and changes nothing; an invalid one is refused as the join would be
+        let args = json!({ "bookId": solo_id, "targetWorldId": world_id, "choices": [], "newSeriesName": "The Saga" });
+        assert_eq!(dispatch(&c, "check_join_cmd", &args).unwrap(), Value::Null);
+        assert_eq!(dispatch(&c, "list_shelf_cmd", &json!({})).unwrap().as_array().unwrap().len(), 2, "nothing joined");
+        let bad = json!({ "bookId": solo_id, "targetWorldId": world_id, "choices": choices, "newSeriesName": null });
+        let err = dispatch(&c, "check_join_cmd", &bad).unwrap_err();
+        assert!(!err.is_empty() && !err.contains("Invalid argument"), "{err}");
+        let joined = dispatch(&c, "join_series_cmd", &json!({ "bookId": solo_id, "targetWorldId": world_id, "choices": [], "newSeriesName": "The Saga" })).unwrap();
+        assert_eq!(joined["name"], "The Saga");
+        assert_eq!(joined["is_series"], true);
+        assert_eq!(joined["books"].as_array().unwrap().len(), 2);
+        // choices deserialise from the TS shape (merge_into null or absent), then fail cleanly on an invalid join
+        let err = dispatch(&c, "join_series_cmd", &json!({ "bookId": solo_id, "targetWorldId": world_id, "choices": choices, "newSeriesName": null })).unwrap_err();
+        assert!(!err.is_empty() && !err.contains("Invalid argument"), "{err}");
+        assert!(dispatch(&c, "preview_join_cmd", &json!({ "bookId": "nope", "targetWorldId": world_id })).is_err());
+    }
+
+    #[test]
+    fn leave_series_is_a_web_command() {
+        assert!(COMMAND_NAMES.contains(&("leave_series_cmd", false)), "leave_series_cmd takes no file or folder");
+    }
+
+    #[test]
+    fn dispatch_leaves_a_series() {
+        let c = ctx();
+        let first = dispatch(&c, "get_book", &json!({})).unwrap();
+        let world_id = first["world_id"].as_str().unwrap().to_string();
+        let second = dispatch(&c, "create_book_cmd", &json!({ "worldId": world_id, "title": "Second", "subtitle": null })).unwrap();
+        let second_id = second["book_id"].as_str().unwrap().to_string();
+        let left = dispatch(&c, "leave_series_cmd", &json!({ "bookId": second_id })).unwrap();
+        assert_eq!(left["name"], "Second");
+        assert_eq!(left["is_series"], false);
+        assert_ne!(left["world_id"], world_id);
+        assert_eq!(left["books"].as_array().unwrap().len(), 1);
+        assert_eq!(left["books"][0]["book_id"], second_id);
+        assert_eq!(dispatch(&c, "list_shelf_cmd", &json!({})).unwrap().as_array().unwrap().len(), 2);
+        // the book now alone in its world cannot leave; the refusal is the leave's own, not a bad argument
+        let err = dispatch(&c, "leave_series_cmd", &json!({ "bookId": second_id })).unwrap_err();
+        assert!(!err.is_empty() && !err.contains("Invalid argument"), "{err}");
+        assert!(dispatch(&c, "leave_series_cmd", &json!({})).unwrap_err().contains("bookId"));
     }
 
     #[test]

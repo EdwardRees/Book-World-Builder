@@ -158,8 +158,11 @@ describe.skipIf(!built)('the wasm core through the adapter', () => {
     const core = createRequire(import.meta.url)(glue) as WasmCore;
     core.open(new Uint8Array());
     const found: string[] = [];
+    // Desktop-only commands the web adapter answers itself with a harmless no-op (nothing to back up or clean on the web).
+    const noopOnWeb = new Set(['safety_backup_cmd', 'purge_orphan_assets_cmd']);
     // dispatch_bytes is the browser's entry for the file commands; with nothing to read they fail on their arguments, not as "unavailable"
     for (const n of names) {
+      if (noopOnWeb.has(n)) continue;
       try { core.dispatch_bytes(n, '{}', new Uint8Array()); } catch (e) { if (UNAVAILABLE.test(String(e))) found.push(n); }
     }
     expect(found.sort()).toEqual(Object.keys(unavailable).sort());

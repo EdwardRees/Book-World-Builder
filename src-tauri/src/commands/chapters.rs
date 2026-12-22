@@ -165,7 +165,8 @@ pub fn count_words(plain: &str) -> i64 {
 pub fn ensure_default_book(conn: &Connection) -> DbResult<BookInfo> {
     let existing = conn
         .query_row(
-            "SELECT b.world_id, b.id, b.title, b.subtitle, b.author, b.trim_size FROM books b ORDER BY b.series_order, b.created_at, b.id LIMIT 1",
+            "SELECT b.world_id, b.id, b.title, b.subtitle, b.author, b.trim_size FROM books b JOIN worlds w ON w.id = b.world_id
+             ORDER BY w.created_at, w.id, b.series_order, b.created_at, b.id LIMIT 1",
             [],
             book_info_row,
         )
@@ -176,7 +177,7 @@ pub fn ensure_default_book(conn: &Connection) -> DbResult<BookInfo> {
     let (wid, bid, ts) = (new_id(), new_id(), now());
     let tx = conn.unchecked_transaction()?;
     tx.execute(
-        "INSERT INTO worlds (id, name, created_at, updated_at) VALUES (?1, 'My World', ?2, ?2)",
+        "INSERT INTO worlds (id, name, created_at, updated_at) VALUES (?1, 'Untitled Book', ?2, ?2)",
         params![wid, ts],
     )?;
     tx.execute(

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { data } from '$lib/data';
   import { manuscript } from '$lib/stores/manuscript.svelte';
   import {
@@ -28,11 +28,28 @@
   const worldId = $derived(manuscript.book?.world_id ?? null);
   const problem = $derived(definitionProblem(toDefinition()));
 
+  /** Loads the active world's templates; an answer that arrives after a switch to another world is dropped. */
   async function refresh() {
-    if (!worldId) return;
-    try { templates = await data.listTemplates(worldId); } catch (e) { error = String(e); }
+    const wid = worldId;
+    if (!wid) return;
+    try {
+      const list = await data.listTemplates(wid);
+      if (worldId === wid) templates = list;
+    } catch (e) {
+      if (worldId === wid) error = String(e);
+    }
   }
-  $effect(() => { if (worldId) void refresh(); });
+  // Another world: the template being edited belongs to the old one, so the editor closes.
+  let loadedWorld: string | null = null;
+  $effect(() => {
+    const w = worldId;
+    if (!w) return;
+    untrack(() => {
+      if (loadedWorld && loadedWorld !== w) { selected = null; confirmDelete = false; status = ''; error = null; templates = []; }
+      loadedWorld = w;
+      void refresh();
+    });
+  });
   onMount(() => { void refresh(); });
 
   function load(t: { name: string; type: EntryType; subtype?: string; description?: string; fields: TemplateDefinition['fields']; sections: TemplateDefinition['sections'] }) {
@@ -72,13 +89,15 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    if (!worldId || problem) return;
+    const wid = worldId;
+    if (!wid || problem) return;
     error = null;
     const def = toDefinition();
     try {
       const saved = selected && selected !== 'new'
         ? await data.updateTemplate(selected, { name, type, definition: def })
-        : await data.createTemplate(worldId, { name, type, definition: def });
+        : await data.createTemplate(wid, { name, type, definition: def });
+      if (worldId !== wid) return;
       status = `Saved “${saved.name}”.`;
       await refresh();
       selected = saved.id;

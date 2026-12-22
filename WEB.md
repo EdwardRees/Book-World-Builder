@@ -172,7 +172,8 @@ path commands and the byte versions share the functions; the desktop behaviour i
 | `export_wiki_site_cmd` | one .zip, downloaded (a folder cannot be chosen; the folder button is hidden) |
 | `export_bible_csv_cmd`, `export_family_image_cmd` | bytes out, downloaded |
 | `epub_preview_cmd`, `wiki_site_preview_cmd` | run as they are |
-| `backup_status_cmd`, `create_backup_cmd`, `inspect_backup_cmd`, `restore_backup_cmd` | unsupported: the browser has its own backup page (download/restore of the database file, Phase 3), which now includes images |
+| `backup_status_cmd`, `create_backup_cmd`, `inspect_backup_cmd`, `restore_backup_cmd`, `safety_backup_cmd` | unsupported (`safety_backup_cmd`: the adapter's `safetyBackup()` resolves at once on the web): the browser has its own backup page (download/restore of the database file, Phase 3), which now includes images |
+| `purge_orphan_assets_cmd` | unsupported; the adapter's `purgeOrphanAssets()` resolves at once on the web: images live in `asset_blobs` and are deleted with their rows, so a deleted world leaves no files behind |
 | `print_document_cmd`, the 7 theme commands | work since Phase 5 (below) |
 
 **Image storage: in the database.** Migration 0012 adds `asset_blobs(asset_id, bytes)` (cascade-deleted with the asset). The
@@ -203,7 +204,7 @@ code (docx/odt/epub/wiki/zip) was previously dead-code-eliminated because those 
 
 ## Print, themes and spelling (Phase 5)
 
-Only genuinely desktop-only commands still answer "not available": the 4 desktop backup-zip commands (`WEB_UNSUPPORTED`; the
+Only genuinely desktop-only commands still answer "not available": the 5 desktop backup-zip commands (`WEB_UNSUPPORTED`; the
 browser has its own database backup) and the 3 `DESKTOP_ONLY` shell commands.
 
 **Print / PDF.** `print_document_cmd` already returned the complete print HTML, so it is simply in `WEB_DIR_OK` now (its images come
@@ -276,7 +277,7 @@ and works with no network. Decisions are plain functions in `src/lib/web/swCore.
 
 ### Wasm size
 
-`web-tests/build.sh` now builds with `--profile web` (in `Cargo.toml`: release with `opt-level = "s"`) and runs `wasm-opt -Os --all-features`
+`web-tests/build.sh` now builds with `--profile web` (in `Cargo.toml`: release with `opt-level = "z"`; it was `"s"` until the series feature) and runs `wasm-opt -Os --all-features`
 when it is on PATH or in wasm-pack's cache (`~/Library/Caches/.wasm-pack/wasm-opt-*`, `~/.cache/.wasm-pack/...`); otherwise it warns and ships
 the unoptimised file (`WASM_OPT=skip` forces that). `brew install binaryen` also works. Desktop builds do not use the profile.
 
@@ -286,11 +287,14 @@ the unoptimised file (`WASM_OPT=skip` forces that). `brew install binaryen` also
 | `--profile web` (opt-level s) | 4,571,819 | n/a |
 | plus wasm-opt -Os | 4,284,060 | 1,688,077 |
 
-(wasm-opt alone on the old build only saved about 1%: the win is the size profile. The speed cost of `opt-level = "s"` was not
-benchmarked; the smoke test and browser checks ran normally.) **Budget: 1,800,000 bytes gzipped**, in `scripts/web-lib.mjs`
-(`WASM_GZIP_BUDGET`). It is checked by `pnpm check:wasm-size`, by `pnpm build:web` (fails the build), by a vitest test
+(wasm-opt alone on the old build only saved about 1%: the win is the size profile.)
+
+Joining a series (merge and move code) pushed the `s` build to 1,785,091 gzipped, 15 KB under the budget, so the profile moved to
+`opt-level = "z"` (about 1,563,000 gzipped, 12% smaller) rather than raising the budget. Measured in node on a 150-chapter book with
+400 entries (`s` then `z`): search 39 / 39 ms, audit 98 / 180 ms, wiki export 38 / 53 ms, docx export 98 / 108 ms. **Budget: 1,800,000 bytes gzipped**, in `scripts/web-lib.mjs`
+(`WASM_GZIP_BUDGET`). With leaving a series added (`leave_series_cmd`, a web command) the `z` build is 1,577,687 gzipped (about 222 KB under the budget). It is checked by `pnpm check:wasm-size`, by `pnpm build:web` (fails the build), by a vitest test
 (`src/lib/web/build.test.ts`, skipped when the wasm is not built) and in CI. Raise it deliberately and note why here. CI uses Ubuntu's
-older binaryen, so its result can differ a little from a Mac with a newer one; there is about 6% headroom.
+older binaryen, so its result can differ a little from a Mac with a newer one; there is about 12% headroom (1,577,687 of 1,800,000 bytes).
 
 `scripts/wasm-finish.mjs` copies the output to `static/wasm` as `inkally_lib_bg.<hash>.wasm` and `inkally_lib.<hash>.js` and writes
 `manifest.json`; `vite.config.js` reads it and defines `__WF_WASM__` for the worker. The hosting config serves `/wasm/*` as immutable.

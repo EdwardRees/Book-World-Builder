@@ -77,14 +77,28 @@
   const focusId = async (id: string) => { await tick(); (document.getElementById(id) as HTMLElement | null)?.focus(); };
 
   async function refreshMaps() {
-    if (!worldId) return;
-    const [m, e] = await Promise.all([data.listMaps(worldId), data.listEntries(worldId)]);
+    const w = worldId;
+    if (!w) return;
+    const [m, e] = await Promise.all([data.listMaps(w), data.listEntries(w)]);
+    if (worldId !== w) return;
     maps = m;
     entries = e;
   }
 
+  // Another world: the open map belongs to the old one, so it closes (its pending moves still go out).
+  let mapsWorld: string | null = null;
   $effect(() => {
-    if (worldId) void run(refreshMaps);
+    const w = worldId;
+    if (!w) return;
+    untrack(() => {
+      if (mapsWorld && mapsWorld !== w) {
+        void flushMoves();
+        loadToken++;
+        detail = null; selected = null; confirmMapDelete = false; loading = false;
+      }
+      mapsWorld = w;
+      void run(refreshMaps);
+    });
   });
 
   // ---- opening a map ----

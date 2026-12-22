@@ -63,7 +63,7 @@ pub struct Manifest {
     /// The database's `PRAGMA user_version` (number of migrations applied).
     pub schema_version: u32,
     pub created_at: String,
-    /// 'manual' | 'auto' | 'pre-restore'
+    /// 'manual' | 'auto' | 'pre-restore' | 'safety'
     pub kind: String,
     pub counts: Counts,
 }
@@ -76,7 +76,7 @@ pub struct BackupInfo {
     pub manifest: Manifest,
 }
 
-/// How the UI names a backup to read: a file the user picked, or an automatic/pre-restore backup by
+/// How the UI names a backup to read: a file the user picked, or an automatic/pre-restore/safety backup by
 /// bare file name (resolved inside the backups folder, never as a path).
 #[derive(Debug, Deserialize, Clone)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -104,7 +104,7 @@ pub struct RestoreReport {
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub struct BackupFile {
     pub name: String,
-    /// 'auto' | 'pre-restore'
+    /// 'auto' | 'pre-restore' | 'safety'
     pub kind: String,
     pub size: u64,
     /// ISO time parsed from the file name (UTC).
@@ -509,12 +509,15 @@ fn open_backup(data_dir: &Path, zip_path: &Path, extract_files: bool) -> DbResul
 // Resolve what the UI named
 // ---------------------------------------------------------------
 
-/// `auto-20260102T030405Z.zip` / `pre-restore-20260102T030405Z.zip` (with an optional `-N` suffix).
+/// `auto-20260102T030405Z.zip` / `pre-restore-20260102T030405Z.zip` / `safety-20260102T030405Z.zip` (with an
+/// optional `-N` suffix).
 fn parse_backup_name(name: &str) -> Option<(&'static str, String)> {
     let (kind, rest) = if let Some(r) = name.strip_prefix("auto-") {
         ("auto", r)
     } else if let Some(r) = name.strip_prefix("pre-restore-") {
         ("pre-restore", r)
+    } else if let Some(r) = name.strip_prefix("safety-") {
+        ("safety", r)
     } else {
         return None;
     };
@@ -757,8 +760,21 @@ pub fn list_backups(data_dir: &Path) -> Vec<BackupFile> {
     out
 }
 
-/// Deletes all but the newest `keep` backups of one kind ('auto' or 'pre-restore'). Other files are never touched.
+/// Writes `safety-<UTC timestamp>.zip` into the backups folder (before a risky change). `list_backups` lists it
+/// (kind 'safety') so it can be restored by name; `rotate` never prunes it.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+pub fn safety_backup(live: &Connection, data_dir: &Path, now: chrono::DateTime<chrono::Utc>) -> DbResult<BackupInfo> {
+    std::fs::create_dir_all(backups_dir(data_dir)).map_err(|e| err(format!("Could not create the backups folder: {e}")))?;
+    let dest = unique_backup_path(&backups_dir(data_dir), "safety", now);
+    create_backup(live, data_dir, &dest, "safety")
+}
+
+/// Deletes all but the newest `keep` backups of one kind ('auto' or 'pre-restore'). Other files, safety backups
+/// included, are never touched.
 pub fn rotate(data_dir: &Path, kind: &str, keep: usize) -> DbResult<usize> {
+    if kind != "auto" && kind != "pre-restore" {
+        return Ok(0);
+    }
     let mut removed = 0;
     for f in list_backups(data_dir).into_iter().filter(|f| f.kind == kind).skip(keep) {
         if std::fs::remove_file(backups_dir(data_dir).join(&f.name)).is_ok() {
