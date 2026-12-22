@@ -1,6 +1,6 @@
 # Books as their own worlds, linked into series
 
-Status: built in Plans A and B (standalone books, series, join/combine); Plan C (leave a series) is not built yet.
+Status: built in Plans A, B and C (standalone books, series, join/combine, leave a series).
 
 ## Intent
 Each book should be its own world: its characters, places, families and timeline belong to that book alone. Books
