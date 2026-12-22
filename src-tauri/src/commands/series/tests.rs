@@ -83,7 +83,7 @@ use crate::db::now;
 use rusqlite::params;
 use serde_json::json;
 
-fn n(c: &Connection, sql: &str, p: impl rusqlite::Params) -> i64 {
+pub(super) fn n(c: &Connection, sql: &str, p: impl rusqlite::Params) -> i64 {
     c.query_row(sql, p, |r| r.get(0)).unwrap()
 }
 fn s(c: &Connection, sql: &str, p: impl rusqlite::Params) -> String {
@@ -92,12 +92,12 @@ fn s(c: &Connection, sql: &str, p: impl rusqlite::Params) -> String {
 fn doc(t: &str) -> String {
     json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":t}]}]}).to_string()
 }
-fn chapter(c: &Connection, book: &str, body: &str) -> String {
+pub(super) fn chapter(c: &Connection, book: &str, body: &str) -> String {
     let ch = create_chapter(c, book, "chapter", None, "Chapter", None).unwrap();
     save_chapter_content(c, &ch.id, &doc(body), 300).unwrap();
     ch.id
 }
-fn entry(c: &Connection, w: &str, ty: &str, name: &str) -> String {
+pub(super) fn entry(c: &Connection, w: &str, ty: &str, name: &str) -> String {
     create_entry(c, w, ty, name).unwrap().summary.id
 }
 fn keep(ids: &[&str]) -> Vec<JoinChoice> {
@@ -116,8 +116,8 @@ fn series_and_solo(c: &Connection) -> (String, String, String) {
     let solo = create_standalone_book(c, "Solo", None, None).unwrap();
     (one.world_id, solo.book_id, solo.world_id)
 }
-const MONTHS: &str = r#"[{"name":"M","days":30}]"#;
-fn calendar(c: &Connection, w: &str, default: bool) -> String {
+pub(super) const MONTHS: &str = r#"[{"name":"M","days":30}]"#;
+pub(super) fn calendar(c: &Connection, w: &str, default: bool) -> String {
     let id = new_id();
     c.execute(
         "INSERT INTO calendars (id, world_id, name, months, is_default, created_at, updated_at) VALUES (?1,?2,'Cal',?3,?4,?5,?5)",
