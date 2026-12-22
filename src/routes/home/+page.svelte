@@ -13,6 +13,7 @@
   import BookShelf from '$lib/components/BookShelf.svelte';
   import BookManager from '$lib/components/BookManager.svelte';
   import JoinSeriesDialog from '$lib/components/JoinSeriesDialog.svelte';
+  import LeaveSeriesDialog from '$lib/components/LeaveSeriesDialog.svelte';
 
   // Counts change as you write, so reload them whenever this screen opens. Nothing refreshes the shelf by itself:
   // every action below that changes books or worlds reloads it.
@@ -133,15 +134,18 @@
   let joining = $state<{ bookId: string; back: string } | null>(null);
   const joinWorld = $derived(joining ? manuscript.shelf.find((w) => w.books.some((b) => b.book_id === joining!.bookId)) : undefined);
   const targets = $derived(joining ? joinTargets(manuscript.shelf, joining.bookId) : []);
-  /** Closes the dialog and focuses the first of `selectors` still on the page (the book may have moved to a series). */
-  async function endJoin(...selectors: string[]) {
+  /** Closes the join or leave dialog and focuses the first of `selectors` still on the page (the book may have moved). */
+  async function endDialog(...selectors: string[]) {
     joining = null;
+    leaving = null;
     await tick();
     for (const sel of selectors) {
       const el = document.querySelector<HTMLElement>(sel);
       if (el) { el.focus(); return; }
     }
   }
+  /** Where focus goes after a join or leave committed: the control it was opened from, else the book itself. */
+  const afterMove = (m: { bookId: string; back: string }) => [m.back, `[data-book="${m.bookId}"] button.book`, `[data-book="${m.bookId}"] [data-act="open"]`];
   /** Saves pending edits, checks the join with a dry run (so a refusal leaves no backup behind), takes the safety
    *  backup (so it holds the edits), then joins; a rejection at any step is shown by the dialog and nothing is joined.
    *  The book stays active; the store follows it into its new world. */
@@ -158,7 +162,28 @@
     let msg = other !== undefined ? `“${title}” and “${other}” are now the series “${series}”.` : `“${title}” joined the series “${series}”.`;
     if (backup) msg += ` A safety backup was saved first as ${backup} (listed on the Backup page).`;
     announce(msg);
-    await endJoin(j.back, `[data-book="${j.bookId}"] button.book`, `[data-book="${j.bookId}"] [data-act="open"]`);
+    await endDialog(...afterMove(j));
+  }
+
+  /** "Leave series…": the book leaving, its title and series (read when the dialog opens, as they change when the book
+   *  leaves) and the control focus goes back to when the dialog closes. */
+  let leaving = $state<{ bookId: string; title: string; series: string; back: string } | null>(null);
+  function startLeave(bookId: string, back: string) {
+    const world = manuscript.shelf.find((w) => w.books.some((b) => b.book_id === bookId));
+    leaving = { bookId, title: findBook(bookId)?.title ?? '', series: seriesDisplayName(world?.name ?? ''), back };
+  }
+  /** Saves pending edits, takes the safety backup (so it holds them), then leaves; a rejection is shown by the dialog
+   *  and nothing changes. The book stays active; the store follows it into its new world. */
+  async function leave() {
+    const l = leaving;
+    if (!l) return;
+    await manuscript.flush();
+    const backup = await data.safetyBackup();
+    await manuscript.leaveSeries(l.bookId);
+    let msg = `“${l.title}” left the series “${l.series}” and is now a standalone book.`;
+    if (backup) msg += ` A safety backup was saved first as ${backup} (listed on the Backup page).`;
+    announce(msg);
+    await endDialog(...afterMove(l));
   }
 
   // The shelf's "+" shows Manage for this visit only; it does not change the remembered launch view.
@@ -214,6 +239,7 @@
       onsetcover={setCover}
       onclearcover={clearCover}
       onjoinseries={(id) => (joining = { bookId: id, back: `[data-book="${id}"] [data-act="join"]` })}
+      onleaveseries={(id) => startLeave(id, `[data-book="${id}"] [data-act="leave"]`)}
       isWeb={web.active} />
   {:else}
     <BookShelf
@@ -225,6 +251,7 @@
       onaddtoseries={addToSeries}
       onnameseries={nameSeries}
       onjoinseries={(id) => (joining = { bookId: id, back: `[data-book="${id}"] [data-act="menu"]` })}
+      onleaveseries={(id) => startLeave(id, `[data-book="${id}"] [data-act="menu"]`)}
       worldHref="/world" />
   {/if}
   {#if joining}
@@ -237,7 +264,16 @@
       isWeb={web.active}
       onpreview={(target) => data.previewJoin(bookId, target)}
       onconfirm={join}
-      oncancel={() => endJoin(back)} />
+      oncancel={() => endDialog(back)} />
+  {/if}
+  {#if leaving}
+    {@const back = leaving.back}
+    <LeaveSeriesDialog
+      bookTitle={leaving.title}
+      seriesName={leaving.series}
+      isWeb={web.active}
+      onconfirm={leave}
+      oncancel={() => endDialog(back)} />
   {/if}
   <p class="visually-hidden" role="status" aria-live="polite" data-home-status>{announcement}</p>
 </main>

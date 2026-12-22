@@ -24,6 +24,7 @@
     onsetcover,
     onclearcover,
     onjoinseries,
+    onleaveseries,
     isWeb = false
   }: {
     items: ShelfItem[];
@@ -48,6 +49,8 @@
     onclearcover?: (bookId: string) => Promise<void>;
     /** "Join a series…" for a book alone in its world (standalone, or a named series of one); the page opens the dialog. */
     onjoinseries?: (bookId: string) => void;
+    /** "Leave series…" for a book of a world with 2+ books; the page opens the dialog. */
+    onleaveseries?: (bookId: string) => void;
     /** The in-browser build: no safety backup is taken, so the delete confirmation links to the Backup page instead. */
     isWeb?: boolean;
   } = $props();
@@ -309,6 +312,7 @@
             <button type="button" data-act="down" disabled={busy || i === list.length - 1} onclick={() => move(b, i, list.length, 1)}>Move down<span class="visually-hidden"> {b.title}</span></button>
             {/if}
             {#if onjoinseries && worldSize.get(b.world_id) === 1}<button type="button" data-act="join" onclick={() => onjoinseries(b.book_id)}>Join a series…<span class="visually-hidden"> {b.title}</span></button>{/if}
+            {#if onleaveseries && (worldSize.get(b.world_id) ?? 0) >= 2}<button type="button" data-act="leave" onclick={() => onleaveseries(b.book_id)}>Leave series…<span class="visually-hidden"> {b.title}</span></button>{/if}
             <button type="button" class="danger" data-act="delete" disabled={busy} onclick={() => askDelete(b)}>Delete<span class="visually-hidden"> {b.title}</span></button>
           </div>
         {/if}

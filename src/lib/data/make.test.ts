@@ -45,6 +45,11 @@ describe('series adapter methods', () => {
     await data.checkJoin('b1', 'w1', [], 'The Saga');
     expect(invoke).toHaveBeenLastCalledWith('check_join_cmd', { bookId: 'b1', targetWorldId: 'w1', choices: [], newSeriesName: 'The Saga' });
   });
+  it('leaveSeries sends bookId', async () => {
+    const { invoke, data } = setup();
+    await data.leaveSeries('b1');
+    expect(invoke).toHaveBeenCalledWith('leave_series_cmd', { bookId: 'b1' });
+  });
   it('safetyBackup calls safety_backup_cmd and resolves to the file name it wrote', async () => {
     const { invoke, data } = setup();
     invoke.mockResolvedValueOnce('safety-20260301T093000Z.zip');
