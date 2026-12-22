@@ -3,9 +3,18 @@
 use super::ids;
 use crate::db::{DbError, DbResult};
 use rusqlite::Connection;
+use serde_json::Value;
 
 /// The rows of the series a leaving book takes a copy of. Each list holds ids of one table (sorted); the two
 /// junction tables without an id hold (left, right) pairs.
+///
+/// Copying (Task 2): a column on [`CLEARED_LINKS`] in a copied row is remapped to the copy when its target is
+/// copied, kept when it is a chapter of the leaving book, and otherwise set to NULL in the copy (the row is kept).
+/// Every other link of a copied row (its required ends, `entry_id` of aliases and taggings, `calendar_id`, `fact_id`,
+/// `map_id`, `tag_id`) always points at a copied row and is simply remapped. Asset ids embedded in JSON (chapter
+/// content and notes `attrs.assetId`, `book_styles.config` `scene_break.asset_id`) are in `asset_ids` and must be
+/// rewritten to the copies in that JSON. A cleared `fact_knowledge.learned_chapter_id` also sets
+/// `learned_cleared = 1`, as deleting the chapter would.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct LeaveClosure {
     pub entry_ids: Vec<String>,
@@ -33,6 +42,37 @@ pub struct LeaveClosure {
     pub map_path_ids: Vec<String>,
     pub glossary_term_ids: Vec<String>,
 }
+
+/// (table, column, target table) of every optional link (ON DELETE SET NULL) in a copied table: the columns that may
+/// point outside the closure. A test checks this against the schema.
+pub const CLEARED_LINKS: [(&str, &str, &str); 26] = [
+    ("entries", "parent_id", "entries"),
+    ("entries", "group_id", "entry_groups"),
+    ("entries", "template_id", "entry_templates"),
+    ("entries", "profile_asset_id", "assets"),
+    ("entries", "reveal_chapter_id", "chapters"),
+    ("relationships", "start_chapter_id", "chapters"),
+    ("relationships", "end_chapter_id", "chapters"),
+    ("relationships", "reveal_chapter_id", "chapters"),
+    ("memberships", "start_chapter_id", "chapters"),
+    ("memberships", "end_chapter_id", "chapters"),
+    ("family_links", "start_chapter_id", "chapters"),
+    ("family_links", "end_chapter_id", "chapters"),
+    ("partnerships", "start_chapter_id", "chapters"),
+    ("partnerships", "end_chapter_id", "chapters"),
+    ("timeline_events", "entry_id", "entries"),
+    ("timeline_events", "chapter_id", "chapters"),
+    ("facts", "about_entry_id", "entries"),
+    ("facts", "from_chapter_id", "chapters"),
+    ("facts", "reveal_chapter_id", "chapters"),
+    ("fact_knowledge", "learned_chapter_id", "chapters"),
+    ("maps", "parent_map_id", "maps"),
+    ("maps", "entry_id", "entries"),
+    ("maps", "image_asset_id", "assets"),
+    ("map_pins", "entry_id", "entries"),
+    ("map_regions", "entry_id", "entries"),
+    ("map_paths", "entry_id", "entries"),
+];
 
 /// Shared by every closure query (?1 is the book): `ch` its chapters, `used` the entries it uses, `ev`/`fa` the
 /// timeline events and facts it takes, `mp` the maps it references.
@@ -81,11 +121,11 @@ pub fn leave_closure(conn: &Connection, book_id: &str) -> DbResult<LeaveClosure>
         entry_tags: pairs("SELECT entry_id, tag_id FROM entry_tags WHERE entry_id IN used")?,
         group_ids: q("entry_groups", "SELECT group_id FROM entries WHERE id IN used")?,
         template_ids: q("entry_templates", "SELECT template_id FROM entries WHERE id IN used")?,
-        asset_ids: q(
+        asset_ids: assets(conn, book_id, q(
             "assets",
             "SELECT profile_asset_id FROM entries WHERE id IN used UNION SELECT image_asset_id FROM maps WHERE id IN mp
              UNION SELECT cover_asset_id FROM books WHERE id=?1",
-        )?,
+        )?)?,
         relationship_ids: both("relationships", "from_entry_id", "to_entry_id")?,
         membership_ids: both("memberships", "character_id", "group_id")?,
         family_link_ids: both("family_links", "parent_id", "child_id")?,
@@ -104,10 +144,44 @@ pub fn leave_closure(conn: &Connection, book_id: &str) -> DbResult<LeaveClosure>
         glossary_term_ids: q(
             "glossary_terms",
             "SELECT g.id FROM glossary_terms g JOIN books b ON b.id=?1 AND g.world_id=b.world_id
-             WHERE EXISTS (SELECT 1 FROM chapters c WHERE c.book_id=?1 AND instr(lower(c.plain_text), lower(g.term)) > 0)",
+             WHERE EXISTS (SELECT 1 FROM chapters c WHERE c.book_id=?1 AND instr(lower(c.plain_text), lower(g.term)) > 0)
+               AND trim(g.term) <> ''",
         )?,
     })
 }
+
+/// Adds to `ids` the assets of the book's world that its own text embeds: any node with `attrs.assetId` (inline
+/// images, scene-break ornaments) in its chapters' content and notes, and the book style's ornament
+/// (`scene_break.asset_id` in `book_styles.config`), as `asset_usage` finds them.
+fn assets(conn: &Connection, book_id: &str, mut ids: Vec<String>) -> DbResult<Vec<String>> {
+    fn walk(v: &Value, out: &mut Vec<String>) {
+        out.extend(v.pointer("/attrs/assetId").and_then(Value::as_str).map(String::from));
+        for x in v.get("content").and_then(Value::as_array).into_iter().flatten() {
+            walk(x, out);
+        }
+    }
+    let mut found = Vec::new();
+    let docs = super::ids(
+        conn,
+        "SELECT content FROM chapters WHERE book_id=?1 UNION ALL SELECT notes FROM chapters WHERE book_id=?1
+         UNION ALL SELECT config FROM book_styles WHERE book_id=?1",
+        [book_id],
+    )?;
+    for d in docs {
+        let v: Value = serde_json::from_str(&d).unwrap_or(Value::Null);
+        walk(&v, &mut found);
+        found.extend(v.pointer("/scene_break/asset_id").and_then(Value::as_str).map(String::from));
+    }
+    let mut in_world = conn.prepare("SELECT count(*) FROM assets WHERE id=?1 AND world_id=(SELECT world_id FROM books WHERE id=?2)")?;
+    for id in found {
+        if !ids.contains(&id) && in_world.query_row([&id, book_id], |r| r.get::<_, i64>(0))? > 0 {
+            ids.push(id);
+        }
+    }
+    ids.sort();
+    Ok(ids)
+}
+
 
 #[cfg(test)]
 mod tests;
