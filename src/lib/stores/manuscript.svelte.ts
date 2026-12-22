@@ -153,8 +153,8 @@ class Manuscript {
 
   /**
    * Joins a standalone book into another world (a series, or another standalone book). The book's old world is
-   * deleted, so when it is the active book its info is re-read first (world pages follow its new `world_id`; the
-   * open chapter stays), and only then is the world list reloaded: listing the old world would fail. When the active
+   * deleted, so when it is the active book its info is re-read first (world pages follow its new `world_id`) and the
+   * open chapter is reloaded (a merge pointed its links at the series entries), and only then is the world list reloaded: listing the old world would fail. When the active
    * book is in the target world, that world gained entries and a book: `worldEpoch` is bumped to record it, but
    * nothing reads it yet (world pages watch `book.world_id`, which is unchanged here); the book list reloads below. Refreshes the shelf. Callers flush edits, check the join and take
    * the safety backup first; a refused join rejects and changes nothing here.
@@ -167,6 +167,7 @@ class Manuscript {
     if (this.book?.book_id === bookId) {
       const before = this.book;
       this.#setBook(await data.getBook().catch(() => ({ ...before, world_id: world.world_id })));
+      await this.#reloadOpen(bookId);
     } else if (this.book?.world_id === targetWorldId) this.worldEpoch++;
     try {
       await this.refreshBooks();
@@ -175,6 +176,15 @@ class Manuscript {
     }
     await this.#refreshShelfQuietly();
     return world;
+  }
+
+  /** After a join or leave rewrote a book's links, reloads its open chapter so the editor never saves the old ids
+   *  back. A failed read keeps the chapter shown; the move has committed, so this never rejects. */
+  async #reloadOpen(bookId: string) {
+    const open = this.current;
+    if (open?.book_id !== bookId) return;
+    const fresh = await data.getChapter(open.id).catch(() => null);
+    if (fresh && this.current?.id === open.id) await this.#show(fresh);
   }
 
   /**
@@ -193,11 +203,7 @@ class Manuscript {
     if (this.book?.book_id === bookId) {
       const before = this.book;
       this.#setBook(await data.getBook().catch(() => ({ ...before, world_id: world.world_id })));
-      const open = this.current;
-      if (open?.book_id === bookId) {
-        const fresh = await data.getChapter(open.id).catch(() => null);
-        if (fresh && this.current?.id === open.id) await this.#show(fresh);
-      }
+      await this.#reloadOpen(bookId);
     } else if (inActiveWorld) this.worldEpoch++;
     try {
       await this.refreshBooks();

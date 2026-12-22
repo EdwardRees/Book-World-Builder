@@ -79,10 +79,12 @@
       <p>What goes with it, as copies:</p>
       <ul>
         <li>the characters, places and other entries it mentions or uses as a point of view or setting, with their aliases, tags and pictures;</li>
-        <li>the links between them, such as relationships, families and timeline events, when both ends go with it;</li>
+        <li>relationships, families and other links between them, when both ends go with it;</li>
+        <li>timeline events and facts set in this book's chapters; other events and facts only when all the characters in them go with it;</li>
         <li>the maps, glossary terms and calendars it refers to.</li>
       </ul>
       <p>Everything else stays with the series, which keeps all of its entries, including the ones that were copied. Links in the book to entries that stay become plain text. Changes to the copies later do not change the series.</p>
+      <p>In the series, anything that began, ended or was revealed in one of this book's chapters loses that chapter. A relationship that began in this book will start from the beginning, one that ended in it will have no end, and a fact or reveal set in it is no longer tied to a chapter. Nothing is deleted.</p>
       <BackupNote {isWeb} />
       <div class="btns">
         <button type="button" class="btn" disabled={busy} onclick={oncancel}>Cancel</button>

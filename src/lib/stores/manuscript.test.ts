@@ -356,6 +356,22 @@ describe('joinSeries', () => {
     expect(api.listShelf).toHaveBeenCalled();
   });
 
+  it('the active book joining reloads the open chapter, as a merge pointed its links at the series entries', async () => {
+    activeId = 'b3';
+    chaptersOf.b3 = ['e1'];
+    await manuscript.init();
+    const version = manuscript.version;
+    api.joinSeries.mockImplementation(async () => {
+      api.getBook.mockImplementation(async () => ({ ...info(3), world_id: 's' }));
+      api.getChapter.mockImplementation(async (id: string) => ({ ...chapter(id, 'b3'), content: '{"merged":true}' }));
+      return { world_id: 's', name: 'Saga', is_series: true, books: [inWorld(1, 's'), inWorld(3, 's')] };
+    });
+    await manuscript.joinSeries('b3', 's', [{ incoming_id: 'e', merge_into: 'x' }], null);
+    expect(api.getChapter).toHaveBeenLastCalledWith('e1');
+    expect(manuscript.current?.content).toBe('{"merged":true}');
+    expect(manuscript.version).toBe(version + 1);
+  });
+
   it('another book joining the active book\'s world: the active book stays, its world list gains the book and world pages reload', async () => {
     await manuscript.init();
     const start = manuscript.worldEpoch;

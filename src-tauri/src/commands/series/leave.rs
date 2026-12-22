@@ -185,9 +185,10 @@ pub fn leave_closure(conn: &Connection, book_id: &str) -> DbResult<LeaveClosure>
     })
 }
 
-/// Documents that can embed images (as `asset_usage` finds them): the book's chapters' content and notes, its style
-/// (`scene_break.asset_id`), and the used entries' bodies and notes.
+/// Documents that can embed images: the book's chapters' content and notes, their saved revisions (so restoring one
+/// keeps its pictures), its style (`scene_break.asset_id`), and the used entries' bodies and notes.
 const ASSET_DOCS: &str = "SELECT content FROM chapters WHERE book_id=?1 UNION ALL SELECT notes FROM chapters WHERE book_id=?1
+ UNION ALL SELECT content FROM chapter_revisions WHERE chapter_id IN ch
  UNION ALL SELECT config FROM book_styles WHERE book_id=?1
  UNION ALL SELECT body FROM entries WHERE id IN used UNION ALL SELECT notes FROM entries WHERE id IN used";
 
