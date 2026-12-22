@@ -1,6 +1,6 @@
 //! Leaving a series: what a book takes with it.
 
-use super::ids;
+use super::{ids, remap_ids};
 use crate::commands::books::{ShelfWorld, shelf_world};
 use crate::commands::links::{LinkRef, Resolver, normalize_target};
 use crate::db::{DbError, DbResult, new_id, now};
@@ -268,6 +268,9 @@ enum Kind {
     /// A rich-text document: as `Json`, after links to entries that aren't copied became plain text (typed
     /// `[[...]]` too when `typed`).
     Doc { typed: bool },
+    /// An entry's infobox fields: as `Json`, after an entry-link (a field holding an entry id) to an entry of the
+    /// series that isn't copied is removed, which is how the app stores an empty field.
+    Fields,
 }
 
 struct Leave<'a> {
@@ -279,6 +282,8 @@ struct Leave<'a> {
     map: HashMap<String, String>,
     /// Resolves links as the series sees them.
     resolver: Resolver,
+    /// The series' entries.
+    series_entries: HashSet<String>,
 }
 
 fn leave_in_tx(tx: &Connection, book_id: &str) -> DbResult<String> {
@@ -314,6 +319,7 @@ fn leave_in_tx(tx: &Connection, book_id: &str) -> DbResult<String> {
         chapters: ids(tx, "SELECT id FROM chapters WHERE book_id=?1", [book_id])?.into_iter().collect(),
         map: by_id.iter().flat_map(|(_, v)| v.iter()).map(|id| (id.clone(), new_id())).collect(),
         resolver: Resolver::load(tx, &series)?,
+        series_entries: ids(tx, "SELECT id FROM entries WHERE world_id=?1", [&series])?.into_iter().collect(),
     };
     let stated = ids(tx, "SELECT entry_id FROM entry_book_states WHERE book_id=?1", [book_id])?;
     let ts = now();
@@ -342,7 +348,7 @@ fn leave_in_tx(tx: &Connection, book_id: &str) -> DbResult<String> {
     let w = lv.world.as_str();
     lv.remap("entries", "body", "world_id=?1", w, Kind::Doc { typed: true })?;
     lv.remap("entries", "notes", "world_id=?1", w, Kind::Doc { typed: false })?;
-    lv.remap("entries", "fields", "world_id=?1", w, Kind::Json)?;
+    lv.remap("entries", "fields", "world_id=?1", w, Kind::Fields)?;
 
     // 2. Move the book; its own references now point at the copies.
     tx.execute(
@@ -483,9 +489,20 @@ impl Leave<'_> {
         for (rowid, old) in rows {
             let new = match kind {
                 Kind::Id => Some(self.map.get(&old).cloned()),
-                Kind::Json | Kind::Doc { .. } => {
+                Kind::Json | Kind::Doc { .. } | Kind::Fields => {
                     let Ok(mut v) = serde_json::from_str::<Value>(&old) else { continue };
-                    let unlinked = matches!(kind, Kind::Doc { typed } if self.unlink(&mut v, typed));
+                    let unlinked = match (kind, v.as_object_mut()) {
+                        (Kind::Doc { typed }, _) => self.unlink(&mut v, typed),
+                        (Kind::Fields, Some(o)) => {
+                            let before = o.len();
+                            o.retain(|_, x| {
+                                !x.as_str()
+                                    .is_some_and(|id| self.series_entries.contains(id) && !self.map.contains_key(id))
+                            });
+                            o.len() < before
+                        }
+                        _ => false,
+                    };
                     (remap_ids(&mut v, &self.map) | unlinked).then(|| Some(v.to_string()))
                 }
             };
@@ -549,22 +566,6 @@ impl Leave<'_> {
             _ => {}
         }
         changed
-    }
-}
-
-/// Replaces every string in `v` that is a key of `map` by its value (ids are UUIDs, so no prose matches one).
-fn remap_ids(v: &mut Value, map: &HashMap<String, String>) -> bool {
-    match v {
-        Value::String(s) => match map.get(s.as_str()) {
-            Some(new) => {
-                *s = new.clone();
-                true
-            }
-            None => false,
-        },
-        Value::Array(a) => a.iter_mut().fold(false, |c, x| remap_ids(x, map) | c),
-        Value::Object(o) => o.values_mut().fold(false, |c, x| remap_ids(x, map) | c),
-        _ => false,
     }
 }
 

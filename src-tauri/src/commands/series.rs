@@ -1,6 +1,8 @@
 //! Joining a standalone book into a series (a world that holds several books).
 
 use crate::db::{DbError, DbResult};
+use serde_json::Value;
+use std::collections::HashMap;
 use rusqlite::Connection;
 use super::books::{shelf_world, ShelfWorld};
 use crate::db::now;
@@ -113,6 +115,22 @@ fn world_scoped_tables(conn: &Connection) -> DbResult<Vec<String>> {
         }
     }
     Ok(out)
+}
+
+/// Replaces every string in `v` that is a key of `map` by its value (ids are UUIDs, so no prose matches one).
+fn remap_ids(v: &mut Value, map: &HashMap<String, String>) -> bool {
+    match v {
+        Value::String(s) => match map.get(s.as_str()) {
+            Some(new) => {
+                *s = new.clone();
+                true
+            }
+            None => false,
+        },
+        Value::Array(a) => a.iter_mut().fold(false, |c, x| remap_ids(x, map) | c),
+        Value::Object(o) => o.values_mut().fold(false, |c, x| remap_ids(x, map) | c),
+        _ => false,
+    }
 }
 
 fn ids(conn: &Connection, sql: &str, p: impl rusqlite::Params) -> DbResult<Vec<String>> {
