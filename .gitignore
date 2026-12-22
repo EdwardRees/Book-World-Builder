@@ -13,3 +13,4 @@ vite.config.ts.timestamp-*
 /static/wasm
 /.playwright-mcp
 /docs/superpowers
+/.claude
