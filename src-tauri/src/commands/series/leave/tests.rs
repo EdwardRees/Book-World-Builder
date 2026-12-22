@@ -669,6 +669,26 @@ fn leaving_book_references_point_at_copies() {
 }
 
 #[test]
+fn an_image_only_an_old_revision_shows_is_copied_and_remapped() {
+    let c = open_in_memory().unwrap();
+    let f = fixture(&c);
+    let old = asset(&c, &f.w);
+    let with = json!({"type":"doc","content":[{"type":"image","attrs":{"assetId": old}}]});
+    crate::commands::chapters::save_chapter_content(&c, &f.ch2, &with.to_string(), 300).unwrap();
+    crate::commands::chapters::create_manual_revision(&c, &f.ch2).unwrap();
+    let without = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Mira meets Ben."}]}]});
+    crate::commands::chapters::save_chapter_content(&c, &f.ch2, &without.to_string(), 300).unwrap();
+    assert!(leave_closure(&c, &f.two).unwrap().asset_ids.contains(&old));
+    let nw = leave_series(&c, &f.two).unwrap().world_id;
+    let revs = strs(&c, "SELECT content FROM chapter_revisions WHERE chapter_id=?1", [&f.ch2]);
+    assert!(revs.iter().any(|r| r.contains("assetId")), "the revision still shows an image");
+    assert!(revs.iter().all(|r| !r.contains(&old)), "the revision names the copy, not the series image");
+    let copy = s(&c, "SELECT id FROM assets WHERE world_id=?1", [&nw]);
+    assert!(revs.iter().any(|r| r.contains(&copy)));
+    assert_eq!(n(&c, "SELECT count(*) FROM assets WHERE id=?1", [&old]), 1, "the series keeps its image");
+}
+
+#[test]
 fn pov_filter_that_is_not_copied_stays() {
     // An entry of another book, or a word: the leave doesn't touch it (and doesn't fail on it).
     for which in ["entry", "none"] {

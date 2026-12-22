@@ -312,7 +312,7 @@
             <button type="button" data-act="down" disabled={busy || i === list.length - 1} onclick={() => move(b, i, list.length, 1)}>Move down<span class="visually-hidden"> {b.title}</span></button>
             {/if}
             {#if onjoinseries && worldSize.get(b.world_id) === 1}<button type="button" data-act="join" onclick={() => onjoinseries(b.book_id)}>Join a series…<span class="visually-hidden"> {b.title}</span></button>{/if}
-            {#if onleaveseries && (worldSize.get(b.world_id) ?? 0) >= 2}<button type="button" data-act="leave" onclick={() => onleaveseries(b.book_id)}>Leave series…<span class="visually-hidden"> {b.title}</span></button>{/if}
+            {#if onleaveseries && (worldSize.get(b.world_id) ?? 0) >= 2}<button type="button" data-act="leave" disabled={busy} onclick={() => onleaveseries(b.book_id)}>Leave series…<span class="visually-hidden"> {b.title}</span></button>{/if}
             <button type="button" class="danger" data-act="delete" disabled={busy} onclick={() => askDelete(b)}>Delete<span class="visually-hidden"> {b.title}</span></button>
           </div>
         {/if}

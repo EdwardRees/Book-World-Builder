@@ -219,6 +219,10 @@ describe('the leave dialog', () => {
     expect(d.textContent).toContain('A copy of the characters this book uses goes with it. The series keeps its own');
     expect(d.textContent).toContain('maps');
     expect(d.textContent).toContain('glossary');
+    expect(d.textContent).toContain('timeline events and facts set in this book\'s chapters; other events and facts only when all the characters in them go with it');
+    expect(d.textContent).not.toContain('timeline events, when both ends');
+    expect(d.textContent).toContain('A relationship that began in this book will start from the beginning, one that ended in it will have no end');
+    expect(d.textContent).toContain('Nothing is deleted.');
     expect(d.textContent).toContain('A safety backup is taken first.');
     expect(d.contains(document.activeElement)).toBe(true);
     expect(document.activeElement!.textContent).toContain('leaves the series');

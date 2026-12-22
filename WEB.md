@@ -294,7 +294,7 @@ Joining a series (merge and move code) pushed the `s` build to 1,785,091 gzipped
 400 entries (`s` then `z`): search 39 / 39 ms, audit 98 / 180 ms, wiki export 38 / 53 ms, docx export 98 / 108 ms. **Budget: 1,800,000 bytes gzipped**, in `scripts/web-lib.mjs`
 (`WASM_GZIP_BUDGET`). With leaving a series added (`leave_series_cmd`, a web command) the `z` build is 1,577,687 gzipped (about 222 KB under the budget). It is checked by `pnpm check:wasm-size`, by `pnpm build:web` (fails the build), by a vitest test
 (`src/lib/web/build.test.ts`, skipped when the wasm is not built) and in CI. Raise it deliberately and note why here. CI uses Ubuntu's
-older binaryen, so its result can differ a little from a Mac with a newer one; there is about 6% headroom.
+older binaryen, so its result can differ a little from a Mac with a newer one; there is about 12% headroom (1,577,687 of 1,800,000 bytes).
 
 `scripts/wasm-finish.mjs` copies the output to `static/wasm` as `inkally_lib_bg.<hash>.wasm` and `inkally_lib.<hash>.js` and writes
 `manifest.json`; `vite.config.js` reads it and defines `__WF_WASM__` for the worker. The hosting config serves `/wasm/*` as immutable.
