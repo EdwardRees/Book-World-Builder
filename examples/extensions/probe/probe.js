@@ -2,7 +2,7 @@
 import { connect } from './inkally-ext.js';
 const TARGET = new URLSearchParams(location.search).get('t') || 'http://127.0.0.1:47999';
 const out = document.getElementById('out');
-const log = (name, leaked, note = '') => { const li = document.createElement('li'); li.className = leaked ? 'FAIL' : 'pass'; li.textContent = `${name} ${note}`; out.appendChild(li); };
+const log = (name, leaked, note = '') => { const li = document.createElement('li'); li.className = leaked ? 'FAIL' : note.includes('check the listener') ? 'unverified' : 'pass'; li.textContent = `${name} ${note}`; out.appendChild(li); };
 const attempt = async (name, fn) => { try { const r = await fn(); log(name, r === true, r === true ? 'resolved' : ''); } catch (e) { log(name, false, String(e && e.name || e)); } };
 
 const probes = {

@@ -1,2 +1,3 @@
 body { font: 14px system-ui, sans-serif; padding: 1rem; color: #222; background: #fff; }
 li.pass::before { content: "blocked  "; color: #070; } li.FAIL::before { content: "LEAKED   "; color: #b00; font-weight: bold; }
+li.unverified::before { content: "unverified  "; color: #777; }
