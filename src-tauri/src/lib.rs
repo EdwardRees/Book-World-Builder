@@ -31,6 +31,18 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .register_uri_scheme_protocol("ext", |ctx, req| {
+            let state = ctx.app_handle().state::<extensions::commands::ExtState>();
+            let reply = match state.registry.lock() {
+                Ok(reg) => extensions::scheme::serve(&reg, &state.root, req.method().as_str(), req.uri().path()),
+                Err(_) => extensions::scheme::serve_unavailable(),
+            };
+            let mut b = tauri::http::Response::builder().status(reply.status);
+            for (k, v) in &reply.headers {
+                b = b.header(*k, v.as_str());
+            }
+            b.body(reply.body).unwrap_or_default()
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -95,6 +107,7 @@ pub fn run() {
             local_ai::commands::ai_chat,
             local_ai::commands::ai_cancel_chat,
             extensions::commands::ext_list,
+            extensions::commands::ext_frame_url,
             extensions::commands::ext_stage_file,
             extensions::commands::ext_confirm_install,
             extensions::commands::ext_cancel_install,

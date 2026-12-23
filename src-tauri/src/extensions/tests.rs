@@ -881,3 +881,120 @@ fn start_up_clears_half_finished_installs() {
     s2.startup();
     assert!(staging_is_empty(&t));
 }
+
+// ---------------------------------------------------------------- scheme
+
+mod scheme_tests {
+    use super::*;
+    use crate::extensions::scheme::{csp_for, serve_at};
+
+    const O: &str = "ext://localhost";
+
+    fn installed(enabled: bool) -> Env {
+        let mut e = Env::new();
+        e.install(&base());
+        if enabled {
+            e.reg.set_grants(ID, &all_grants()).unwrap();
+            e.reg.set_enabled(ID, true, "3.2.0").unwrap();
+        }
+        e
+    }
+    fn get(e: &Env, path: &str) -> crate::extensions::scheme::Reply {
+        serve_at(&e.reg, &e.t.root(), "GET", path, O)
+    }
+    fn header<'a>(r: &'a crate::extensions::scheme::Reply, k: &str) -> Option<&'a str> {
+        r.headers.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn an_enabled_extension_serves_its_files_with_the_host_built_csp() {
+        let e = installed(true);
+        let r = get(&e, &format!("/{ID}/1.0.0/index.html"));
+        assert_eq!(r.status, 200);
+        assert_eq!(header(&r, "Content-Security-Policy").unwrap(), csp_for(&format!("{O}/{ID}/1.0.0/")));
+        assert_eq!(header(&r, "X-Content-Type-Options"), Some("nosniff"));
+        assert!(header(&r, "Content-Type").unwrap().starts_with("text/html"));
+        // The bare version folder is the entry page.
+        assert_eq!(get(&e, &format!("/{ID}/1.0.0/")).status, 200);
+    }
+
+    #[test]
+    fn the_csp_names_only_the_extensions_own_path_and_never_allows_inline() {
+        let c = csp_for("ext://localhost/a.b/1.0.0/");
+        assert!(c.contains("default-src 'none'") && c.contains("script-src ext://localhost/a.b/1.0.0/;"));
+        assert!(!c.contains("unsafe-inline") && !c.contains("unsafe-eval") && !c.contains("connect-src"));
+    }
+
+    #[test]
+    fn a_disabled_extension_serves_nothing() {
+        let e = installed(false);
+        assert_eq!(get(&e, &format!("/{ID}/1.0.0/index.html")).status, 404);
+    }
+
+    #[test]
+    fn only_the_current_version_is_served_and_unknown_ids_look_the_same() {
+        let e = installed(true);
+        assert_eq!(get(&e, &format!("/{ID}/0.9.0/index.html")).status, 404);
+        assert_eq!(get(&e, "/com.nobody.x/1.0.0/index.html").status, 404);
+        assert_eq!(get(&e, &format!("/{ID}/1.0.0/missing.js")).body, Vec::<u8>::new());
+    }
+
+    #[test]
+    fn only_get_is_answered() {
+        let e = installed(true);
+        for m in ["POST", "PUT", "DELETE", "HEAD", "OPTIONS"] {
+            assert_ne!(serve_at(&e.reg, &e.t.root(), m, &format!("/{ID}/1.0.0/index.html"), O).status, 200, "{m}");
+        }
+    }
+
+    #[test]
+    fn hostile_paths_are_refused() {
+        let e = installed(true);
+        for p in [
+            "/com.example.worldqa/1.0.0/../1.0.0/index.html",
+            "/com.example.worldqa/1.0.0/../../x",
+            "/com.example.worldqa/1.0.0//index.html",
+            "/com.example.worldqa/1.0.0/./index.html",
+            "/com.example.worldqa/1.0.0/%2e%2e/index.html",
+            "/com.example.worldqa/1.0.0/..%2f..%2fextensions.db",
+            "/com.example.worldqa/1.0.0/\\..\\x",
+            "/com.example.worldqa/1.0.0/index.html\0.png",
+            "/com.example.worldqa/1.0.0/C:/x.js",
+            "com.example.worldqa/1.0.0/index.html",
+            "/",
+            "",
+            "/com.example.worldqa",
+        ] {
+            assert_eq!(get(&e, p).status, 404, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn files_of_unknown_types_are_not_served() {
+        let e = installed(true);
+        let dir = package::version_dir(&e.t.root(), ID, "1.0.0");
+        std::fs::write(dir.join("data.bin"), b"x").unwrap();
+        std::fs::write(dir.join("noext"), b"x").unwrap();
+        assert_eq!(get(&e, &format!("/{ID}/1.0.0/data.bin")).status, 404);
+        assert_eq!(get(&e, &format!("/{ID}/1.0.0/noext")).status, 404);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_pointing_outside_the_version_folder_is_refused() {
+        let e = installed(true);
+        let dir = package::version_dir(&e.t.root(), ID, "1.0.0");
+        let secret = e.t.0.join("secret.txt");
+        std::fs::write(&secret, b"nope").unwrap();
+        std::os::unix::fs::symlink(&secret, dir.join("leak.txt")).unwrap();
+        assert_eq!(get(&e, &format!("/{ID}/1.0.0/leak.txt")).status, 404);
+    }
+
+    #[test]
+    fn a_directory_is_not_listed() {
+        let e = installed(true);
+        let dir = package::version_dir(&e.t.root(), ID, "1.0.0");
+        std::fs::create_dir_all(dir.join("sub.js")).unwrap();
+        assert_eq!(get(&e, &format!("/{ID}/1.0.0/sub.js")).status, 404);
+    }
+}

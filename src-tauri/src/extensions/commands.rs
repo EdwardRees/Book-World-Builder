@@ -20,6 +20,7 @@ use tauri::State;
 #[cfg(test)]
 pub const COMMAND_NAMES: &[&str] = &[
     "ext_list",
+    "ext_frame_url",
     "ext_stage_file",
     "ext_confirm_install",
     "ext_cancel_install",
@@ -191,6 +192,16 @@ fn unb64(s: &str) -> ExtResult<Vec<u8>> {
 #[tauri::command]
 pub fn ext_list(state: State<'_, ExtState>) -> ExtResult<Vec<ExtensionInfo>> {
     state.reg()?.list()
+}
+
+/// The address of an enabled extension's entry page, for the host to put in its frame. Refused for anything else.
+#[tauri::command]
+pub fn ext_frame_url(state: State<'_, ExtState>, id: String) -> ExtResult<String> {
+    let info = state.reg()?.get(&id)?;
+    if !info.enabled {
+        return Err(ExtError::new(ErrorCode::PermissionDenied, "That extension is switched off."));
+    }
+    Ok(format!("{}/{}/{}/", super::scheme::origin(), info.id, info.version))
 }
 
 #[tauri::command]
