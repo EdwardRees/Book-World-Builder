@@ -41,11 +41,27 @@ pub fn run() {
             std::fs::create_dir_all(dir.join("assets"))?;
             commands::themes::seed_examples(&commands::themes::themes_dir(&dir));
             app.manage(AppDir(dir.clone()));
-            app.manage(local_ai::commands::AiState::new(local_ai::service::LocalAi::new(
-                dir.clone(),
-                local_ai::client::Endpoint::from_env_value(std::env::var("OLLAMA_HOST").ok().as_deref()),
-                Box::new(local_ai::service::RealMachine),
-            )));
+            // Extensions: their own database and folder, apart from the book data. The registry is shared with the
+            // local-model service so an extension can only use the AI while it is enabled and granted `ai`.
+            let ext = extensions::commands::ExtState::new(
+                dir.join("extensions"),
+                extensions::registry::Registry::open(&dir.join("extensions.db"))
+                    .map_err(|e| format!("extensions database: {}", e.message))?,
+                &app.package_info().version.to_string(),
+            );
+            for id in ext.startup() {
+                eprintln!("extension switched off at start-up (files changed or missing): {id}");
+            }
+            let grants = std::sync::Arc::new(extensions::registry::SharedRegistry(ext.registry.clone()));
+            app.manage(ext);
+            app.manage(local_ai::commands::AiState::new(
+                local_ai::service::LocalAi::new(
+                    dir.clone(),
+                    local_ai::client::Endpoint::from_env_value(std::env::var("OLLAMA_HOST").ok().as_deref()),
+                    Box::new(local_ai::service::RealMachine),
+                )
+                .with_grants(grants),
+            ));
             // Safety net: at most one automatic backup a day, off the main thread. It runs under the
             // database lock (so it cannot overlap a restore) and never blocks or fails startup.
             let handle = app.handle().clone();
@@ -76,6 +92,22 @@ pub fn run() {
             local_ai::commands::ai_embed,
             local_ai::commands::ai_chat,
             local_ai::commands::ai_cancel_chat,
+            extensions::commands::ext_list,
+            extensions::commands::ext_stage_file,
+            extensions::commands::ext_confirm_install,
+            extensions::commands::ext_cancel_install,
+            extensions::commands::ext_set_enabled,
+            extensions::commands::ext_set_grants,
+            extensions::commands::ext_remove,
+            extensions::commands::ext_settings_get,
+            extensions::commands::ext_setting_set,
+            extensions::commands::ext_settings_reset,
+            extensions::commands::ext_storage_get,
+            extensions::commands::ext_storage_get_range,
+            extensions::commands::ext_storage_set,
+            extensions::commands::ext_storage_delete,
+            extensions::commands::ext_storage_list,
+            extensions::commands::ext_storage_usage,
             get_book,
             list_books_cmd,
             create_book_cmd,

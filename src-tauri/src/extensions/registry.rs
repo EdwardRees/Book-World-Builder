@@ -142,7 +142,7 @@ fn request_for(m: &Manifest, p: Permission) -> Option<&PermissionRequest> {
 
 /// A grant must be something the manifest asked for, no wider than asked: asked `chosen` can only be granted `chosen`;
 /// asked `all` can be granted `all` or narrowed to `chosen`.
-fn check_grants_fit(m: &Manifest, grants: &[Grant]) -> ExtResult<()> {
+pub fn check_grants_fit(m: &Manifest, grants: &[Grant]) -> ExtResult<()> {
     let mut seen = std::collections::HashSet::new();
     for g in grants {
         let req = request_for(m, g.permission).ok_or_else(|| ExtError::new(ErrorCode::PermissionDenied, "That extension did not ask for that permission."))?;

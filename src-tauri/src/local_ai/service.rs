@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const DOWNLOAD_URL: &str = "https://ollama.com/download";
-/// The only caller allowed until the extension registry exists (see `authorize`).
+/// The app itself; always allowed (see `authorize`). Extension ids are reverse-DNS with a dot, so none can equal this.
 pub const HOST_CALLER: &str = "host";
 
 pub const MAX_EMBED_TEXTS: usize = 64;
@@ -149,6 +149,8 @@ pub struct LocalAi {
     dir: PathBuf,
     machine: Box<dyn Machine>,
     limits: Limits,
+    /// Who may call besides the app itself. `None` (tests, or before the registry exists) means nobody.
+    grants: Option<Arc<dyn crate::extensions::registry::Grants>>,
 }
 
 pub fn embedding_id(tag: &str, digest: &str) -> String {
@@ -163,7 +165,13 @@ fn gb(bytes: u64) -> f64 {
 impl LocalAi {
     pub fn new(dir: PathBuf, endpoint: Result<Endpoint, AiError>, machine: Box<dyn Machine>) -> LocalAi {
         let client = endpoint.as_ref().ok().map(OllamaClient::new);
-        LocalAi { endpoint, client, dir, machine, limits: Arc::default() }
+        LocalAi { endpoint, client, dir, machine, limits: Arc::default(), grants: None }
+    }
+
+    /// Lets extensions the user has enabled and granted `ai` use the service.
+    pub fn with_grants(mut self, grants: Arc<dyn crate::extensions::registry::Grants>) -> LocalAi {
+        self.grants = Some(grants);
+        self
     }
 
     fn client(&self) -> Result<&OllamaClient, AiError> {
@@ -298,10 +306,11 @@ impl LocalAi {
         Ok(())
     }
 
-    /// TODO(platform): replace with the extension registry's `ai` grant check (platform design §2 and §8). Until the
-    /// registry exists, only the app itself may call the service, so nothing can use it by accident.
+    /// The app itself may always call. Anyone else needs the user's `ai` grant, checked against the registry on every call
+    /// (so switching an extension off or revoking the grant takes effect at once).
     fn authorize(&self, caller: &str) -> Result<(), AiError> {
-        if caller == HOST_CALLER {
+        let granted = caller != HOST_CALLER && self.grants.as_ref().is_some_and(|g| g.allows(caller, crate::extensions::manifest::Permission::Ai));
+        if caller == HOST_CALLER || granted {
             Ok(())
         } else {
             Err(AiError::new(ErrorCode::PermissionDenied, "This extension doesn't have permission to use the local AI."))

@@ -731,3 +731,153 @@ fn the_registry_has_its_own_versioned_schema() {
     let r = Registry::open(&p).unwrap(); // reopening applies no migration twice and keeps the data
     assert_eq!(r.list().unwrap().len(), 1);
 }
+
+// ------------------------------------------------- the install flow (ExtState)
+
+use super::commands::ExtState;
+
+fn state(t: &Tmp) -> ExtState {
+    ExtState::new(t.root(), Registry::open_in_memory().unwrap(), "3.2.0")
+}
+
+fn zip_of(t: &Tmp, manifest: &Value) -> PathBuf {
+    write_zip(&t.0, &format!("{}.zip", uuid::Uuid::now_v7()), &files_for(manifest))
+}
+
+fn chosen(worlds: &[&str]) -> Scope {
+    Scope::Chosen { worlds: worlds.iter().map(|w| w.to_string()).collect() }
+}
+
+fn ok_grants() -> Vec<Grant> {
+    vec![grant(Permission::BookRead, chosen(&["w1"])), grant(Permission::Storage, Scope::All), grant(Permission::Ai, Scope::All), grant(Permission::Ui, Scope::All)]
+}
+
+#[test]
+fn staging_then_confirming_installs_grants_and_enables() {
+    let t = Tmp::new();
+    let s = state(&t);
+    let p = s.stage(&zip_of(&t, &base())).unwrap();
+    assert_eq!(p.manifest.id, "com.example.worldqa");
+    assert!(p.installed_version.is_none() && !p.asks_for_more);
+    let r = s.confirm(&p.token, &ok_grants(), true).unwrap();
+    assert_eq!(r.outcome, InstallOutcome::Installed);
+    assert!(r.info.enabled && r.info.grants.len() == 4);
+    assert!(package::version_dir(&t.root(), "com.example.worldqa", "1.0.0").join("index.html").exists());
+    assert!(staging_is_empty(&t));
+    assert!(s.registry.lock().unwrap().scope_for("com.example.worldqa", Permission::Ai).is_some());
+    // The token is spent.
+    assert_eq!(s.confirm(&p.token, &ok_grants(), true).unwrap_err().code, ErrorCode::NotFound);
+}
+
+#[test]
+fn installing_without_enabling_leaves_it_off_and_grants_dormant() {
+    let t = Tmp::new();
+    let s = state(&t);
+    let p = s.stage(&zip_of(&t, &base())).unwrap();
+    let r = s.confirm(&p.token, &ok_grants(), false).unwrap();
+    assert!(!r.info.enabled);
+    assert!(s.registry.lock().unwrap().scope_for("com.example.worldqa", Permission::Ai).is_none(), "a grant counts only while enabled");
+}
+
+#[test]
+fn grants_that_do_not_fit_install_nothing_and_the_package_keeps_waiting() {
+    let t = Tmp::new();
+    let s = state(&t);
+    let p = s.stage(&zip_of(&t, &base())).unwrap();
+    // `book.read` was asked for as chosen books; `all` is wider than asked.
+    let bad = vec![grant(Permission::BookRead, Scope::All)];
+    assert_eq!(s.confirm(&p.token, &bad, true).unwrap_err().code, ErrorCode::PermissionDenied);
+    assert!(!package::version_dir(&t.root(), "com.example.worldqa", "1.0.0").exists());
+    assert!(s.registry.lock().unwrap().get("com.example.worldqa").is_err());
+    // Still waiting: a corrected request goes through.
+    assert!(s.confirm(&p.token, &ok_grants(), true).is_ok());
+}
+
+#[test]
+fn cancelling_leaves_nothing() {
+    let t = Tmp::new();
+    let s = state(&t);
+    let p = s.stage(&zip_of(&t, &base())).unwrap();
+    s.cancel(&p.token);
+    assert!(staging_is_empty(&t));
+    assert_eq!(s.confirm(&p.token, &ok_grants(), true).unwrap_err().code, ErrorCode::NotFound);
+    s.cancel("no-such-token"); // harmless
+}
+
+#[test]
+fn the_same_version_twice_and_unrunnable_packages_are_refused_with_nothing_left() {
+    let t = Tmp::new();
+    let s = state(&t);
+    let p = s.stage(&zip_of(&t, &base())).unwrap();
+    s.confirm(&p.token, &ok_grants(), true).unwrap();
+    assert_eq!(s.stage(&zip_of(&t, &base())).unwrap_err().code, ErrorCode::AlreadyInstalled);
+    assert_eq!(s.stage(&zip_of(&t, &with(json!({ "id": "com.example.new", "minAppVersion": "9.0.0" })))).unwrap_err().code, ErrorCode::AppTooOld);
+    assert_eq!(s.stage(&zip_of(&t, &with(json!({ "id": "com.example.new2", "apiVersion": 2 })))).unwrap_err().code, ErrorCode::UnsupportedApi);
+    assert!(staging_is_empty(&t), "refused packages are thrown away");
+}
+
+#[test]
+fn an_update_that_asks_for_more_is_flagged_and_goes_live_with_the_prompt_answer() {
+    let t = Tmp::new();
+    let s = state(&t);
+    let narrow = with(json!({ "permissions": [ { "name": "book.read", "scope": "chosen" }, "ui" ] , "contributes": { "surfaces": [ { "id": "ask", "type": "panel", "title": "Ask", "icon": "search" } ] } }));
+    let p = s.stage(&zip_of(&t, &narrow)).unwrap();
+    s.confirm(&p.token, &[grant(Permission::BookRead, chosen(&["w1"])), grant(Permission::Ui, Scope::All)], true).unwrap();
+    let mut v2 = base();
+    v2["version"] = json!("1.1.0");
+    let p2 = s.stage(&zip_of(&t, &v2)).unwrap();
+    assert_eq!(p2.installed_version.as_deref(), Some("1.0.0"));
+    assert!(p2.asks_for_more);
+    let r = s.confirm(&p2.token, &ok_grants(), true).unwrap();
+    assert_eq!(r.outcome, InstallOutcome::PendingApproval);
+    assert_eq!(r.info.version, "1.1.0");
+    assert!(r.info.pending_version.is_none());
+    assert!(r.info.grants.iter().any(|g| g.permission == Permission::Ai));
+}
+
+#[test]
+fn only_a_few_packages_wait_at_once_and_the_oldest_is_dropped() {
+    let t = Tmp::new();
+    let s = state(&t);
+    let mut tokens = Vec::new();
+    for i in 0..5 {
+        tokens.push(s.stage(&zip_of(&t, &with(json!({ "id": format!("com.example.n{i}") })))).unwrap().token);
+    }
+    assert_eq!(s.confirm(&tokens[0], &ok_grants(), true).unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(std::fs::read_dir(package::staging_dir(&t.root())).unwrap().count(), 4);
+    assert!(s.confirm(&tokens[4], &ok_grants(), true).is_ok());
+}
+
+#[test]
+fn storage_needs_an_enabled_storage_grant_and_book_areas_need_a_readable_book() {
+    let t = Tmp::new();
+    let s = state(&t);
+    let id = "com.example.worldqa";
+    let p = s.stage(&zip_of(&t, &base())).unwrap();
+    // Storage has no book scope: a `chosen` grant for it is refused, and nothing is installed.
+    let bad = vec![grant(Permission::Storage, chosen(&["w1"]))];
+    assert_eq!(s.confirm(&p.token, &bad, false).unwrap_err().code, ErrorCode::InvalidParams);
+    assert!(s.registry.lock().unwrap().get(id).is_err());
+    s.confirm(&p.token, &ok_grants(), false).unwrap();
+    assert_eq!(s.storage_scope_for_test(id, None).unwrap_err().code, ErrorCode::PermissionDenied, "switched off: no storage");
+    s.registry.lock().unwrap().set_enabled(id, true, "3.2.0").unwrap();
+    assert_eq!(s.storage_scope_for_test(id, None).unwrap(), "");
+    assert_eq!(s.storage_scope_for_test(id, Some("w1")).unwrap(), "w1");
+    assert_eq!(s.storage_scope_for_test(id, Some("w9")).unwrap_err().code, ErrorCode::PermissionDenied, "not a readable book");
+    assert_eq!(s.storage_scope_for_test("com.other.x", None).unwrap_err().code, ErrorCode::PermissionDenied);
+    // Taking storage away stops it at once.
+    s.registry.lock().unwrap().set_grants(id, &[grant(Permission::Ui, Scope::All)]).unwrap();
+    assert_eq!(s.storage_scope_for_test(id, None).unwrap_err().code, ErrorCode::PermissionDenied);
+}
+
+#[test]
+fn start_up_clears_half_finished_installs() {
+    let t = Tmp::new();
+    let s = state(&t);
+    let p = s.stage(&zip_of(&t, &base())).unwrap();
+    assert!(!staging_is_empty(&t));
+    let _ = p;
+    let s2 = state(&t);
+    s2.startup();
+    assert!(staging_is_empty(&t));
+}

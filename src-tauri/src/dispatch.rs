@@ -185,6 +185,8 @@ mod tests {
         let mut v: Vec<&'static str> = DESKTOP_ONLY.to_vec();
         #[cfg(feature = "desktop")]
         v.extend(crate::local_ai::commands::COMMAND_NAMES);
+        #[cfg(feature = "desktop")]
+        v.extend(crate::extensions::commands::COMMAND_NAMES);
         v
     }
 

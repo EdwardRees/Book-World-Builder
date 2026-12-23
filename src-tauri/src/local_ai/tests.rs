@@ -635,7 +635,15 @@ fn an_uninstalled_model_reads_as_not_set_up_and_never_names_the_model() {
 }
 
 #[test]
-fn only_the_app_itself_may_call_the_service_until_the_registry_exists() {
+fn only_the_app_itself_may_call_the_service_unless_a_grant_says_otherwise() {
+    use crate::extensions::manifest::Permission;
+    use crate::extensions::registry::Grants;
+    struct Allow(&'static str, Permission);
+    impl Grants for Allow {
+        fn allows(&self, caller: &str, p: Permission) -> bool {
+            caller == self.0 && p == self.1
+        }
+    }
     let m = embed_server(true);
     let (ai, _t) = svc(&m, Fake::new(8));
     let e = block_on(ai.embed("com.example.ext", vec!["x".into()], EmbedKind::Query)).unwrap_err();
@@ -643,6 +651,16 @@ fn only_the_app_itself_may_call_the_service_until_the_registry_exists() {
     let e = block_on(ai.chat("com.example.ext", vec![msg("user", "hi")], ChatOptions::default(), &mut |_| {})).unwrap_err();
     assert_eq!(e.code, ErrorCode::PermissionDenied);
     assert_eq!(m.count(), 0, "a refused caller must not reach Ollama");
+
+    // With a grant for exactly `ai`, that caller gets through and no one else does.
+    let (ai, _t) = svc(&m, Fake::new(8));
+    let ai = ai.with_grants(Arc::new(Allow("com.example.ext", Permission::Ai)));
+    assert!(block_on(ai.embed("com.example.ext", vec!["x".into()], EmbedKind::Query)).is_ok());
+    assert_eq!(block_on(ai.embed("com.other.ext", vec!["x".into()], EmbedKind::Query)).unwrap_err().code, ErrorCode::PermissionDenied);
+    // A grant for a different permission is not an `ai` grant.
+    let (ai, _t) = svc(&m, Fake::new(8));
+    let ai = ai.with_grants(Arc::new(Allow("com.example.ext", Permission::Storage)));
+    assert_eq!(block_on(ai.embed("com.example.ext", vec!["x".into()], EmbedKind::Query)).unwrap_err().code, ErrorCode::PermissionDenied);
 }
 
 #[test]
