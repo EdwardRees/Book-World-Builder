@@ -4,6 +4,8 @@
    * (name, type, summary). The card stays while the pointer is over it, and Escape dismisses it.
    */
   import DocNode from './DocNode.svelte';
+  import { externalHref } from './external';
+  import { inTauri } from '$lib/env';
   import { typeLabel } from '$lib/world';
   import type { BodyContext } from './context';
   import type { ResolvedLink } from './links';
@@ -78,11 +80,23 @@
     onpreview,
     describedBy: (u) => (preview?.uid === u ? cardId : undefined)
   };
+
+  // In the desktop app a link to a web page opens in the person's browser: the app's own window may never navigate
+  // away. The browser version keeps the plain link. The compile-time flag drops this from the web build.
+  function onclick(e: MouseEvent) {
+    if (!(__WF_DESKTOP__ && inTauri)) return;
+    const url = externalHref(e.target);
+    if (!url) return;
+    e.preventDefault();
+    void import('@tauri-apps/plugin-opener').then((m) => m.openUrl(url)).catch(() => {});
+  }
 </script>
 
 <svelte:window onkeydown={key} />
 
-<div class="body" bind:this={wrap} role="region" aria-label={label}>
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<div class="body" bind:this={wrap} role="region" aria-label={label} {onclick}>
   {#if doc && hasContent}
     <DocNode node={doc} {ctx} />
   {:else if empty}
