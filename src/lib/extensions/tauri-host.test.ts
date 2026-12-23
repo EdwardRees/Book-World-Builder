@@ -15,7 +15,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import { createTauriHost } from './tauri-host';
 
-const ui = { openChapter() {}, openEntry() {}, openSettings() {}, setBadge() {}, notify() {} };
+const ui = { openChapter() {}, openEntry() {}, openSettings() {}, openPage() {}, setBadge() {}, notify() {} };
 
 beforeEach(() => {
   calls.length = 0;

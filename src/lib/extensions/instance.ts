@@ -18,11 +18,12 @@ export function getRuntime(): Promise<ExtensionRuntime> {
     const rt = new ExtensionRuntime({
       list: extensionsApi.list,
       data,
-      host: createTauriHost({ openChapter: none, openEntry: none, openSettings: none, setBadge: none, notify: none }),
+      host: createTauriHost({ openChapter: none, openEntry: none, openSettings: none, openPage: none, setBadge: none, notify: none }),
       nav: {
         openChapter: (id) => void manuscript.open(id).then(() => goto('/write')).catch(() => {}),
         openEntry: (id) => void goto(`/world?entry=${encodeURIComponent(id)}`),
         openSettings: () => void goto('/extensions'),
+        openPage: (extId, surfaceId) => void goto(`/extensions/view?id=${encodeURIComponent(extId)}&surface=${encodeURIComponent(surfaceId)}`),
       },
       onDataChange: (fn) => onDataChange(fn),
     });

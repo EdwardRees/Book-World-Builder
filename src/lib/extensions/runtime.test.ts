@@ -14,7 +14,7 @@ const info = (id: string, over: Partial<ExtensionInfo> = {}): ExtensionInfo => (
 function make(list: ExtensionInfo[]) {
   let infos = list;
   let fire: (k: readonly ChangeKind[]) => void = () => {};
-  const nav = { openChapter: vi.fn(), openEntry: vi.fn(), openSettings: vi.fn() };
+  const nav = { openChapter: vi.fn(), openEntry: vi.fn(), openSettings: vi.fn(), openPage: vi.fn() };
   const rt = new ExtensionRuntime({
     list: async () => infos, data: {} as never, host: {} as never, nav,
     onDataChange: (fn) => ((fire = fn), () => {}), changeWindowMs: 10,
@@ -88,6 +88,21 @@ describe('runtime', () => {
     await t.rt.refresh();
     expect(t.rt.badges.size).toBe(0);
     void sent;
+  });
+
+  it('opens only the extension\'s own enabled page surfaces', async () => {
+    const withSurfaces = (id: string, over: Partial<ExtensionInfo> = {}) => {
+      const i = info(id, over);
+      i.manifest.contributes.surfaces = [{ id: 'panel', type: 'panel', title: 'P', icon: 'search' }, { id: 'ask', type: 'page', title: 'A', icon: 'search' }];
+      return i;
+    };
+    const t = make([withSurfaces('a.x'), withSurfaces('b.x', { enabled: false })]);
+    await t.rt.refresh();
+    const ui = (t.rt as unknown as { ui(): { openPage(i: string, s: string): void } }).ui();
+    ui.openPage('a.x', 'ask');
+    expect(t.nav.openPage).toHaveBeenCalledWith('a.x', 'ask');
+    for (const [e, s] of [['a.x', 'panel'], ['a.x', 'nope'], ['b.x', 'ask'], ['ghost.x', 'ask']]) expect(() => ui.openPage(e!, s!)).toThrow();
+    expect(t.nav.openPage).toHaveBeenCalledTimes(1);
   });
 
   it('keeps only the last few notices', async () => {

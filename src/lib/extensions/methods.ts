@@ -19,6 +19,7 @@ export type ReadAdapter = Pick<
   DataAdapter,
   | 'listShelf' | 'listChapters' | 'getChapter' | 'listEntries' | 'getEntry' | 'listWorldAliases' | 'listWorldRelationships'
   | 'listFacts' | 'listEntryKnowledge' | 'listTimeline' | 'listGlossary' | 'search' | 'entryAppearances' | 'chapterCharacters'
+  | 'listEntryFamilyLinks' | 'listEntrySiblingLinks' | 'listEntryPartnerships'
 >;
 
 /** What the host provides that is not book data: Tauri-backed services and navigation. Fixed command names live in the host. */
@@ -42,6 +43,7 @@ export interface Host {
     openChapter(chapterId: string, offset?: number): void;
     openEntry(entryId: string): void;
     openSettings(extId: string): void;
+    openPage(extId: string, surfaceId: string): void;
     setBadge(extId: string, text: string | null): void;
     notify(extId: string, text: string): void;
   };
@@ -211,6 +213,19 @@ export const METHODS: Record<string, Method> = {
     const { items, nextCursor } = page(await ctx.data.listWorldAliases(w), p, 2000);
     return { aliases: items.map((a) => ({ entryId: a.entry_id, name: a.name, type: a.type, alias: a.alias, caseSensitive: a.case_sensitive, ambiguous: a.ambiguous })), nextCursor };
   }),
+  // The family tree around one entry: parents, children, siblings and partners. Free-text notes on the links are private
+  // author notes and are not shared; the other end is named so the extension need not read it first.
+  'family.forEntry': read(async (ctx, p) => {
+    const e = await entry(ctx, id(p, 'entryId'));
+    const [links, siblings, partners] = await Promise.all([ctx.data.listEntryFamilyLinks(e.id), ctx.data.listEntrySiblingLinks(e.id), ctx.data.listEntryPartnerships(e.id)]);
+    const range = (l: { start_chapter_id: string | null; end_chapter_id: string | null }) => ({ startChapterId: l.start_chapter_id, endChapterId: l.end_chapter_id });
+    return {
+      parents: links.filter((l) => !l.entry_is_parent).map((l) => ({ entryId: l.other_entry_id, name: l.other_name, kind: l.kind, ...range(l) })),
+      children: links.filter((l) => l.entry_is_parent).map((l) => ({ entryId: l.other_entry_id, name: l.other_name, kind: l.kind, ...range(l) })),
+      siblings: siblings.map((s) => ({ entryId: s.other_entry_id, name: s.other_name, kind: s.kind })),
+      partners: partners.map((x) => ({ entryId: x.other_entry_id, name: x.other_name, kind: x.kind, endReason: x.end_reason, ...range(x) })),
+    };
+  }),
   'relationships.list': read(async (ctx, p) => {
     const w = await world(ctx, p);
     const { items, nextCursor } = page(await ctx.data.listWorldRelationships(w), p, 2000);
@@ -312,6 +327,11 @@ export const METHODS: Record<string, Method> = {
   }),
   'ui.openSettings': uses('ui', async (ctx) => {
     ctx.host.ui.openSettings(ctx.extId);
+    return {};
+  }),
+  // Only the extension's own page surfaces can be opened; the runtime checks the id against its manifest.
+  'ui.openPage': uses('ui', async (ctx, p) => {
+    ctx.host.ui.openPage(ctx.extId, str(p, 'surfaceId', 64));
     return {};
   }),
   'ui.setBadge': uses('ui', async (ctx, p) => {

@@ -257,7 +257,8 @@
   {/if}
 
   {#if removing}
-    <div class="prompt" role="alertdialog" aria-labelledby="rm-h">
+    <div class="scrim">
+    <div class="prompt dialog" role="alertdialog" aria-modal="true" aria-labelledby="rm-h">
       <h2 id="rm-h">Remove {removing.name}?</h2>
       <p>The extension is deleted from this computer. Your books are not touched.</p>
       <label class="inline"><input type="checkbox" bind:checked={keepData} /> Keep the data it saved, in case I install it again</label>
@@ -265,6 +266,7 @@
         <button type="button" class="primary" onclick={confirmRemove}>Remove</button>
         <button type="button" onclick={() => (removing = null)}>Cancel</button>
       </div>
+    </div>
     </div>
   {/if}
   {/if}
@@ -277,6 +279,8 @@
   p { margin: 0.3rem 0; }
   ul { margin: 0.3rem 0; padding-left: 1.2rem; }
   .cards { list-style: none; padding: 0; display: grid; gap: 0.8rem; margin-top: 1rem; }
+  .scrim { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / 40%); display: grid; place-items: center; padding: 1rem; }
+  .dialog { max-width: 28rem; margin: 0; box-shadow: 0 8px 30px rgb(0 0 0 / 0.3); }
   .card, .prompt { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 0.8rem 1rem; margin: 0.8rem 0; }
   .head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
   .ver { color: var(--muted); font-weight: 400; font-size: 0.85rem; }

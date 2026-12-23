@@ -6,7 +6,7 @@
 import { Broker } from './broker';
 import { ChangeFeed, type ChangeKind } from './changes';
 import type { Host, ReadAdapter } from './methods';
-import type { Grant, Outgoing } from './protocol';
+import { BrokerError, type Grant, type Outgoing } from './protocol';
 import type { FrameSession } from './session';
 import type { ExtensionInfo } from './types';
 
@@ -15,7 +15,7 @@ export interface RuntimeDeps {
   data: ReadAdapter;
   /** The host without its `ui` part; the runtime supplies that. */
   host: Omit<Host, 'ui'>;
-  nav: { openChapter(id: string, offset?: number): void; openEntry(id: string): void; openSettings(extId: string): void };
+  nav: { openChapter(id: string, offset?: number): void; openEntry(id: string): void; openSettings(extId: string): void; openPage(extId: string, surfaceId: string): void };
   /** Subscribes to writes of book data; returns the unsubscribe. */
   onDataChange(fn: (kinds: readonly ChangeKind[]) => void): () => void;
   changeWindowMs?: number;
@@ -107,6 +107,13 @@ export class ExtensionRuntime {
       openChapter: (id, offset) => this.d.nav.openChapter(id, offset),
       openEntry: (id) => this.d.nav.openEntry(id),
       openSettings: (id) => this.d.nav.openSettings(id),
+      openPage: (extId, surfaceId) => {
+        const info = this.infos.get(extId);
+        if (!info?.enabled || !info.manifest.contributes.surfaces.some((s) => s.type === 'page' && s.id === surfaceId)) {
+          throw new BrokerError('not_found', 'This extension has no such page.');
+        }
+        this.d.nav.openPage(extId, surfaceId);
+      },
       setBadge: (extId, text) => {
         if (!allowed(extId)) return;
         if (text) this.badges.set(extId, text);

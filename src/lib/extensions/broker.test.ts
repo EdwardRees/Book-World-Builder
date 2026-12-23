@@ -36,6 +36,12 @@ function adapter(): ReadAdapter {
     search: vi.fn(async () => ({ entries: [], chapters: [], facts: [] })),
     entryAppearances: vi.fn(async () => [{ chapter_id: 'cA1', book_id: 'bA1', title: 'One', mention_count: 2 }, { chapter_id: 'cB1', book_id: 'bB1', title: 'Secret', mention_count: 9 }]),
     chapterCharacters: vi.fn(async () => []),
+    listEntryFamilyLinks: vi.fn(async (id: string) => (id === 'eA' ? [
+      { id: 'f1', parent_id: 'eA', child_id: 'eC', kind: 'biological', child_order: 1, start_chapter_id: null, end_chapter_id: null, notes: 'PRIVATE LINK NOTE', other_entry_id: 'eC', other_name: 'Cass', entry_is_parent: true },
+      { id: 'f2', parent_id: 'eP', child_id: 'eA', kind: 'adoptive', child_order: null, start_chapter_id: 'c1', end_chapter_id: null, notes: null, other_entry_id: 'eP', other_name: 'Pell', entry_is_parent: false },
+    ] : [])),
+    listEntrySiblingLinks: vi.fn(async () => [{ id: 's1', entry_a_id: 'eA', entry_b_id: 'eS', kind: 'half', notes: 'PRIVATE LINK NOTE', other_entry_id: 'eS', other_name: 'Sol' }]),
+    listEntryPartnerships: vi.fn(async () => [{ id: 'p1', entry_a_id: 'eA', entry_b_id: 'eM', kind: 'marriage', start_chapter_id: null, end_chapter_id: null, end_reason: 'death', notes: 'PRIVATE LINK NOTE', other_entry_id: 'eM', other_name: 'Mir' }]),
   };
   return a as unknown as ReadAdapter;
 }
@@ -45,7 +51,7 @@ function host(): Host & Record<string, any> {
     storage: { get: vi.fn(async () => 'v'), getRange: vi.fn(async () => 'r'), set: vi.fn(async () => {}), delete: vi.fn(async () => true), list: vi.fn(async () => ['k']), usage: vi.fn(async () => 5) },
     ai: { status: vi.fn(async () => ({ ready: true })), embed: vi.fn(async () => [[1]]), chat: vi.fn(async () => ({})), cancelChat: vi.fn(async () => {}) },
     settings: vi.fn(async () => ({ limit: 5 })),
-    ui: { openChapter: vi.fn(), openEntry: vi.fn(), openSettings: vi.fn(), setBadge: vi.fn(), notify: vi.fn() },
+    ui: { openChapter: vi.fn(), openEntry: vi.fn(), openSettings: vi.fn(), openPage: vi.fn(), setBadge: vi.fn(), notify: vi.fn() },
   };
 }
 
@@ -107,6 +113,7 @@ describe('who may call what', () => {
         "entries.aliases",
         "entries.get",
         "entries.list",
+        "family.forEntry",
         "glossary.list",
         "knowledge.list",
         "mentions.forChapter",
@@ -124,6 +131,7 @@ describe('who may call what', () => {
         "ui.notify",
         "ui.openChapter",
         "ui.openEntry",
+        "ui.openPage",
         "ui.openSettings",
         "ui.setBadge",
       ]
@@ -230,7 +238,7 @@ describe('parameters are checked, not trusted', () => {
       ['search.query', { worldId: 'wA', query: 'x', limit: 999 }], ['storage.get', {}], ['storage.set', { key: 'k', value: 5 }], ['storage.list', { limit: 5000 }],
       ['ai.embed', { texts: [] }], ['ai.embed', { texts: [1] }], ['ai.embed', { texts: Array(65).fill('a') }], ['ai.embed', { texts: ['a'], kind: 'weird' }],
       ['ai.chat', { requestId: 1, messages: [] }], ['ai.chat', { requestId: 1, messages: [{ role: 'root', content: 'x' }] }], ['ai.chat', { requestId: 1, messages: [{ role: 'user', content: 'x' }], options: { temperature: 9 } }],
-      ['ui.notify', { text: '' }], ['ui.setBadge', { text: 'way too long for a badge' }],
+      ['ui.notify', { text: '' }], ['ui.openPage', {}], ['ui.openPage', { surfaceId: 5 }], ['ui.setBadge', { text: 'way too long for a badge' }],
     ];
     for (const [m, p] of cases) expect(err(await call(m, p)), `${m} ${JSON.stringify(p)}`).toBe('invalid_params');
     expect(data.getChapter).not.toHaveBeenCalled();
@@ -266,6 +274,12 @@ describe('storage areas, navigation and settings', () => {
     expect(h.ui.openEntry).not.toHaveBeenCalled();
     await call('ui.openChapter', { chapterId: 'cA1', offset: 4 });
     expect(h.ui.openChapter).toHaveBeenCalledWith('cA1', 4);
+  });
+
+  it('asks the host to open one of its own pages, bound to the channel\'s extension id', async () => {
+    const { call, host: h } = setup();
+    await call('ui.openPage', { surfaceId: 'ask', extId: 'com.evil' });
+    expect(h.ui.openPage).toHaveBeenCalledWith('com.example.x', 'ask');
   });
 
   it('returns the extension\'s own settings', async () => {
@@ -359,5 +373,32 @@ describe('limits', () => {
     b.event('changes', {});
     await b.handle({ t: 'req', id: 2, method: 'settings.get' });
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('family.forEntry', () => {
+  it('returns parents, children, siblings and partners with the other end named, and no private notes', async () => {
+    const { call } = setup();
+    const r: any = await call('family.forEntry', { entryId: 'eA' });
+    expect(r.ok).toBe(true);
+    expect(r.result).toEqual({
+      parents: [{ entryId: 'eP', name: 'Pell', kind: 'adoptive', startChapterId: 'c1', endChapterId: null }],
+      children: [{ entryId: 'eC', name: 'Cass', kind: 'biological', startChapterId: null, endChapterId: null }],
+      siblings: [{ entryId: 'eS', name: 'Sol', kind: 'half' }],
+      partners: [{ entryId: 'eM', name: 'Mir', kind: 'marriage', endReason: 'death', startChapterId: null, endChapterId: null }],
+    });
+    expect(JSON.stringify(r)).not.toContain('PRIVATE');
+  });
+
+  it('refuses another world\'s entry like a missing one, before reading its family', async () => {
+    const { call, data } = setup();
+    expect(err(await call('family.forEntry', { entryId: 'eB' }))).toBe('not_found');
+    expect(data.listEntryFamilyLinks).not.toHaveBeenCalled();
+    expect(err(await call('family.forEntry', {}))).toBe('invalid_params');
+  });
+
+  it('needs the book.read permission', async () => {
+    const { call } = setup(() => []);
+    expect(err(await call('family.forEntry', { entryId: 'eA' }))).toBe('permission_denied');
   });
 });
