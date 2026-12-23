@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approveAll, describeGrant, grantsFor, needsWorlds, toExtError, toggle } from './view';
+import { approvalFromGrants, approveAll, describeGrant, grantsFor, needsWorlds, toExtError, toggle } from './view';
 import type { PermissionRequest } from './types';
 
 const req = (permission: PermissionRequest['permission'], scope: 'all' | 'chosen' = 'all'): PermissionRequest => ({ permission, scope });
@@ -60,5 +60,18 @@ describe('wording', () => {
   it('shows only plain messages from errors', () => {
     expect(toExtError({ code: 'invalid_package', message: 'That file is not an extension.' })).toEqual({ code: 'invalid_package', message: 'That file is not an extension.' });
     expect(toExtError('/Users/x/secret.db exploded').message).not.toContain('/Users');
+  });
+});
+
+describe('editing', () => {
+  it('starts from what is granted now, with the books of every chosen scope', () => {
+    const a = approvalFromGrants([
+      { permission: 'book.read', scope: { kind: 'chosen', worlds: ['w1', 'w2'] } },
+      { permission: 'book.changes', scope: { kind: 'chosen', worlds: ['w2'] } },
+      { permission: 'ai', scope: { kind: 'all' } },
+    ]);
+    expect([...a.accepted].sort()).toEqual(['ai', 'book.changes', 'book.read']);
+    expect(a.worlds.sort()).toEqual(['w1', 'w2']);
+    expect(approvalFromGrants([])).toEqual({ accepted: new Set(), worlds: [] });
   });
 });

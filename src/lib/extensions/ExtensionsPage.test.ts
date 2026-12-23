@@ -22,6 +22,7 @@ function fakeApi(over: Partial<ExtensionsApi> = {}) {
     stageDir: vi.fn(async () => ({ ...preview, dev: true })),
     confirm: vi.fn(async (_t: string, grants, enable: boolean) => { installed = [info({ enabled: enable, grants })]; return { info: installed[0], outcome: 'installed' as const, reset_settings: [] }; }),
     cancel: vi.fn(async () => {}),
+    setGrants: vi.fn(async (_id: string, grants) => { installed = [{ ...installed[0], grants }]; return installed[0]; }),
     setEnabled: vi.fn(async (_id: string, on: boolean) => { installed = [{ ...installed[0], enabled: on }]; return installed[0]; }),
     remove: vi.fn(async () => { installed = []; }),
     settings: vi.fn(async () => ({})),
@@ -143,6 +144,35 @@ describe('Extensions page', () => {
     button(/^Install$/)!.click();
     await settle();
     expect(api.confirm).toHaveBeenCalled();
+  });
+
+  it('edits permissions after install: shows what is granted, saves only what is ticked, and can drop books', async () => {
+    const f = fakeApi();
+    f.seed([info({ enabled: true, grants: [{ permission: 'book.read', scope: { kind: 'chosen', worlds: ['w1'] } }, { permission: 'ai', scope: { kind: 'all' } }] })]);
+    await show(f.api);
+    button(/Permissions…/)!.click();
+    await settle();
+    expect(box(/Ashfall/).checked).toBe(true);
+    expect(box(/Tidewater/).checked).toBe(false);
+    box(/AI model/).click();
+    box(/Tidewater/).click();
+    await settle();
+    button(/^Save$/)!.click();
+    await settle();
+    expect(f.api.setGrants).toHaveBeenCalledWith('com.example.qa', [{ permission: 'book.read', scope: { kind: 'chosen', worlds: ['w1', 'w2'] } }]);
+    expect(text()).toContain('Permissions for World Q&A were saved.');
+    expect(text()).not.toContain('AI model that runs');
+  });
+
+  it('will not save a book permission with no books chosen', async () => {
+    const f = fakeApi();
+    f.seed([info({ enabled: true, grants: [{ permission: 'book.read', scope: { kind: 'chosen', worlds: ['w1'] } }] })]);
+    await show(f.api);
+    button(/Permissions…/)!.click();
+    await settle();
+    box(/Ashfall/).click();
+    await settle();
+    expect(button(/^Save$/)!.disabled).toBe(true);
   });
 
   it('warns when an update is waiting for approval', async () => {

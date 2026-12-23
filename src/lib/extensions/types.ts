@@ -56,6 +56,7 @@ export interface ExtensionsApi {
   confirm(token: string, grants: Grant[], enable: boolean): Promise<InstallReport>;
   cancel(token: string): Promise<void>;
   setEnabled(id: string, enabled: boolean): Promise<ExtensionInfo>;
+  setGrants(id: string, grants: Grant[]): Promise<ExtensionInfo>;
   remove(id: string, keepData: boolean): Promise<void>;
   settings(id: string): Promise<Record<string, unknown>>;
   setSetting(id: string, key: string, value: unknown): Promise<unknown>;

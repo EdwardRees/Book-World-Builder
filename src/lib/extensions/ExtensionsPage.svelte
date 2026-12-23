@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import { extensionsApi } from './api';
   import SettingsForm from './SettingsForm.svelte';
-  import { approveAll, describeGrant, describePermission, grantsFor, needsWorlds, toExtError, toggle, type Approval } from './view';
+  import { approvalFromGrants, approveAll, describeGrant, describePermission, grantsFor, needsWorlds, toExtError, toggle, type Approval } from './view';
   import type { ExtensionInfo, ExtensionsApi, StagePreview } from './types';
 
   let { api = extensionsApi }: { api?: ExtensionsApi } = $props();
@@ -20,6 +20,9 @@
   let enableOnInstall = $state(true);
   let busy = $state(false);
   let openSettings = $state<string | null>(null);
+  /** The extension whose permissions are being edited, and the choices so far. */
+  let editing = $state<ExtensionInfo | null>(null);
+  let editApproval = $state<Approval>({ accepted: new Set(), worlds: [] });
   let removing = $state<ExtensionInfo | null>(null);
   let keepData = $state(false);
 
@@ -84,6 +87,29 @@
     } catch (e) {
       error = toExtError(e).message;
       await refresh();
+    }
+  }
+
+  function startEdit(x: ExtensionInfo) {
+    editing = x;
+    editApproval = approvalFromGrants(x.grants);
+  }
+
+  const editNeedsWorlds = $derived(editing ? needsWorlds(editing.manifest.permissions, editApproval) : false);
+
+  async function saveEdit() {
+    const x = editing;
+    if (!x || editNeedsWorlds || busy) return;
+    busy = true;
+    try {
+      const u = await api.setGrants(x.id, grantsFor(x.manifest.permissions, editApproval));
+      list = list!.map((y) => (y.id === u.id ? u : y));
+      editing = null;
+      notice = `Permissions for ${x.name} were saved.`;
+    } catch (e) {
+      error = toExtError(e).message;
+    } finally {
+      busy = false;
     }
   }
 
@@ -187,8 +213,31 @@
             {#if x.manifest.contributes.settings.length}
               <button type="button" aria-expanded={openSettings === x.id} onclick={() => (openSettings = openSettings === x.id ? null : x.id)}>Settings</button>
             {/if}
+            {#if x.manifest.permissions.length}<button type="button" onclick={() => (editing?.id === x.id ? (editing = null) : startEdit(x))}>Permissions…</button>{/if}
             <button type="button" onclick={() => (removing = x)}>Remove…</button>
           </div>
+          {#if editing?.id === x.id}
+            <fieldset class="edit" aria-label={`Permissions for ${x.name}`}>
+              <legend>What {x.name} may do</legend>
+              {#each x.manifest.permissions as r (r.permission)}
+                <label class="inline"><input type="checkbox" checked={editApproval.accepted.has(r.permission)} disabled={r.permission === 'book.changes' && !editApproval.accepted.has('book.read')} onchange={() => (editApproval = toggle(editApproval, r.permission))} /> {describePermission(r.permission, r.scope)}</label>
+              {/each}
+              {#if x.manifest.permissions.some((r) => r.scope === 'chosen' && editApproval.accepted.has(r.permission))}
+                <fieldset class="worlds">
+                  <legend>Which books?</legend>
+                  {#each worlds as w (w.id)}
+                    <label><input type="checkbox" checked={editApproval.worlds.includes(w.id)} onchange={(e) => (editApproval = { ...editApproval, worlds: e.currentTarget.checked ? [...editApproval.worlds, w.id] : editApproval.worlds.filter((id) => id !== w.id) })} /> {w.name}</label>
+                  {/each}
+                </fieldset>
+              {/if}
+              <p class="muted">Changes apply straight away, even while the extension is open.</p>
+              {#if editNeedsWorlds}<p class="muted">Choose at least one book, or untick the permission to read books.</p>{/if}
+              <div class="row">
+                <button type="button" class="primary" disabled={busy || editNeedsWorlds} onclick={saveEdit}>Save</button>
+                <button type="button" onclick={() => (editing = null)}>Cancel</button>
+              </div>
+            </fieldset>
+          {/if}
           {#if openSettings === x.id}<SettingsForm id={x.id} fields={x.manifest.contributes.settings} {api} />{/if}
         </li>
       {/each}
@@ -227,6 +276,7 @@
   .grants { margin-top: 0; }
   .worlds { border: 1px solid var(--border); border-radius: var(--radius); margin: 0.5rem 0; display: grid; gap: 0.2rem; }
   .inline { display: block; margin: 0.4rem 0; }
+  .edit { border: 1px solid var(--border); border-radius: var(--radius); margin: 0.6rem 0; padding: 0.4rem 0.8rem; }
   .row { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.6rem; }
   button { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.7rem; cursor: pointer; font: inherit; }
   .btnlink { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.7rem; text-decoration: none; }

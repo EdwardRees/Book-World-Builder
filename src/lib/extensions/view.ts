@@ -70,3 +70,10 @@ export function toExtError(e: unknown): ExtErrorInfo {
   }
   return { code: 'internal', message: 'Something went wrong with that extension.' };
 }
+
+/** The approval that matches what an installed extension has been granted now, for editing. */
+export function approvalFromGrants(grants: Grant[]): Approval {
+  const worlds = new Set<string>();
+  for (const g of grants) if (g.scope.kind === 'chosen') g.scope.worlds.forEach((w) => worlds.add(w));
+  return { accepted: new Set(grants.map((g) => g.permission)), worlds: [...worlds] };
+}
