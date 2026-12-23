@@ -163,7 +163,7 @@
 <style>
   main { flex: 1; overflow: auto; padding: 1.5rem 2rem 3rem; max-width: 52rem; }
   h1 { margin: 0 0 0.5rem; font-size: 1.4rem; }
-  h2 { margin: 1.5rem 0 0.4rem; font-size: 1rem; }
+  h2 { margin: 0.5rem 0 0.5rem; font-size: 1rem; }
   p { margin: 0.3rem 0; }
   .muted { color: var(--muted); font-size: 0.85rem; }
   .row { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.6rem; }
