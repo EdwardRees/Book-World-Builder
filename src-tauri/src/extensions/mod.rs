@@ -5,6 +5,7 @@
 //! in its own SQLite file (`extensions.db`), never in the shared `MIGRATIONS`, so the web build and book data are untouched.
 
 pub mod commands;
+pub mod harden;
 pub mod manifest;
 pub mod package;
 pub mod registry;

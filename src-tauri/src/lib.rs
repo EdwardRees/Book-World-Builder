@@ -76,6 +76,8 @@ pub fn run() {
                     Err(e) => eprintln!("automatic backup failed: {e}"),
                 }
             });
+            // The main window is built here, not by the config, so the extension hardening applies to it.
+            extensions::harden::build_main_window(app)?;
             let speller = std::sync::Arc::new(spell::Speller::new());
             app.manage(speller.clone());
             // Warm the default dictionary off the main thread so the first check is instant.
