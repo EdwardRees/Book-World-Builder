@@ -28,8 +28,17 @@ export class ExtensionRuntime {
   private off: () => void;
   badges = new Map<string, string>();
   notices: { extId: string; text: string }[] = [];
-  /** Called when badges or notices change, so the UI can redraw. */
-  onChange: () => void = () => {};
+  private subscribers = new Set<() => void>();
+
+  /** Calls `fn` whenever the extension list, a badge or a notice changes; returns the unsubscribe. */
+  subscribe(fn: () => void): () => void {
+    this.subscribers.add(fn);
+    return () => this.subscribers.delete(fn);
+  }
+
+  private changed(): void {
+    for (const fn of [...this.subscribers]) fn();
+  }
 
   constructor(private d: RuntimeDeps) {
     this.feed = new ChangeFeed(d.changeWindowMs ?? 300, (e) => this.deliver(e));
@@ -45,7 +54,7 @@ export class ExtensionRuntime {
     this.infos = new Map((await this.d.list()).map((i) => [i.id, i]));
     // A switched-off or removed extension keeps no badge.
     for (const id of [...this.badges.keys()]) if (!this.infos.get(id)?.enabled) this.badges.delete(id);
-    this.onChange();
+    this.changed();
   }
 
   /** Enabled extensions only. */
@@ -102,12 +111,12 @@ export class ExtensionRuntime {
         if (!allowed(extId)) return;
         if (text) this.badges.set(extId, text);
         else this.badges.delete(extId);
-        this.onChange();
+        this.changed();
       },
       notify: (extId, text) => {
         if (!allowed(extId)) return;
         this.notices = [...this.notices, { extId, text }].slice(-5);
-        this.onChange();
+        this.changed();
       },
     };
   }

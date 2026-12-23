@@ -21,6 +21,7 @@
 
   // The docked extension panels. The browser build removes this import at compile time, so none of it is in that bundle.
   const panelDock = __WF_DESKTOP__ && inTauri ? import('$lib/extensions/PanelDock.svelte') : null;
+  const frameLayer = __WF_DESKTOP__ && inTauri ? import('$lib/extensions/FrameLayer.svelte') : null;
 
   // In a browser the wasm core loads first (instant on desktop); nothing talks to the data layer until it is ready.
   type BootState = 'loading' | 'ready' | { error: string; locked: boolean };
@@ -151,6 +152,7 @@
              lastPages={settings.lastPages} onopenarea={openArea} />
     <div class="body">{@render children()}</div>
     {#if panelDock && settings.extensions}{#await panelDock then m}{@const Dock = m.default}<Dock />{/await}{/if}
+    {#if frameLayer && settings.extensions}{#await frameLayer then m}{@const Layer = m.default}<Layer />{/await}{/if}
   </div>
 </div>
 {/if}
