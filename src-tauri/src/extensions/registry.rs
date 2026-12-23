@@ -3,7 +3,9 @@
 //! untouched and a backup of a book never carries extension state).
 
 use super::manifest::{self, Manifest, Permission, PermissionRequest, ScopeKind, SettingField};
-use super::package::{self, Staged};
+use super::package;
+#[cfg(test)]
+use super::package::Staged;
 use super::{ErrorCode, ExtError, ExtResult};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -183,6 +185,7 @@ impl Registry {
         Registry::init(Connection::open(path)?)
     }
 
+    #[cfg(test)]
     pub fn open_in_memory() -> ExtResult<Registry> {
         Registry::init(Connection::open_in_memory()?)
     }
@@ -281,6 +284,7 @@ impl Registry {
         ids.iter().map(|id| self.get(id)).collect()
     }
 
+    #[cfg(test)]
     pub fn pending_manifest(&self, id: &str) -> ExtResult<Option<Manifest>> {
         match self.get(id)?.pending_version {
             Some(v) => Ok(Some(self.manifest_of(id, &v)?)),
@@ -505,6 +509,7 @@ impl Grants for SharedRegistry {
 
 impl Registry {
     /// Convenience for the install flow: record a staged package that has been committed.
+    #[cfg(test)]
     pub fn record_staged(&mut self, staged: &Staged, source: &str) -> ExtResult<InstallResult> {
         self.record_install(&staged.manifest_json, &staged.tree_hash, &staged.package_hash, source)
     }

@@ -276,6 +276,7 @@ pub fn discard(staged: Staged) {
 }
 
 impl Staged {
+    #[cfg(test)]
     pub fn dir(&self) -> &Path {
         &self.dir
     }
