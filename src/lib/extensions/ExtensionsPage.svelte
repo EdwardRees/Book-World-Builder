@@ -39,13 +39,13 @@
     void api.worlds().then((w) => (worlds = w)).catch(() => {});
   });
 
-  async function pick() {
+  async function pick(dev = false) {
     error = notice = null;
-    const path = await api.pickFile();
+    const path = await (dev ? api.pickFolder() : api.pickFile());
     if (!path) return;
     busy = true;
     try {
-      staged = await api.stage(path);
+      staged = await (dev ? api.stageDir(path) : api.stage(path));
       approval = approveAll(staged.manifest.permissions);
       enableOnInstall = true;
     } catch (e) {
@@ -113,7 +113,8 @@
     {@const m = staged.manifest}
     <section class="prompt" aria-labelledby="ip-h">
       <h2 id="ip-h">{staged.installed_version ? `Update ${m.name}?` : `Install ${m.name}?`}</h2>
-      <p class="muted">{m.name} {m.version}{staged.installed_version ? ` (you have ${staged.installed_version})` : ''} · by {m.author} · from a file on this computer</p>
+      <p class="muted">{m.name} {m.version}{staged.installed_version ? ` (you have ${staged.installed_version})` : ''} · by {m.author} · {staged.dev ? 'from a folder on this computer (developer extension)' : 'from a file on this computer'}</p>
+      {#if staged.dev}<p class="warn">Loaded from a folder, so it has not been checked or signed by anyone. Only load folders you wrote or trust. Loading the same folder again replaces the files and keeps your permissions.</p>{/if}
       <p>{m.description}</p>
       {#if staged.asks_for_more}<p class="warn">This update asks for something the version you have did not.</p>{/if}
       {#if m.permissions.length === 0}
@@ -147,7 +148,10 @@
       {#if stagedNeedsWorlds}<p class="muted">Choose at least one book, or untick the permission to read books.</p>{/if}
     </section>
   {:else}
-    <div class="row"><button type="button" class="primary" disabled={busy} onclick={pick}>Install from file…</button></div>
+    <div class="row">
+      <button type="button" class="primary" disabled={busy} onclick={() => pick()}>Install from file…</button>
+      <button type="button" disabled={busy} onclick={() => pick(true)}>Load unpacked folder…</button>
+    </div>
   {/if}
 
   {#if list === null}
@@ -160,7 +164,7 @@
         <li class="card" data-testid={`ext-${x.id}`}>
           <div class="head">
             <div>
-              <h2>{x.name} <span class="ver">{x.version}</span></h2>
+              <h2>{x.name} <span class="ver">{x.version}</span>{#if x.source === 'dev'} <span class="devbadge">Developer</span>{/if}</h2>
               <p class="muted">by {x.manifest.author}</p>
             </div>
             <label class="switch"><input type="checkbox" checked={x.enabled} onchange={(e) => setEnabled(x, e.currentTarget.checked)} /> {x.enabled ? 'On' : 'Off'}</label>
@@ -215,6 +219,7 @@
   .head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
   .ver { color: var(--muted); font-weight: 400; font-size: 0.85rem; }
   .muted { color: var(--muted); font-size: 0.85rem; }
+  .devbadge { font-size: 0.7rem; font-weight: 600; border: 1px solid var(--border); border-radius: 999px; padding: 0 0.45rem; margin-left: 0.3rem; vertical-align: middle; }
   .warn { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 0.3rem 0.7rem; }
   .ok { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 0.4rem 0.8rem; margin: 0.6rem 0; }
   .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: var(--radius); margin: 0.6rem 0; }

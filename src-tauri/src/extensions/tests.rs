@@ -1028,3 +1028,148 @@ fn the_sample_extensions_stay_installable() {
     seen.sort();
     assert_eq!(seen, ["dev.inkally.probe", "dev.inkally.wordcount"]);
 }
+
+// ------------------------------------------------------------- load unpacked
+
+mod unpacked {
+    use super::*;
+
+    fn folder(t: &Tmp, name: &str, manifest: &Value, js: &str) -> PathBuf {
+        let d = t.0.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        for (n, b) in files_for(manifest) {
+            std::fs::write(d.join(n), b).unwrap();
+        }
+        std::fs::write(d.join("app.js"), js).unwrap();
+        d
+    }
+    fn served(t: &Tmp) -> String {
+        std::fs::read_to_string(package::version_dir(&t.root(), ID, "1.0.0").join("app.js")).unwrap()
+    }
+
+    #[test]
+    fn a_folder_installs_as_a_developer_extension() {
+        let t = Tmp::new();
+        let s = state(&t);
+        let dir = folder(&t, "src", &base(), "console.log('v1')");
+        let p = s.stage_dir(&dir).unwrap();
+        assert!(p.dev && p.installed_version.is_none());
+        let r = s.confirm(&p.token, &ok_grants(), true).unwrap();
+        assert_eq!(r.info.source, "dev");
+        assert!(r.info.enabled);
+        assert_eq!(served(&t), "console.log('v1')");
+        assert!(staging_is_empty(&t));
+    }
+
+    #[test]
+    fn loading_the_same_folder_again_replaces_the_files_and_keeps_grants_and_settings() {
+        let t = Tmp::new();
+        let s = state(&t);
+        let dir = folder(&t, "src", &base(), "console.log('v1')");
+        let p = s.stage_dir(&dir).unwrap();
+        s.confirm(&p.token, &ok_grants(), true).unwrap();
+        s.registry.lock().unwrap().set_setting(ID, "limit", &json!(7)).unwrap();
+
+        std::fs::write(dir.join("app.js"), "console.log('v2')").unwrap();
+        let p2 = s.stage_dir(&dir).unwrap();
+        assert_eq!(p2.installed_version.as_deref(), Some("1.0.0"));
+        assert!(!p2.asks_for_more);
+        let r = s.confirm(&p2.token, &ok_grants(), true).unwrap();
+        assert_eq!(r.outcome, InstallOutcome::Updated);
+        assert_eq!(served(&t), "console.log('v2')");
+        assert!(r.info.enabled && r.info.grants.len() == 4);
+        assert_eq!(s.registry.lock().unwrap().settings(ID).unwrap()["limit"], json!(7));
+        // Nothing is left behind, and the changed file still verifies.
+        assert!(staging_is_empty(&t));
+        assert!(s.startup().is_empty());
+        assert!(s.registry.lock().unwrap().get(ID).unwrap().enabled);
+    }
+
+    #[test]
+    fn a_folder_cannot_replace_an_extension_installed_from_a_file_and_the_reverse() {
+        let t = Tmp::new();
+        let s = state(&t);
+        let p = s.stage(&zip_of(&t, &base())).unwrap();
+        s.confirm(&p.token, &ok_grants(), true).unwrap();
+        let dir = folder(&t, "src", &base(), "evil");
+        assert_eq!(s.stage_dir(&dir).unwrap_err().code, ErrorCode::AlreadyInstalled);
+        assert_eq!(served(&t), "console.log(1)");
+        assert!(staging_is_empty(&t));
+
+        let t2 = Tmp::new();
+        let s2 = state(&t2);
+        let dir2 = folder(&t2, "src", &base(), "dev");
+        let p = s2.stage_dir(&dir2).unwrap();
+        s2.confirm(&p.token, &ok_grants(), true).unwrap();
+        assert_eq!(s2.stage(&zip_of(&t2, &base())).unwrap_err().code, ErrorCode::AlreadyInstalled);
+    }
+
+    #[test]
+    fn hidden_files_and_node_modules_are_left_out() {
+        let t = Tmp::new();
+        let s = state(&t);
+        let dir = folder(&t, "src", &base(), "x");
+        std::fs::create_dir_all(dir.join("node_modules/dep")).unwrap();
+        std::fs::write(dir.join("node_modules/dep/i.js"), "x").unwrap();
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join(".git/config"), "x").unwrap();
+        std::fs::write(dir.join(".env"), "SECRET=1").unwrap();
+        let p = s.stage_dir(&dir).unwrap();
+        s.confirm(&p.token, &ok_grants(), true).unwrap();
+        let v = package::version_dir(&t.root(), ID, "1.0.0");
+        assert!(!v.join("node_modules").exists() && !v.join(".git").exists() && !v.join(".env").exists());
+        assert!(v.join("app.js").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_inside_the_folder_is_refused() {
+        let t = Tmp::new();
+        let s = state(&t);
+        let dir = folder(&t, "src", &base(), "x");
+        let secret = t.0.join("secret.txt");
+        std::fs::write(&secret, "private").unwrap();
+        std::os::unix::fs::symlink(&secret, dir.join("leak.txt")).unwrap();
+        assert_eq!(s.stage_dir(&dir).unwrap_err().code, ErrorCode::InvalidPackage);
+        assert!(staging_is_empty(&t));
+    }
+
+    #[test]
+    fn bad_folders_are_refused_with_nothing_left_behind() {
+        let t = Tmp::new();
+        let s = state(&t);
+        // A file, not a folder.
+        let f = t.0.join("a.txt");
+        std::fs::write(&f, "x").unwrap();
+        assert_eq!(s.stage_dir(&f).unwrap_err().code, ErrorCode::InvalidPackage);
+        // Missing.
+        assert!(s.stage_dir(&t.0.join("nope")).is_err());
+        // No manifest.
+        let empty = t.0.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(empty.join("index.html"), "x").unwrap();
+        assert_eq!(s.stage_dir(&empty).unwrap_err().code, ErrorCode::InvalidPackage);
+        // A manifest naming an entry that is not there.
+        let d = folder(&t, "src", &with(json!({ "entry": "missing.html" })), "x");
+        assert_eq!(s.stage_dir(&d).unwrap_err().code, ErrorCode::InvalidPackage);
+        // A file type extensions may not ship.
+        let d2 = folder(&t, "src2", &base(), "x");
+        std::fs::write(d2.join("run.exe"), "x").unwrap();
+        assert!(s.stage_dir(&d2).is_err());
+        assert!(staging_is_empty(&t));
+    }
+
+    #[test]
+    fn a_failed_reload_leaves_the_loaded_version_working() {
+        let t = Tmp::new();
+        let s = state(&t);
+        let dir = folder(&t, "src", &base(), "console.log('good')");
+        let p = s.stage_dir(&dir).unwrap();
+        s.confirm(&p.token, &ok_grants(), true).unwrap();
+        std::fs::write(dir.join("manifest.json"), "{ not json").unwrap();
+        assert!(s.stage_dir(&dir).is_err());
+        assert_eq!(served(&t), "console.log('good')");
+        assert!(s.startup().is_empty());
+        assert!(s.registry.lock().unwrap().get(ID).unwrap().enabled);
+    }
+}

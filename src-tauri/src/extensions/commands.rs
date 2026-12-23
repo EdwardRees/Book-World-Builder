@@ -21,6 +21,7 @@ use tauri::State;
 pub const COMMAND_NAMES: &[&str] = &[
     "ext_list",
     "ext_frame_url",
+    "ext_stage_dir",
     "ext_stage_file",
     "ext_confirm_install",
     "ext_cancel_install",
@@ -73,15 +74,42 @@ impl ExtState {
 
     /// Validates and unpacks a package, and holds it under a token until the user decides. Nothing is installed yet.
     pub fn stage(&self, zip_path: &Path) -> ExtResult<StagePreview> {
-        let staged = package::stage(zip_path, &self.root)?;
+        self.stage_package(package::stage(zip_path, &self.root)?)
+    }
+
+    /// "Load unpacked": packs a developer's folder and stages it like any package, marked as a developer extension.
+    pub fn stage_dir(&self, dir: &Path) -> ExtResult<StagePreview> {
+        package::clean_staging_packs(&self.root);
+        let pack = package::staging_dir(&self.root).join(format!("pack-{}.zip", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(package::staging_dir(&self.root))?;
+        let result = package::pack_dir(dir, &pack).and_then(|()| package::stage(&pack, &self.root));
+        let _ = std::fs::remove_file(&pack);
+        let mut staged = result?;
+        staged.dev = true;
+        self.stage_package(staged)
+    }
+
+    fn stage_package(&self, staged: package::Staged) -> ExtResult<StagePreview> {
         let m = staged.manifest.clone();
+        let dev = staged.dev;
         let checked = (|| {
             manifest::check_runnable(&m, &self.app_version)?;
             let existing = self.reg()?.get(&m.id).ok();
-            if let Some(e) = &existing
-                && (e.version == m.version || e.pending_version.as_deref() == Some(m.version.as_str()))
-            {
-                return Err(ExtError::new(ErrorCode::AlreadyInstalled, "This version of the extension is already installed."));
+            if let Some(e) = &existing {
+                // A developer folder replaces an earlier developer load of the same id, even at the same version. It never
+                // replaces an extension that was installed from a file: that would swap its code without a new version.
+                if dev && e.source != "dev" {
+                    return Err(ExtError::new(ErrorCode::AlreadyInstalled, "An extension with this id is already installed from a file. Remove it first to load your folder."));
+                }
+                if !dev && e.source == "dev" && e.version == m.version {
+                    return Err(ExtError::new(ErrorCode::AlreadyInstalled, "A developer copy of this extension is loaded. Remove it first to install this file."));
+                }
+                if !dev && (e.version == m.version || e.pending_version.as_deref() == Some(m.version.as_str())) {
+                    return Err(ExtError::new(ErrorCode::AlreadyInstalled, "This version of the extension is already installed."));
+                }
+                if dev && e.pending_version.as_deref() == Some(m.version.as_str()) && e.version != m.version {
+                    return Err(ExtError::new(ErrorCode::AlreadyInstalled, "This version of the extension is already waiting for approval."));
+                }
             }
             Ok(existing)
         })();
@@ -99,7 +127,7 @@ impl ExtState {
             package::discard(waiting.remove(0).1);
         }
         waiting.push((token.clone(), staged));
-        Ok(StagePreview { token, manifest: m, installed_version: existing.map(|e| e.version), asks_for_more: ask_more })
+        Ok(StagePreview { token, manifest: m, installed_version: existing.map(|e| e.version), dev, asks_for_more: ask_more })
     }
 
     /// Installs the package waiting under `token` with the permissions the user approved. Grants that do not fit what
@@ -113,9 +141,14 @@ impl ExtState {
         };
         let (id, version) = (staged.manifest.id.clone(), staged.manifest.version.clone());
         let (json, tree, pkg) = (staged.manifest_json.clone(), staged.tree_hash.clone(), staged.package_hash.clone());
-        package::commit(staged, &self.root)?;
+        let dev = staged.dev;
+        if dev {
+            package::commit_replace(staged, &self.root)?;
+        } else {
+            package::commit(staged, &self.root)?;
+        }
         let mut reg = self.reg()?;
-        let recorded = match reg.record_install(&json, &tree, &pkg, "file") {
+        let recorded = match reg.record_install(&json, &tree, &pkg, if dev { "dev" } else { "file" }) {
             Ok(r) => r,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(package::version_dir(&self.root, &id, &version));
@@ -169,6 +202,8 @@ pub struct StagePreview {
     pub manifest: Manifest,
     /// The version already installed, if this is an update.
     pub installed_version: Option<String>,
+    /// Loaded from a folder by a developer.
+    pub dev: bool,
     /// An update that asks for something the installed version did not: show the prompt again.
     pub asks_for_more: bool,
 }
@@ -207,6 +242,12 @@ pub fn ext_frame_url(state: State<'_, ExtState>, id: String) -> ExtResult<String
 #[tauri::command]
 pub fn ext_stage_file(state: State<'_, ExtState>, path: String) -> ExtResult<StagePreview> {
     state.stage(Path::new(&path))
+}
+
+/// Developer install from a folder (shows the "developer extension" badge).
+#[tauri::command]
+pub fn ext_stage_dir(state: State<'_, ExtState>, path: String) -> ExtResult<StagePreview> {
+    state.stage_dir(Path::new(&path))
 }
 
 #[tauri::command]

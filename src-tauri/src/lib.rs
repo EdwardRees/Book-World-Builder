@@ -108,6 +108,7 @@ pub fn run() {
             local_ai::commands::ai_cancel_chat,
             extensions::commands::ext_list,
             extensions::commands::ext_frame_url,
+            extensions::commands::ext_stage_dir,
             extensions::commands::ext_stage_file,
             extensions::commands::ext_confirm_install,
             extensions::commands::ext_cancel_install,

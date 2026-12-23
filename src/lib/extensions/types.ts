@@ -38,7 +38,7 @@ export interface ExtensionInfo {
   grants: Grant[];
 }
 
-export interface StagePreview { token: string; manifest: Manifest; installed_version: string | null; asks_for_more: boolean }
+export interface StagePreview { token: string; manifest: Manifest; installed_version: string | null; dev: boolean; asks_for_more: boolean }
 export type InstallOutcome = 'installed' | 'updated' | 'pending_approval';
 export interface InstallReport { info: ExtensionInfo; outcome: InstallOutcome; reset_settings: string[] }
 
@@ -49,7 +49,10 @@ export interface ExtensionsApi {
   list(): Promise<ExtensionInfo[]>;
   /** Asks the person to pick an extension file; null if they cancel. */
   pickFile(): Promise<string | null>;
+  /** Asks the person to pick a folder to load as a developer extension; null if they cancel. */
+  pickFolder(): Promise<string | null>;
   stage(path: string): Promise<StagePreview>;
+  stageDir(path: string): Promise<StagePreview>;
   confirm(token: string, grants: Grant[], enable: boolean): Promise<InstallReport>;
   cancel(token: string): Promise<void>;
   setEnabled(id: string, enabled: boolean): Promise<ExtensionInfo>;

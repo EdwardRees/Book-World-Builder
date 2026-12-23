@@ -29,6 +29,8 @@ pub struct Staged {
     pub package_hash: String,
     /// SHA-256 over every extracted file's path and content, re-checked before the extension loads.
     pub tree_hash: String,
+    /// Loaded from a folder by a developer ("Load unpacked"): the same version may be loaded again to replace it.
+    pub dev: bool,
 }
 
 fn invalid(msg: impl Into<String>) -> ExtError {
@@ -44,6 +46,17 @@ pub fn staging_dir(root: &Path) -> PathBuf {
 }
 
 /// Removes staging folders a crash left behind. Called at startup.
+/// Removes leftover packed folders from an earlier attempt that was interrupted.
+pub fn clean_staging_packs(root: &Path) {
+    if let Ok(rd) = fs::read_dir(staging_dir(root)) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with("pack-") {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
 pub fn clean_staging(root: &Path) {
     let _ = fs::remove_dir_all(staging_dir(root));
 }
@@ -231,7 +244,7 @@ pub fn stage(zip_path: &Path, root: &Path) -> ExtResult<Staged> {
         Ok(tree_hash(&dir)?)
     })();
     match result {
-        Ok(tree_hash) => Ok(Staged { manifest, manifest_json: String::from_utf8_lossy(&mbytes).into_owned(), dir, package_hash, tree_hash }),
+        Ok(tree_hash) => Ok(Staged { manifest, manifest_json: String::from_utf8_lossy(&mbytes).into_owned(), dir, package_hash, tree_hash, dev: false }),
         Err(e) => {
             let _ = fs::remove_dir_all(&dir);
             Err(e)
@@ -266,4 +279,87 @@ impl Staged {
     pub fn dir(&self) -> &Path {
         &self.dir
     }
+}
+
+const MAX_PACK_DEPTH: usize = 12;
+
+/// Packs a developer's folder into a zip so it goes through exactly the same checks as any package. Hidden entries
+/// (names starting with `.`) and `node_modules` are left out; a link or any other special file is refused, since the
+/// folder is the developer's but what it points at may not be.
+pub fn pack_dir(dir: &Path, out: &Path) -> ExtResult<()> {
+    let meta = fs::symlink_metadata(dir).map_err(|_| invalid("That folder could not be read."))?;
+    if !meta.is_dir() {
+        return Err(invalid("Choose the folder that contains manifest.json."));
+    }
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    let mut stack = vec![(dir.to_path_buf(), String::new(), 0usize)];
+    while let Some((d, prefix, depth)) = stack.pop() {
+        if depth > MAX_PACK_DEPTH {
+            return Err(invalid("That folder is nested too deeply."));
+        }
+        for e in fs::read_dir(&d).map_err(|_| invalid("That folder could not be read."))? {
+            let e = e.map_err(|_| invalid("That folder could not be read."))?;
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name == "node_modules" {
+                continue;
+            }
+            let rel = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+            let ft = e.file_type().map_err(|_| invalid("That folder could not be read."))?;
+            if ft.is_symlink() {
+                return Err(invalid(format!("\"{rel}\" is a link. Extensions cannot contain links.")));
+            } else if ft.is_dir() {
+                stack.push((e.path(), rel, depth + 1));
+            } else if ft.is_file() {
+                files.push((rel, e.path()));
+                if files.len() > MAX_FILES {
+                    return Err(ExtError::new(ErrorCode::TooLarge, "That folder has too many files."));
+                }
+            } else {
+                return Err(invalid(format!("\"{rel}\" is not an ordinary file.")));
+            }
+        }
+    }
+    files.sort();
+    let mut w = zip::ZipWriter::new(fs::File::create(out)?);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (rel, path) in files {
+        let len = fs::metadata(&path)?.len();
+        if len > MAX_FILE_BYTES {
+            return Err(ExtError::new(ErrorCode::TooLarge, format!("\"{rel}\" is too large.")));
+        }
+        w.start_file(rel.as_str(), opts).map_err(|_| invalid("That folder could not be packed."))?;
+        let mut f = fs::File::open(&path)?;
+        std::io::copy(&mut Read::take(&mut f, MAX_FILE_BYTES + 1), &mut w)?;
+    }
+    w.finish().map_err(|_| invalid("That folder could not be packed."))?;
+    Ok(())
+}
+
+/// Like `commit`, but replaces a version that is already there (developer reloads). The old folder is moved aside
+/// first and deleted only once the new one is in place, so a failure leaves the old version intact.
+pub fn commit_replace(staged: Staged, root: &Path) -> ExtResult<PathBuf> {
+    let dest = version_dir(root, &staged.manifest.id, &staged.manifest.version);
+    let aside = staging_dir(root).join(format!("old-{}", uuid::Uuid::now_v7()));
+    let had_old = dest.exists();
+    if had_old {
+        fs::create_dir_all(staging_dir(root))?;
+        if let Err(e) = fs::rename(&dest, &aside) {
+            let _ = fs::remove_dir_all(&staged.dir);
+            return Err(e.into());
+        }
+    }
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if let Err(e) = fs::rename(&staged.dir, &dest) {
+        if had_old {
+            let _ = fs::rename(&aside, &dest);
+        }
+        let _ = fs::remove_dir_all(&staged.dir);
+        return Err(e.into());
+    }
+    if had_old {
+        let _ = fs::remove_dir_all(&aside);
+    }
+    Ok(dest)
 }

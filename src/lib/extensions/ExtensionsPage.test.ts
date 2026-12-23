@@ -13,11 +13,13 @@ const info = (over: Partial<ExtensionInfo> = {}): ExtensionInfo => ({ id: 'com.e
 
 function fakeApi(over: Partial<ExtensionsApi> = {}) {
   let installed: ExtensionInfo[] = [];
-  const preview: StagePreview = { token: 't1', manifest: manifest(), installed_version: null, asks_for_more: false };
+  const preview: StagePreview = { token: 't1', manifest: manifest(), installed_version: null, dev: false, asks_for_more: false };
   const api = {
     list: vi.fn(async () => installed),
     pickFile: vi.fn(async () => '/tmp/qa.zip'),
+    pickFolder: vi.fn(async () => '/tmp/src'),
     stage: vi.fn(async () => preview),
+    stageDir: vi.fn(async () => ({ ...preview, dev: true })),
     confirm: vi.fn(async (_t: string, grants, enable: boolean) => { installed = [info({ enabled: enable, grants })]; return { info: installed[0], outcome: 'installed' as const, reset_settings: [] }; }),
     cancel: vi.fn(async () => {}),
     setEnabled: vi.fn(async (_id: string, on: boolean) => { installed = [{ ...installed[0], enabled: on }]; return installed[0]; }),
@@ -124,6 +126,23 @@ describe('Extensions page', () => {
     await settle();
     expect(f.api.remove).toHaveBeenCalledWith('com.example.qa', true);
     expect(text()).toContain('No extensions are installed.');
+  });
+
+  it('loads a folder as a developer extension and says so, before and after', async () => {
+    const { api } = fakeApi({ confirm: vi.fn(async (_t, grants, enable) => ({ info: info({ enabled: enable, grants, source: 'dev' }), outcome: 'installed' as const, reset_settings: [] })) });
+    await show(api);
+    button(/Load unpacked/)!.click();
+    await settle();
+    expect(api.pickFolder).toHaveBeenCalled();
+    expect(api.stageDir).toHaveBeenCalledWith('/tmp/src');
+    expect(api.stage).not.toHaveBeenCalled();
+    expect(text()).toContain('developer extension');
+    expect(text()).toContain('not been checked or signed');
+    box(/Ashfall/).click();
+    await settle();
+    button(/^Install$/)!.click();
+    await settle();
+    expect(api.confirm).toHaveBeenCalled();
   });
 
   it('warns when an update is waiting for approval', async () => {

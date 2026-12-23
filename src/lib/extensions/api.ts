@@ -13,7 +13,13 @@ export const extensionsApi: ExtensionsApi = {
     const picked = await open({ multiple: false, directory: false, filters: [{ name: 'InkAlly extension', extensions: ['zip'] }] });
     return typeof picked === 'string' ? picked : null;
   },
+  async pickFolder() {
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const picked = await open({ multiple: false, directory: true });
+    return typeof picked === 'string' ? picked : null;
+  },
   stage: (path) => call('ext_stage_file', { path }),
+  stageDir: (path) => call('ext_stage_dir', { path }),
   confirm: (token, grants, enable) => call('ext_confirm_install', { token, grants, enable }),
   cancel: (token) => call('ext_cancel_install', { token }),
   setEnabled: (id, enabled) => call('ext_set_enabled', { id, enabled }),
