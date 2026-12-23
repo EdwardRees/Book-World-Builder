@@ -1,0 +1,11 @@
+{
+  "id": "dev.inkally.probe",
+  "name": "Sandbox probe",
+  "version": "1.0.0",
+  "description": "A test extension that tries to reach the network and the app in every way it can. Every attempt should fail.",
+  "author": "InkAlly developers",
+  "apiVersion": 1,
+  "entry": "index.html",
+  "permissions": ["ui", "storage"],
+  "contributes": { "surfaces": [ { "id": "probe", "type": "page", "title": "Run probes", "icon": "puzzle" } ] }
+}

@@ -175,6 +175,11 @@
             <p class="muted">Not allowed to do anything yet.</p>
           {/if}
           <div class="row">
+            {#if x.enabled && x.grants.some((g) => g.permission === 'ui')}
+              {#each x.manifest.contributes.surfaces.filter((sf) => sf.type === 'page') as sf (sf.id)}
+                <a class="btnlink" href={`/extensions/view?id=${encodeURIComponent(x.id)}&surface=${encodeURIComponent(sf.id)}`}>Open {sf.title}</a>
+              {/each}
+            {/if}
             {#if x.manifest.contributes.settings.length}
               <button type="button" aria-expanded={openSettings === x.id} onclick={() => (openSettings = openSettings === x.id ? null : x.id)}>Settings</button>
             {/if}
@@ -219,6 +224,7 @@
   .inline { display: block; margin: 0.4rem 0; }
   .row { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.6rem; }
   button { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.7rem; cursor: pointer; font: inherit; }
+  .btnlink { background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.7rem; text-decoration: none; }
   button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   button:disabled { opacity: 0.5; cursor: default; }
 </style>

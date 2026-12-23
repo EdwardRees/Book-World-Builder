@@ -998,3 +998,18 @@ mod scheme_tests {
         assert_eq!(get(&e, &format!("/{ID}/1.0.0/sub.js")).status, 404);
     }
 }
+
+#[test]
+fn the_sample_probe_extension_stays_installable() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/extensions/probe");
+    let mut files = Vec::new();
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let p = e.unwrap().path();
+        files.push((p.file_name().unwrap().to_string_lossy().to_string(), std::fs::read(&p).unwrap()));
+    }
+    let t = Tmp::new();
+    let zip = write_zip(&t.0, "probe.zip", &files);
+    let s = package::stage(&zip, &t.root()).unwrap();
+    assert_eq!(s.manifest.id, "dev.inkally.probe");
+    assert!(s.manifest.contributes.surfaces.iter().any(|x| x.kind == SurfaceType::Page));
+}
