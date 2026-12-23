@@ -12,6 +12,8 @@ describe('desktop-only pages', () => {
   it('are listed on the desktop and left out of the browser version', () => {
     expect(hrefs(navFor(true))).toContain('/local-ai');
     expect(hrefs(navFor(false))).not.toContain('/local-ai');
+    expect(hrefs(navFor(true))).toContain('/extensions');
+    expect(hrefs(navFor(false))).not.toContain('/extensions');
     expect(hrefs(navFor(false))).toContain('/backup');
   });
   it('never leave an empty area behind', () => {

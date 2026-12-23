@@ -65,6 +65,7 @@ export const NAV: NavArea[] = [
     pages: [
       { href: '/backup', label: 'Backup', description: 'Snapshots and restore' },
       { href: '/local-ai', label: 'Local AI', description: 'Run AI on this computer', desktopOnly: true },
+      { href: '/extensions', label: 'Extensions', description: 'Add features, choose what they may do', desktopOnly: true },
       { href: '/themes', label: 'Themes', description: 'Colours and fonts for the app' }
     ]
   }
