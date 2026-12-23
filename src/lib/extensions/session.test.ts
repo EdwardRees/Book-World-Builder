@@ -60,6 +60,16 @@ describe('handshake', () => {
     expect(t.s.current).toBe('running');
   });
 
+  it('a repeated hello with the same nonce is ignored, a new nonce means a reload', () => {
+    const t = setup();
+    const h = (nonce: string) => t.hello({ data: { type: 'hello', apiVersion: 1, nonce } });
+    expect(h('n1')).toBe(true);
+    expect(h('n1')).toBe(false);
+    expect(t.posted).toHaveLength(1);
+    expect(h('n2')).toBe(true);
+    expect(t.posted).toHaveLength(2);
+  });
+
   it('a hello from anyone else cannot replace a running session', () => {
     const t = setup();
     t.hello();

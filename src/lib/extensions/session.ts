@@ -47,6 +47,7 @@ export class FrameSession {
   private pings = 0;
   private lastPong = 0;
   private misses = 0;
+  private nonce: string | null = null;
 
   constructor(private o: SessionOptions) {}
 
@@ -65,13 +66,17 @@ export class FrameSession {
     if (this.state === 'closed') return false;
     const win = this.o.frameWindow();
     if (!win || e.source !== win || e.origin !== 'null') return false;
-    const d = e.data as { type?: unknown; apiVersion?: unknown } | null;
+    const d = e.data as { type?: unknown; apiVersion?: unknown; nonce?: unknown } | null;
     if (typeof d !== 'object' || d === null || d.type !== 'hello' || !Number.isSafeInteger(d.apiVersion) || (d.apiVersion as number) < 1) return false;
 
+    // The SDK repeats its hello until it is welcomed; a repeat with the same nonce is not a reload.
+    const nonce = typeof d.nonce === 'string' && d.nonce.length <= 64 ? d.nonce : null;
+    if (this.state !== 'waiting' && nonce !== null && nonce === this.nonce) return false;
     // A hello while connected means the frame reloaded. It can only come from the same window, so the same extension
     // gets a fresh port and the old one is dropped.
     if (this.state !== 'waiting') this.teardown();
     const ch = this.o.createChannel();
+    this.nonce = nonce;
     this.port = ch.port1;
     this.broker = this.o.makeBroker(
       (m) => ch.port1.postMessage(m),
@@ -144,5 +149,6 @@ export class FrameSession {
     this.pings = 0;
     this.lastPong = 0;
     this.misses = 0;
+    this.nonce = null;
   }
 }
