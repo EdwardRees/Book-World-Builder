@@ -1000,16 +1000,31 @@ mod scheme_tests {
 }
 
 #[test]
-fn the_sample_probe_extension_stays_installable() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/extensions/probe");
-    let mut files = Vec::new();
-    for e in std::fs::read_dir(&dir).unwrap() {
-        let p = e.unwrap().path();
-        files.push((p.file_name().unwrap().to_string_lossy().to_string(), std::fs::read(&p).unwrap()));
+fn the_sample_extensions_stay_installable() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/extensions");
+    let mut seen = Vec::new();
+    for sample in std::fs::read_dir(&root).unwrap() {
+        let dir = sample.unwrap().path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            files.push((p.file_name().unwrap().to_string_lossy().to_string(), std::fs::read(&p).unwrap()));
+        }
+        let t = Tmp::new();
+        let zip = write_zip(&t.0, "sample.zip", &files);
+        let s = package::stage(&zip, &t.root()).unwrap_or_else(|e| panic!("{}: {}", dir.display(), e.message));
+        // Every file the entry page names must be in the package.
+        let html = String::from_utf8(files.iter().find(|(n, _)| *n == "index.html").unwrap().1.clone()).unwrap();
+        for f in ["panel.js", "panel.css", "probe.js", "probe.css"] {
+            if html.contains(f) {
+                assert!(files.iter().any(|(n, _)| n == f), "{} names {f} but does not ship it", dir.display());
+            }
+        }
+        seen.push(s.manifest.id);
     }
-    let t = Tmp::new();
-    let zip = write_zip(&t.0, "probe.zip", &files);
-    let s = package::stage(&zip, &t.root()).unwrap();
-    assert_eq!(s.manifest.id, "dev.inkally.probe");
-    assert!(s.manifest.contributes.surfaces.iter().any(|x| x.kind == SurfaceType::Page));
+    seen.sort();
+    assert_eq!(seen, ["dev.inkally.probe", "dev.inkally.wordcount"]);
 }
