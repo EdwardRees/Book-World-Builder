@@ -3,8 +3,9 @@
    * Where a person manages the extensions on this computer: install from a file, approve what each may do, switch on and
    * off, change its settings, remove. Desktop only; the route imports this only when `__WF_DESKTOP__ && inTauri`.
    */
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import { extensionsApi } from './api';
+  import { settings } from '$lib/stores/settings.svelte';
   import SettingsForm from './SettingsForm.svelte';
   import { approvalFromGrants, approveAll, describeGrant, describePermission, grantsFor, needsWorlds, toExtError, toggle, type Approval } from './view';
   import type { ExtensionInfo, ExtensionsApi, StagePreview } from './types';
@@ -37,9 +38,13 @@
     }
   }
 
-  onMount(() => {
-    void refresh();
-    void api.worlds().then((w) => (worlds = w)).catch(() => {});
+  // Nothing is read until extensions are switched on, and everything is read when they are.
+  $effect(() => {
+    if (!settings.extensions) return;
+    untrack(() => {
+      void refresh();
+      void api.worlds().then((w) => (worlds = w)).catch(() => {});
+    });
   });
 
   async function pick(dev = false) {
@@ -130,6 +135,13 @@
 
 <main>
   <h1>Extensions</h1>
+  {#if !settings.extensions}
+    <section class="prompt" aria-labelledby="off-h">
+      <h2 id="off-h">Extensions are switched off</h2>
+      <p>While they are off, no extension runs and none can be installed. Extensions are features made by other people. They run in a sealed box and can only do what you allow.</p>
+      <div class="row"><button type="button" class="primary" onclick={() => settings.setExtensions(true)}>Turn on extensions</button></div>
+    </section>
+  {:else}
   <p class="lead">Extensions add features to InkAlly. Each one asks for what it needs, and you decide. Nothing is installed unless you choose a file yourself.</p>
 
   {#if error}<div class="err" role="alert">{error}</div>{/if}
@@ -254,6 +266,7 @@
         <button type="button" onclick={() => (removing = null)}>Cancel</button>
       </div>
     </div>
+  {/if}
   {/if}
 </main>
 

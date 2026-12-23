@@ -7,13 +7,20 @@ function realRoutes(): string[] {
   return files.map((f) => f.replace('/src/routes', '').replace(/\/\+page\.svelte$/, '') || '/');
 }
 
+describe('optional features', () => {
+  const hrefs = (n: typeof NAV) => n.flatMap((a) => a.pages.map((p) => p.href));
+  it('list Extensions only on the desktop and only once switched on', () => {
+    expect(hrefs(navFor(true))).not.toContain('/extensions');
+    expect(hrefs(navFor(true, NAV, new Set(['extensions'])))).toContain('/extensions');
+    expect(hrefs(navFor(false, NAV, new Set(['extensions'])))).not.toContain('/extensions');
+  });
+});
+
 describe('desktop-only pages', () => {
   const hrefs = (n: typeof NAV) => n.flatMap((a) => a.pages.map((p) => p.href));
   it('are listed on the desktop and left out of the browser version', () => {
     expect(hrefs(navFor(true))).toContain('/local-ai');
     expect(hrefs(navFor(false))).not.toContain('/local-ai');
-    expect(hrefs(navFor(true))).toContain('/extensions');
-    expect(hrefs(navFor(false))).not.toContain('/extensions');
     expect(hrefs(navFor(false))).toContain('/backup');
   });
   it('never leave an empty area behind', () => {

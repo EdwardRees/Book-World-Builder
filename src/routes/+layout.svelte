@@ -146,11 +146,11 @@
   <WebNotices />
   {#if manuscript.error}<div class="err" role="alert">{manuscript.error}</div>{/if}
   <div class="shell">
-    <SideNav areas={navFor(inTauri)} activeAreaId={here?.area.id ?? null} activeHref={here?.page.href ?? null}
+    <SideNav areas={navFor(inTauri, NAV, settings.extensions ? new Set(['extensions']) : new Set())} activeAreaId={here?.area.id ?? null} activeHref={here?.page.href ?? null}
              open={listOpen} {narrow} onopenchange={setListOpen} onnavigate={() => { if (narrow) sheetOpen = false; }}
              lastPages={settings.lastPages} onopenarea={openArea} />
     <div class="body">{@render children()}</div>
-    {#if panelDock}{#await panelDock then m}{@const Dock = m.default}<Dock />{/await}{/if}
+    {#if panelDock && settings.extensions}{#await panelDock then m}{@const Dock = m.default}<Dock />{/await}{/if}
   </div>
 </div>
 {/if}

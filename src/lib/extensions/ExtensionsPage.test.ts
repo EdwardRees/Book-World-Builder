@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
+const store = vi.hoisted(() => ({ extensions: true, setExtensions: async (_v: boolean) => {} }));
+vi.mock('$lib/stores/settings.svelte', () => ({ settings: store }));
 import ExtensionsPage from './ExtensionsPage.svelte';
 import type { ExtensionInfo, ExtensionsApi, Manifest, StagePreview } from './types';
 
@@ -40,9 +42,19 @@ const text = () => document.body.textContent!.replace(/\s+/g, ' ');
 const button = (label: RegExp) => [...document.querySelectorAll('button')].find((b) => label.test(b.textContent!)) as HTMLButtonElement | undefined;
 const box = (label: RegExp) => [...document.querySelectorAll('label')].find((l) => label.test(l.textContent!))!.querySelector('input') as HTMLInputElement;
 const show = async (api: ExtensionsApi) => { app = mount(ExtensionsPage, { target: document.body, props: { api } }); await settle(); };
-afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });
+afterEach(() => { store.extensions = true; if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });
 
 describe('Extensions page', () => {
+  it('shows only a way to turn extensions on while they are off, and loads nothing', async () => {
+    store.extensions = false;
+    const { api } = fakeApi();
+    await show(api);
+    expect(text()).toContain('Extensions are switched off');
+    expect(button(/Turn on extensions/)).toBeTruthy();
+    expect(button(/Install from file/)).toBeUndefined();
+    expect(api.list).not.toHaveBeenCalled();
+  });
+
   it('says so when nothing is installed', async () => {
     await show(fakeApi().api);
     expect(text()).toContain('No extensions are installed.');

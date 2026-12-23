@@ -6,6 +6,7 @@
   import { extensionsApi } from './api';
   import { getRuntime } from './instance';
   import { toExtError } from './view';
+  import { settings } from '$lib/stores/settings.svelte';
   import type { ExtensionRuntime } from './runtime';
   import type { FrameSession, SessionState } from './session';
   import type { ExtensionInfo } from './types';
@@ -23,6 +24,10 @@
   const surface = $derived(info?.manifest.contributes.surfaces.find((s) => s.id === surfaceId));
 
   onMount(async () => {
+    if (!settings.extensions) {
+      problem = 'Extensions are switched off.';
+      return;
+    }
     try {
       rt = await getRuntime();
       await rt.refresh();
