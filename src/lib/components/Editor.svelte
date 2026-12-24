@@ -13,6 +13,7 @@
   import { bookStyle } from '$lib/stores/bookStyle.svelte';
   import type { SceneBreakStyle } from '$lib/types';
   import { Indent, moveBlock } from '$lib/editor/extensions/indent';
+  import { PastePlain } from '$lib/editor/extensions/pastePlain';
   import { ParagraphFormat, stripNullFormat } from '$lib/editor/extensions/paragraphFormat';
   import { ProtectedTypography } from '$lib/editor/extensions/protectedTypography';
   import { BlockHandles } from '$lib/editor/extensions/blockHandles';
@@ -109,6 +110,7 @@
         Image.configure({ resolveSrc: assetUrl, resolveAlt: assetAlt }),
         Letter,
         ...TextThreadBlock,
+        PastePlain,
         Indent.configure({ enabled: () => tabIndent ?? settings.tabIndent }),
         ...(compact ? [] : [BlockHandles]),
         ...(find ? [FindReplace] : []),
