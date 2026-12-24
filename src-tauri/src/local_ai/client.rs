@@ -128,6 +128,14 @@ pub enum ChatEvent {
     Done { prompt_tokens: u64, output_tokens: u64, reason: String },
 }
 
+/// What Ollama says about one installed model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelFacts {
+    /// The model can generate text (an embedding-only model cannot).
+    pub can_chat: bool,
+    pub context_length: Option<u32>,
+}
+
 pub struct OllamaClient {
     http: reqwest::Client,
     base: String,
@@ -178,6 +186,28 @@ impl OllamaClient {
         let v = json_body(resp).await.map_err(|e| AiError::new(ErrorCode::Internal, format!("Unreadable model list: {e}")))?;
         serde_json::from_value(v.get("models").cloned().unwrap_or(json!([])))
             .map_err(|e| AiError::new(ErrorCode::Internal, format!("Unreadable model list: {e}")))
+    }
+
+    pub async fn show(&self, model: &str) -> Result<ModelFacts, AiError> {
+        let resp = self
+            .http
+            .post(self.url("/api/show"))
+            .header("content-type", "application/json")
+            .timeout(Duration::from_secs(5))
+            .body(json!({ "model": model }).to_string())
+            .send()
+            .await
+            .map_err(transport)?;
+        let resp = check_status(resp).await?;
+        let v = json_body(resp).await.map_err(|e| AiError::new(ErrorCode::Internal, format!("Unreadable model details: {e}")))?;
+        let can_chat = v.get("capabilities").and_then(Value::as_array).is_some_and(|a| a.iter().any(|c| c.as_str() == Some("completion")));
+        let context_length = v
+            .get("model_info")
+            .and_then(Value::as_object)
+            .and_then(|m| m.iter().find(|(k, val)| k.ends_with(".context_length") && val.is_number()))
+            .and_then(|(_, val)| val.as_u64().or_else(|| val.as_f64().map(|f| f.max(0.0) as u64)))
+            .map(|n| n.min(u32::MAX as u64) as u32);
+        Ok(ModelFacts { can_chat, context_length })
     }
 
     /// Downloads a model, calling `on_line` for each progress line. Returns once Ollama reports `success`.
@@ -254,15 +284,17 @@ impl OllamaClient {
             options["temperature"] = json!(t);
         }
         // `think: false` keeps hybrid-reasoning models from streaming their reasoning into the answer.
-        let body = json!({ "model": model, "messages": messages, "stream": true, "think": false, "options": options });
-        let resp = self
-            .http
-            .post(self.url("/api/chat"))
-            .header("content-type", "application/json")
-            .body(body.to_string())
-            .send()
-            .await
-            .map_err(transport)?;
+        let mut body = json!({ "model": model, "messages": messages, "stream": true, "think": false, "options": options });
+        let mut resp = self.post_chat(&body).await?;
+        if resp.status().as_u16() == 400 {
+            // Some models reject `think` outright; ask again once without it.
+            let text = resp.text().await.unwrap_or_default();
+            if !text.to_lowercase().contains("think") {
+                return Err(status_error(400, &text));
+            }
+            body.as_object_mut().expect("the chat body is an object").remove("think");
+            resp = self.post_chat(&body).await?;
+        }
         let mut resp = check_status(resp).await?;
         let mut lines = Lines::default();
         let mut done = false;
@@ -296,6 +328,18 @@ impl OllamaClient {
     }
 }
 
+impl OllamaClient {
+    async fn post_chat(&self, body: &Value) -> Result<reqwest::Response, AiError> {
+        self.http
+            .post(self.url("/api/chat"))
+            .header("content-type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(transport)
+    }
+}
+
 async fn json_body(resp: reqwest::Response) -> Result<Value, String> {
     let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
@@ -319,12 +363,16 @@ async fn check_status(resp: reqwest::Response) -> Result<reqwest::Response, AiEr
         return Ok(resp);
     }
     let body = resp.text().await.unwrap_or_default();
-    let msg = serde_json::from_str::<Value>(&body).ok().and_then(|v| v.get("error")?.as_str().map(String::from)).unwrap_or(body);
-    Err(if status.as_u16() == 404 {
+    Err(status_error(status.as_u16(), &body))
+}
+
+fn status_error(status: u16, body: &str) -> AiError {
+    let msg = serde_json::from_str::<Value>(body).ok().and_then(|v| v.get("error")?.as_str().map(String::from)).unwrap_or_else(|| body.to_string());
+    if status == 404 {
         AiError::new(ErrorCode::ModelUnavailable, "The local AI model isn't installed.").with_detail(msg)
     } else {
         AiError::new(ErrorCode::Unavailable, "The local AI could not answer.").with_detail(msg)
-    })
+    }
 }
 
 /// Turns Ollama's raw pull error text into something the UI can explain in plain words. The raw text is kept as

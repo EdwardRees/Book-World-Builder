@@ -955,3 +955,54 @@ fn live_full_setup_then_embed_and_chat() {
     assert!(text.to_lowercase().contains("vessen"), "{text}");
     assert!(!done.truncated);
 }
+
+// ------------------------------------------------------ model facts and think
+
+fn show_server(reply: Value) -> Mock {
+    Mock::start(move |path, _| match path {
+        "/api/show" => Reply::Json(200, reply.clone()),
+        _ => Reply::Json(404, json!({})),
+    })
+}
+
+#[test]
+fn show_reads_the_chat_capability_and_the_context_length() {
+    let m = show_server(json!({ "capabilities": ["completion", "tools"], "model_info": { "llama.context_length": 131072 } }));
+    let facts = block_on(OllamaClient::new(&m.endpoint()).show("m")).unwrap();
+    assert_eq!(facts, ModelFacts { can_chat: true, context_length: Some(131072) });
+    assert_eq!(m.requests_to("/api/show"), vec![json!({ "model": "m" })]);
+
+    let e = show_server(json!({ "capabilities": ["embedding"], "model_info": { "bert.context_length": 2048 } }));
+    let facts = block_on(OllamaClient::new(&e.endpoint()).show("m")).unwrap();
+    assert!(!facts.can_chat);
+}
+
+#[test]
+fn a_model_that_reports_no_context_length_gives_none() {
+    let m = show_server(json!({ "capabilities": ["completion"], "model_info": {} }));
+    let facts = block_on(OllamaClient::new(&m.endpoint()).show("m")).unwrap();
+    assert_eq!(facts.context_length, None);
+}
+
+#[test]
+fn showing_a_model_that_is_not_installed_is_model_unavailable() {
+    let m = Mock::start(|_, _| Reply::Json(404, json!({ "error": "model 'x' not found" })));
+    let e = block_on(OllamaClient::new(&m.endpoint()).show("x")).unwrap_err();
+    assert_eq!(e.code, ErrorCode::ModelUnavailable);
+}
+
+#[test]
+fn a_model_that_rejects_think_still_answers() {
+    let m = Mock::start(|path, body| match path {
+        "/api/chat" if body.get("think").is_some() => Reply::Json(400, json!({ "error": "\"m\" does not support thinking" })),
+        "/api/chat" => Reply::Stream(hello_parts()),
+        _ => Reply::Json(404, json!({})),
+    });
+    let mut got = Vec::new();
+    block_on(OllamaClient::new(&m.endpoint()).chat("m", &[msg("user", "hi")], &ChatParams { temperature: None, num_predict: 10, num_ctx: 100 }, &mut |e| got.push(e))).unwrap();
+    assert!(got.contains(&ChatEvent::Text("Mara ".into())));
+    let reqs = m.requests_to("/api/chat");
+    assert_eq!(reqs.len(), 2);
+    assert!(reqs[0].get("think").is_some());
+    assert!(reqs[1].get("think").is_none());
+}
