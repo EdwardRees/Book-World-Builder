@@ -63,10 +63,36 @@ pub static CHAT_TIERS: [ChatSpec; 3] = [
     ChatSpec { tag: "qwen3:14b", size_bytes: 9_276_198_077, license: "Apache-2.0", min_ram_bytes: 30 * GIB, num_ctx: 16384 },
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Largest context window offered for a custom chat model, and the one used until its own limit is known.
+pub const CUSTOM_MAX_CTX: u32 = 16384;
+pub const CUSTOM_DEFAULT_CTX: u32 = 8192;
+
+/// The chat model in use. Owned, because a custom model's tag is not in the static table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatPlan {
+    pub tag: String,
+    pub num_ctx: u32,
+    /// Download size; `None` means a custom model, which is never downloaded by the app.
+    pub size_bytes: Option<u64>,
+}
+
+impl ChatPlan {
+    /// Same formula as `ChatSpec::max_input_chars`.
+    pub fn max_input_chars(&self) -> usize {
+        (self.num_ctx.saturating_sub(MAX_OUTPUT_TOKENS)) as usize * CHARS_PER_TOKEN
+    }
+}
+
+impl From<&ChatSpec> for ChatPlan {
+    fn from(spec: &ChatSpec) -> Self {
+        ChatPlan { tag: spec.tag.to_string(), num_ctx: spec.num_ctx, size_bytes: Some(spec.size_bytes) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub embed: &'static EmbedSpec,
-    pub chat: &'static ChatSpec,
+    pub chat: ChatPlan,
 }
 
 /// The best model that fits, or `None` when the machine has too little memory for even the smallest (the dead-end
@@ -76,7 +102,7 @@ pub fn choose(total_ram_bytes: u64) -> Option<Plan> {
         .iter()
         .rev()
         .find(|c| total_ram_bytes >= c.min_ram_bytes)
-        .map(|chat| Plan { embed: &EMBED, chat })
+        .map(|chat| Plan { embed: &EMBED, chat: chat.into() })
 }
 
 /// Finds a table entry again from a stored tag (the persisted plan). Unknown tags (a table that changed in an update)
@@ -85,7 +111,7 @@ pub fn plan_for_tags(embed: &str, chat: &str) -> Option<Plan> {
     if embed != EMBED.tag {
         return None;
     }
-    CHAT_TIERS.iter().find(|c| c.tag == chat).map(|chat| Plan { embed: &EMBED, chat })
+    CHAT_TIERS.iter().find(|c| c.tag == chat).map(|chat| Plan { embed: &EMBED, chat: chat.into() })
 }
 
 pub fn min_ram_bytes() -> u64 {
@@ -149,8 +175,8 @@ mod tests {
     #[test]
     fn a_stored_plan_round_trips_and_a_stale_one_is_dropped() {
         let p = choose(16 * GIB).unwrap();
-        assert_eq!(plan_for_tags(p.embed.tag, p.chat.tag), Some(p));
+        assert_eq!(plan_for_tags(p.embed.tag, &p.chat.tag), Some(p.clone()));
         assert_eq!(plan_for_tags(p.embed.tag, "qwen3:7b-removed"), None);
-        assert_eq!(plan_for_tags("other-embed", p.chat.tag), None);
+        assert_eq!(plan_for_tags("other-embed", &p.chat.tag), None);
     }
 }

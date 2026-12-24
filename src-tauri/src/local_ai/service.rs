@@ -1,7 +1,7 @@
 //! The service: status, guided setup (pull), and the three calls extensions get (`status`, `embed`, `chat`).
 
 use super::client::{ChatEvent, ChatMessage, ChatParams, Endpoint, InstalledModel, OllamaClient, Probe, PullLine};
-use super::config::{self, Config};
+use super::config;
 use super::models::{self, Plan, DEFAULT_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS};
 use super::{AiError, ErrorCode};
 use serde::Serialize;
@@ -181,6 +181,11 @@ impl LocalAi {
     /// The models in use: the stored choice if it is still in the table, else the best fit for this machine's RAM.
     pub fn plan(&self) -> Option<Plan> {
         let cfg = config::load(&self.dir);
+        if cfg.chat_custom
+            && let (Some(tag), Some(num_ctx)) = (&cfg.chat, cfg.chat_num_ctx)
+        {
+            return Some(Plan { embed: &models::EMBED, chat: models::ChatPlan { tag: tag.clone(), num_ctx, size_bytes: None } });
+        }
         if let (Some(e), Some(c)) = (&cfg.embed, &cfg.chat)
             && let Some(p) = models::plan_for_tags(e, c)
         {
@@ -259,13 +264,18 @@ impl LocalAi {
             }
         }
         // Remember the choice now, so a later start on a bigger or smaller machine keeps the models the user has.
-        let _ = config::save(&self.dir, &Config { embed: Some(plan.embed.tag.into()), chat: Some(plan.chat.tag.into()) });
+        let mut cfg = config::load(&self.dir);
+        cfg.embed = Some(plan.embed.tag.into());
+        if plan.chat.size_bytes.is_some() {
+            cfg.chat = Some(plan.chat.tag.clone());
+        }
+        let _ = config::save(&self.dir, &cfg);
 
         let mut done_bytes = 0u64;
         for need in &missing {
             let tag = match need.role {
                 Role::Embedding => plan.embed.tag,
-                Role::Chat => plan.chat.tag,
+                Role::Chat => &plan.chat.tag,
             };
             let role = need.role;
             let mut layers: HashMap<String, (u64, u64)> = HashMap::new();
@@ -390,7 +400,7 @@ impl LocalAi {
                 done = Some(ChatDone { prompt_tokens, output_tokens, truncated: prompt_tokens + 16 >= plan.chat.num_ctx as u64 });
             }
         };
-        self.client()?.chat(plan.chat.tag, &messages, &params, &mut sink).await.map_err(unavailable_if_missing)?;
+        self.client()?.chat(&plan.chat.tag, &messages, &params, &mut sink).await.map_err(unavailable_if_missing)?;
         done.ok_or_else(|| AiError::new(ErrorCode::OllamaStopped, "The local AI stopped before it finished."))
     }
 }
@@ -414,8 +424,10 @@ fn missing_models(plan: &Plan, installed: &[InstalledModel]) -> Vec<ModelNeed> {
     if !has(plan.embed.tag) {
         out.push(ModelNeed { role: Role::Embedding, size_bytes: plan.embed.size_bytes });
     }
-    if !has(plan.chat.tag) {
-        out.push(ModelNeed { role: Role::Chat, size_bytes: plan.chat.size_bytes });
+    if let Some(size_bytes) = plan.chat.size_bytes
+        && !has(&plan.chat.tag)
+    {
+        out.push(ModelNeed { role: Role::Chat, size_bytes });
     }
     out
 }

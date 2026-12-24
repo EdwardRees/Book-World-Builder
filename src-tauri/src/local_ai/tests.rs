@@ -820,16 +820,38 @@ fn chat_timeout_and_unreachable_server_report_a_stopped_ollama() {
 fn the_stored_plan_wins_over_the_machine_so_models_do_not_flip_flop() {
     let m = server_with(&[(EMBED, "e"), (CHAT_4B, "c")]);
     let t = Tmp::new();
-    super::config::save(&t.0, &super::config::Config { embed: Some(EMBED.into()), chat: Some(CHAT_4B.into()) }).unwrap();
+    super::config::save(&t.0, &super::config::Config { embed: Some(EMBED.into()), chat: Some(CHAT_4B.into()), ..Default::default() }).unwrap();
     let ai = LocalAi::new(t.0.clone(), Ok(m.endpoint()), Box::new(Fake::new(64))); // a big machine now, but 4b is what was set up
     assert_eq!(ai.plan().unwrap().chat.tag, CHAT_4B);
     assert!(matches!(block_on(ai.status()), AiStatus::Ready { .. }));
     // a stored tag that is no longer in the table is ignored
-    super::config::save(&t.0, &super::config::Config { embed: Some(EMBED.into()), chat: Some("qwen3:gone".into()) }).unwrap();
+    super::config::save(&t.0, &super::config::Config { embed: Some(EMBED.into()), chat: Some("qwen3:gone".into()), ..Default::default() }).unwrap();
     assert_eq!(ai.plan().unwrap().chat.tag, "qwen3:14b");
     // a corrupt file is the same as none
     std::fs::write(t.0.join("local_ai.json"), "{not json").unwrap();
     assert_eq!(ai.plan().unwrap().chat.tag, "qwen3:14b");
+}
+
+#[test]
+fn a_stored_custom_chat_model_is_the_plan_whatever_the_ram() {
+    let m = server_with(&[]);
+    let t = Tmp::new();
+    super::config::save(&t.0, &super::config::Config { chat: Some("llama3.1:8b".into()), chat_custom: true, chat_num_ctx: Some(8192), ..Default::default() }).unwrap();
+    let ai = LocalAi::new(t.0.clone(), Ok(m.endpoint()), Box::new(Fake::new(4)));
+    let p = ai.plan().unwrap();
+    assert_eq!(p.chat.tag, "llama3.1:8b");
+    assert_eq!(p.chat.size_bytes, None);
+    assert_eq!(p.chat.num_ctx, 8192);
+    assert_eq!(p.embed.tag, "nomic-embed-text:v1.5");
+}
+
+#[test]
+fn a_custom_flag_without_a_window_is_ignored() {
+    let m = server_with(&[]);
+    let t = Tmp::new();
+    super::config::save(&t.0, &super::config::Config { chat: Some("llama3.1:8b".into()), chat_custom: true, chat_num_ctx: None, ..Default::default() }).unwrap();
+    let ai = LocalAi::new(t.0.clone(), Ok(m.endpoint()), Box::new(Fake::new(16)));
+    assert_eq!(ai.plan().unwrap().chat.tag, "qwen3:8b");
 }
 
 // ------------------------------------------------------- live (opt-in)

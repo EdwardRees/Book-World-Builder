@@ -10,6 +10,15 @@ pub struct Config {
     pub embed: Option<String>,
     #[serde(default)]
     pub chat: Option<String>,
+    /// True when `chat` is a model the user picked from those installed, not one from the curated table.
+    #[serde(default)]
+    pub chat_custom: bool,
+    /// The context window (tokens) used for a custom chat model.
+    #[serde(default)]
+    pub chat_num_ctx: Option<u32>,
+    /// The custom model that went missing, remembered so the UI can say why the plan fell back.
+    #[serde(default)]
+    pub fell_back_from: Option<String>,
 }
 
 pub fn path(dir: &Path) -> PathBuf {
