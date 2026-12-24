@@ -288,7 +288,7 @@ impl OllamaClient {
         }
         // `think: false` keeps hybrid-reasoning models from streaming their reasoning into the answer.
         let mut body = json!({ "model": model, "messages": messages, "stream": true, "think": false, "options": options });
-        let known = self.no_think.lock().unwrap().contains(model);
+        let known = self.no_think.lock().unwrap_or_else(|e| e.into_inner()).contains(model);
         if known {
             body.as_object_mut().expect("the chat body is an object").remove("think");
         }
@@ -302,7 +302,7 @@ impl OllamaClient {
             body.as_object_mut().expect("the chat body is an object").remove("think");
             resp = self.post_chat(&body).await?;
             if resp.status().is_success() {
-                self.no_think.lock().unwrap().insert(model.to_string());
+                self.no_think.lock().unwrap_or_else(|e| e.into_inner()).insert(model.to_string());
             }
         }
         let mut resp = check_status(resp).await?;

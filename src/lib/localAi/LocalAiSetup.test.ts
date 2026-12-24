@@ -190,6 +190,20 @@ describe('Advanced chat model picker on a computer under the memory floor', () =
     expect(document.querySelector('[data-testid="ready"]')).not.toBeNull();
   });
 
+  it('says no chat model is chosen now, not that the recommended one is back, when a removed model leaves none', async () => {
+    await show(fakeApi([LOW], { chatChoices: vi.fn(async () => ({ ...NONE_RECOMMENDED, fell_back_from: 'llama3.2:3b' })) }));
+    const n = document.querySelector('[data-testid="fell-back"]')!.textContent!;
+    expect(n).toContain('llama3.2:3b');
+    expect(n).toMatch(/no longer installed/);
+    expect(n).toMatch(/No chat model is chosen now/);
+    expect(n).not.toMatch(/recommended/);
+  });
+
+  it('tells the user to reopen the page if Ollama is started later', async () => {
+    await show(fakeApi([LOW]));
+    expect(document.querySelector('[data-testid="unavailable"]')!.textContent).toMatch(/start Ollama after opening this page, reopen it/);
+  });
+
   it('stays hidden, with no error banner, when the list cannot be read', async () => {
     await show(fakeApi([LOW], { chatChoices: vi.fn(async () => { throw { code: 'ollama_stopped', message: 'Ollama is not running.' }; }) }));
     expect(disclosure()).toBeUndefined();

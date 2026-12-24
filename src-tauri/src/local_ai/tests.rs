@@ -1029,6 +1029,26 @@ fn a_model_that_rejected_think_is_not_asked_with_it_again() {
     assert_eq!(reqs[3]["model"], "other");
 }
 
+#[test]
+fn an_unrelated_400_or_a_failed_retry_does_not_mark_a_model_as_rejecting_think() {
+    let m = Mock::start(|path, body| match (path, body["model"].as_str()) {
+        ("/api/chat", Some("odd")) => Reply::Json(400, json!({ "error": "bad request" })),
+        ("/api/chat", Some("broken")) if body.get("think").is_some() => Reply::Json(400, json!({ "error": "no thinking" })),
+        ("/api/chat", Some("broken")) => Reply::Json(500, json!({ "error": "boom" })),
+        _ => Reply::Json(404, json!({})),
+    });
+    let c = OllamaClient::new(&m.endpoint());
+    let p = ChatParams { temperature: None, num_predict: 10, num_ctx: 100 };
+    for model in ["odd", "broken"] {
+        assert!(block_on(c.chat(model, &[msg("user", "hi")], &p, &mut |_| {})).is_err());
+        assert!(block_on(c.chat(model, &[msg("user", "hi")], &p, &mut |_| {})).is_err());
+    }
+    let reqs = m.requests_to("/api/chat");
+    let first_of = |model: &str| reqs.iter().filter(|r| r["model"] == model).map(|r| r.get("think").cloned()).collect::<Vec<_>>();
+    assert_eq!(first_of("odd"), vec![Some(json!(false)), Some(json!(false))]);
+    assert_eq!(first_of("broken"), vec![Some(json!(false)), None, Some(json!(false)), None]);
+}
+
 // ------------------------------------------------------ choosing the chat model
 
 type Shown = &'static [(&'static str, &'static [&'static str], u64)];

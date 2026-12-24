@@ -159,7 +159,7 @@
           <p>This computer has about {status.ram_gb} GB of memory, and local AI needs at least {status.needed_gb} GB.
             Extensions that need it stay installed but switched off. Everything else in InkAlly works as usual.</p>
           <p>If Ollama is running and you already have a chat model installed, you can choose it below. InkAlly may then
-            still download the small reading model (about 274 MB). Larger models can be slow on this computer.</p>
+            still download the small reading model (about 274 MB). Larger models can be slow on this computer. If you start Ollama after opening this page, reopen it.</p>
         {:else if status.reason === 'remote_endpoint'}
           <p>Ollama is set up to run on another computer. InkAlly only uses AI on this computer, so your writing never
             leaves it, and local AI is switched off.</p>
@@ -216,7 +216,8 @@
     {/if}
 
     {#if canChoose && choices && choices.fell_back_from}
-      <p class="muted" data-testid="fell-back">The model you chose, {choices.fell_back_from}, is no longer installed, so InkAlly went back to the recommended one.</p>
+      <p class="muted" data-testid="fell-back">The model you chose, {choices.fell_back_from}, is no longer installed.
+        {#if lowMemory}No chat model is chosen now. You can choose another one you have installed below.{:else}InkAlly went back to the recommended one.{/if}</p>
     {/if}
 
     {#if canChoose && choices && !pulling}
