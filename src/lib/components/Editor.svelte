@@ -433,13 +433,18 @@
   .sep { width: 1px; height: 1.2rem; background: var(--divider); margin: 0 0.35rem; }
   .hint { margin-left: auto; font-size: 0.75rem; color: var(--muted); }
   .editor { flex: 1; overflow: auto; padding: 2rem 2.5rem; }
-  .editor :global(.prose) { max-width: 42rem; margin: 0 auto; outline: none; font-family: var(--font-prose); font-size: calc(var(--font-size-base) * 1.1); line-height: var(--line-height); min-height: 60vh; }
+  .editor :global(.prose) { max-width: 42rem; margin: 0 auto; outline: none; font-family: var(--font-prose); font-size: calc(var(--font-size-base) * 1.1); 
+  /* line-height: var(--line-height); */
+  min-height: 60vh; }
+
   .editor :global(.prose p) { margin: 0 0 0.9em; }
   /* Body paragraphs take the book's paragraph default when it sets a field (variables from paraDefaultsVars);
      fallbacks are the look above. A paragraph's own format is an inline style, so it wins. */
   .editor :global(.prose > p) {
     margin: var(--para-space-before, 0) var(--para-indent-right, 0) var(--para-space-after, 0.9em) var(--para-indent-left, 0);
-    text-indent: var(--para-indent-first, 0); line-height: var(--para-line-height, inherit); text-align: var(--para-align, start);
+    text-indent: var(--para-indent-first, 0); 
+    line-height: var(--para-line-height, inherit); 
+    text-align: var(--para-align, start);
   }
   .editor :global(.scene-break) { text-align: center; margin: 1.5em 0; color: var(--muted); letter-spacing: 0.4em; }
   .editor :global(.scene-break-img) { max-height: 2.5em; max-width: 60%; vertical-align: middle; }
