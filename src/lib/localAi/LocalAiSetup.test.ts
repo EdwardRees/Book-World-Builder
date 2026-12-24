@@ -177,6 +177,8 @@ describe('Advanced chat model picker', () => {
     await show(api);
     disclosure()!.open = true;
     radios()[1].click(); await settle();
+    expect(api.setChatModel).not.toHaveBeenCalled(); // selecting only selects
+    button(/^Use this model$/)!.click(); await settle();
     expect(api.setChatModel).toHaveBeenCalledTimes(1);
     expect(api.setChatModel).toHaveBeenCalledWith('llama3.1:8b');
     expect(api.status).toHaveBeenCalledTimes(2);
@@ -231,6 +233,7 @@ describe('Advanced chat model picker', () => {
     await show(api);
     disclosure()!.open = true;
     radios()[1].click(); await settle();
+    button(/^Use this model$/)!.click(); await settle();
     expect(document.querySelector('[role="alert"]')!.textContent).toContain('That model is not installed.');
     expect(radios().map((r) => r.checked)).toEqual([true, false]);
   });
@@ -244,9 +247,78 @@ describe('Advanced chat model picker', () => {
     expect(document.querySelector('[role="alert"]')!.textContent).toContain('Download failed earlier.');
     disclosure()!.open = true;
     radios()[1].click(); await settle();
+    button(/^Use this model$/)!.click(); await settle();
     const alert = document.querySelector('[role="alert"]')!.textContent!;
     expect(alert).toContain('That model is not installed.');
     expect(alert).not.toContain('Download failed earlier.');
     expect(radios().map((r) => r.checked)).toEqual([true, false]);
+  });
+
+  it('commits only when the button is pressed, and the button is off while the selection is the model in use', async () => {
+    const api = fakeApi([READY, READY]);
+    await show(api);
+    disclosure()!.open = true;
+    expect(button(/^Use this model$/)!.disabled).toBe(true);
+    radios()[1].click(); await settle();
+    expect(api.setChatModel).not.toHaveBeenCalled();
+    expect(radios()[1].disabled).toBe(false);
+    expect(button(/^Use this model$/)!.disabled).toBe(false);
+    radios()[0].click(); await settle();
+    expect(button(/^Use this model$/)!.disabled).toBe(true);
+  });
+
+  it('ignores a second commit while one is running, keeps the radios enabled, and returns focus to the pressed button', async () => {
+    let done!: () => void;
+    const after: ChatChoices = { ...CHOICES, selected: 'llama3.1:8b', custom: true };
+    const api = fakeApi([READY, READY], {
+      chatChoices: vi.fn().mockResolvedValueOnce(CHOICES).mockResolvedValue(after),
+      setChatModel: vi.fn(() => new Promise<void>((r) => { done = r; }))
+    });
+    await show(api);
+    disclosure()!.open = true;
+    radios()[1].click(); await settle();
+    const b = button(/^Use this model$/)!;
+    b.click(); await settle();
+    expect(radios().every((r) => !r.disabled)).toBe(true);
+    b.click(); button(/Use the recommended model/)!.click(); await settle();
+    expect(api.setChatModel).toHaveBeenCalledTimes(1);
+    done(); await settle();
+    expect(button(/^Use this model$/)!.disabled).toBe(true);
+    expect(document.activeElement).toBe(radios().find((r) => r.checked));
+  });
+
+  it('shows which model is in use and why', async () => {
+    await show(fakeApi([READY]));
+    expect(document.querySelector('[data-testid="in-use"]')!.textContent).toBe('In use: qwen3:8b (recommended for this computer)');
+    unmount(app!); app = undefined; document.body.innerHTML = '';
+    await show(fakeApi([READY], { chatChoices: vi.fn(async () => ({ ...CHOICES, selected: 'llama3.1:8b', custom: true })) }));
+    expect(document.querySelector('[data-testid="in-use"]')!.textContent).toBe('In use: llama3.1:8b (your choice)');
+  });
+
+  it('chooses "none" (the recommendation) when the recommended radio is selected while a custom model is in use', async () => {
+    const api = fakeApi([READY, READY], { chatChoices: vi.fn(async () => ({ ...CHOICES, selected: 'llama3.1:8b', custom: true })) });
+    await show(api);
+    disclosure()!.open = true;
+    radios()[0].click(); await settle(); // qwen3:8b is the recommended one
+    button(/^Use this model$/)!.click(); await settle();
+    expect(api.setChatModel).toHaveBeenCalledWith(null);
+  });
+
+  it('shows the fall-back notice outside the closed disclosure', async () => {
+    await show(fakeApi([READY], { chatChoices: vi.fn(async () => ({ ...CHOICES, fell_back_from: 'llama3.2:3b' })) }));
+    const note = document.querySelector('[data-testid="fell-back"]')!;
+    expect(note.textContent).toContain('llama3.2:3b');
+    expect(disclosure()!.contains(note)).toBe(false);
+  });
+
+  it('keeps the Download label after a failed model change at the download step', async () => {
+    const api = fakeApi([DOWNLOAD, DOWNLOAD], { setChatModel: vi.fn(async () => { throw { code: 'internal', message: 'That model is not installed.' }; }) });
+    await show(api);
+    disclosure()!.open = true;
+    radios()[1].click(); await settle();
+    button(/^Use this model$/)!.click(); await settle();
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(button(/^Download$/)).toBeDefined();
+    expect(button(/Resume download/)).toBeUndefined();
   });
 });

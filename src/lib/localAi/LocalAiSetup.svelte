@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { localAiApi } from './api';
   import { chatModelLabel, diskNote, formatBytes, percent, pollInterval, progressLine, toErrorInfo } from './view';
   import type { AiErrorInfo, AiStatus, ChatChoices, LocalAiApi, PullEvent } from './types';
@@ -19,13 +19,16 @@
   let choices = $state<ChatChoices | null>(null);
   let choosing = $state(false);
   let picker = $state<HTMLFieldSetElement>();
+  /** The radio the user has selected but not yet confirmed; null means the model in use. */
+  let pick = $state<string | null>(null);
+  const picked = $derived(pick ?? choices?.selected ?? '');
   const canChoose = $derived(status?.state === 'ready' || (status?.state === 'needs_setup' && status.step === 'download_models'));
   /** The installed models, plus the selected one if the list left it out, so the current choice is always visible. */
   const options = $derived(
     choices
       ? choices.models.some((m) => m.tag === choices!.selected)
-        ? choices.models.map((m) => ({ tag: m.tag, label: chatModelLabel(m) }))
-        : [{ tag: choices.selected, label: choices.selected }, ...choices.models.map((m) => ({ tag: m.tag, label: chatModelLabel(m) }))]
+        ? choices.models.map((m) => ({ tag: m.tag, label: chatModelLabel(m), recommended: m.recommended }))
+        : [{ tag: choices.selected, label: choices.selected, recommended: false }, ...choices.models.map((m) => ({ tag: m.tag, label: chatModelLabel(m), recommended: m.recommended }))]
       : []
   );
   let startTried = false;
@@ -58,12 +61,15 @@
     }
   }
 
-  /** Radios keep whatever the user clicked; put them back on the model that is actually in use. */
-  function syncRadios() {
-    for (const r of picker?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? []) r.checked = r.value === choices?.selected;
+  /** After a change the pressed button may be disabled (and so has lost focus); put focus somewhere sensible. */
+  async function refocus(el: HTMLElement | undefined) {
+    await tick();
+    if (el && !(el as HTMLButtonElement).disabled && el.isConnected) el.focus();
+    else picker?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
   }
 
-  async function choose(tag: string | null) {
+  async function choose(tag: string | null, from?: HTMLElement) {
+    if (choosing) return;
     choosing = true;
     chooseError = null;
     pullError = null;
@@ -74,8 +80,9 @@
     }
     // Status first, then the list: the backend may have fallen back to the recommended model.
     if (alive) await refresh();
+    pick = null;
     choosing = false;
-    syncRadios();
+    if (alive) await refocus(from);
   }
 
   onMount(() => void refresh());
@@ -94,6 +101,7 @@
 
   async function download() {
     pullError = null;
+    chooseError = null;
     paused = false;
     pulling = true;
     progress = null;
@@ -194,31 +202,34 @@
               {formatBytes(status.total_bytes)}. {note.text}</p>
             {#if paused}<p class="muted">Paused. It carries on from where it stopped.</p>{/if}
             <div class="row">
-              <button class="primary" type="button" onclick={download} disabled={!note.enough}>{paused || error ? 'Resume download' : 'Download'}</button>
+              <button class="primary" type="button" onclick={download} disabled={!note.enough}>{paused || pullError ? 'Resume download' : 'Download'}</button>
             </div>
           {/if}
         </section>
       {/if}
     {/if}
 
+    {#if canChoose && choices && choices.fell_back_from}
+      <p class="muted" data-testid="fell-back">The model you chose, {choices.fell_back_from}, is no longer installed, so InkAlly went back to the recommended one.</p>
+    {/if}
+
     {#if canChoose && choices && !pulling}
       <details class="advanced" data-testid="advanced">
         <summary>Advanced: choose the chat model</summary>
-        {#if choices.fell_back_from}
-          <p class="muted">The model you chose, {choices.fell_back_from}, is no longer installed, so InkAlly went back to the recommended one.</p>
-        {/if}
         <p class="muted">Extensions that answer questions will use this model. Larger models need more memory and can be slow.</p>
-        <fieldset bind:this={picker} disabled={choosing}>
+        <p data-testid="in-use">In use: {choices.selected} ({choices.custom ? 'your choice' : 'recommended for this computer'})</p>
+        <fieldset bind:this={picker}>
           <legend class="sr">Chat model</legend>
           {#each options as o (o.tag)}
             <label class="opt">
-              <input type="radio" name="chat-model" value={o.tag} checked={o.tag === choices.selected} onchange={() => void choose(o.tag)} />
+              <input type="radio" name="chat-model" value={o.tag} checked={o.tag === picked} onchange={() => (pick = o.tag)} />
               <span>{o.label}</span>
             </label>
           {/each}
         </fieldset>
         <div class="row">
-          <button type="button" onclick={() => void choose(null)} disabled={!choices.custom || choosing}>Use the recommended model</button>
+          <button type="button" onclick={(e) => void choose(options.find((o) => o.tag === picked)?.recommended ? null : picked, e.currentTarget)} disabled={choosing || picked === choices.selected}>Use this model</button>
+          <button type="button" onclick={(e) => void choose(null, e.currentTarget)} disabled={!choices.custom || choosing}>Use the recommended model</button>
         </div>
       </details>
     {/if}
