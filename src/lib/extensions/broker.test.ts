@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Broker } from './broker';
-import { METHODS, type Host, type ReadAdapter } from './methods';
+import { aiStatusForExtension, METHODS, type Host, type ReadAdapter } from './methods';
 import { LIMITS, type Grant, type Outgoing } from './protocol';
 
 const para = (t: string) => ({ type: 'paragraph', content: [{ type: 'text', text: t }] });
@@ -76,6 +76,29 @@ function setup(g: () => Grant[] = () => ALL, over: { data?: ReadAdapter; host?: 
   return { b, call, out, abuse, data: data as any, host: h };
 }
 const err = (r: any) => (r.ok ? null : r.error.code);
+
+describe('what ai.status tells an extension', () => {
+  it('names the missing step but never sizes, memory, disk, versions or links', async () => {
+    const download = { state: 'needs_setup', step: 'download_models', models: [{ role: 'chat', size_bytes: 5225387677 }], total_bytes: 5499689707, free_disk_bytes: 123 };
+    expect(aiStatusForExtension(download)).toEqual({ state: 'needs_setup', step: 'download_models' });
+    expect(aiStatusForExtension({ state: 'needs_setup', step: 'update_ollama', found: '0.1.0', download_url: 'https://x' })).toEqual({ state: 'needs_setup', step: 'update_ollama' });
+    expect(aiStatusForExtension({ state: 'unavailable', reason: 'too_little_memory', ram_gb: 6.1, needed_gb: 7 })).toEqual({ state: 'unavailable', reason: 'too_little_memory' });
+    expect(aiStatusForExtension({ state: 'ready', embedding_id: 'abc', chat: 'qwen3:14b' })).toEqual({ state: 'ready', embedding_id: 'abc' });
+  });
+
+  it('turns anything unrecognised into a plain "unavailable"', () => {
+    for (const bad of [null, undefined, 'x', 7, {}, { state: 'weird' }, { state: 'unavailable', reason: 'Has Spaces And Caps' }])
+      expect(aiStatusForExtension(bad)).toEqual({ state: 'unavailable', reason: 'unknown' });
+  });
+
+  it('is what the broker returns for ai.status', async () => {
+    const { call, host } = setup(() => ALL);
+    (host.ai.status as any).mockResolvedValueOnce({ state: 'needs_setup', step: 'download_models', total_bytes: 9, models: [{ size_bytes: 9 }] });
+    const r: any = await call('ai.status');
+    expect(r.ok).toBe(true);
+    expect(r.result).toEqual({ state: 'needs_setup', step: 'download_models' });
+  });
+});
 
 describe('who may call what', () => {
   it('refuses methods that need a permission the extension was not given', async () => {

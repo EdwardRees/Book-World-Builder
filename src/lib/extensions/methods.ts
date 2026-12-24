@@ -22,6 +22,20 @@ export type ReadAdapter = Pick<
   | 'listEntryFamilyLinks' | 'listEntrySiblingLinks' | 'listEntryPartnerships'
 >;
 
+/**
+ * What an extension may learn about local AI: whether it is ready (with the opaque index id), or which step is missing.
+ * The app's own setup screen gets more (download sizes, memory, disk space, the Ollama version and download link);
+ * sizes and memory would reveal which model tier this computer was given, so they never reach an extension.
+ */
+export function aiStatusForExtension(raw: unknown): Record<string, unknown> {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const tag = (v: unknown) => (typeof v === 'string' && /^[a-z_]{1,40}$/.test(v) ? v : undefined);
+  const state = tag(o.state);
+  if (state === 'ready') return { state, embedding_id: typeof o.embedding_id === 'string' ? o.embedding_id.slice(0, 200) : '' };
+  if (state === 'needs_setup') return { state, step: tag(o.step) ?? 'unknown' };
+  return { state: 'unavailable', reason: (state === 'unavailable' ? tag(o.reason) : undefined) ?? 'unknown' };
+}
+
 /** What the host provides that is not book data: Tauri-backed services and navigation. Fixed command names live in the host. */
 export interface Host {
   storage: {
@@ -287,7 +301,7 @@ export const METHODS: Record<string, Method> = {
   'storage.usage': uses('storage', async (ctx) => ({ bytes: await ctx.host.storage.usage(ctx.extId) })),
 
   // ---- ai
-  'ai.status': uses('ai', (ctx) => ctx.host.ai.status()),
+  'ai.status': uses('ai', async (ctx) => aiStatusForExtension(await ctx.host.ai.status())),
   'ai.embed': uses('ai', async (ctx, p) => {
     const texts = p.texts;
     if (!Array.isArray(texts) || texts.length < 1 || texts.length > 64 || texts.some((t) => typeof t !== 'string')) throw new BrokerError('invalid_params', '"texts" must be 1 to 64 strings.');
