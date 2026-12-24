@@ -66,6 +66,7 @@
   async function choose(tag: string | null) {
     choosing = true;
     chooseError = null;
+    pullError = null;
     try {
       await api.setChatModel(tag);
     } catch (e) {

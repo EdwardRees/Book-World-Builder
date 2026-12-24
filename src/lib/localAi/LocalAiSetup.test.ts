@@ -234,4 +234,19 @@ describe('Advanced chat model picker', () => {
     expect(document.querySelector('[role="alert"]')!.textContent).toContain('That model is not installed.');
     expect(radios().map((r) => r.checked)).toEqual([true, false]);
   });
+  it('shows the change failure, not an older download failure', async () => {
+    const api = fakeApi([DOWNLOAD, DOWNLOAD, DOWNLOAD], {
+      pull: vi.fn(async () => { throw { code: 'offline', message: 'Download failed earlier.' }; }),
+      setChatModel: vi.fn(async () => { throw { code: 'internal', message: 'That model is not installed.' }; })
+    });
+    await show(api);
+    button(/^Download$/)!.click(); await settle();
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('Download failed earlier.');
+    disclosure()!.open = true;
+    radios()[1].click(); await settle();
+    const alert = document.querySelector('[role="alert"]')!.textContent!;
+    expect(alert).toContain('That model is not installed.');
+    expect(alert).not.toContain('Download failed earlier.');
+    expect(radios().map((r) => r.checked)).toEqual([true, false]);
+  });
 });
