@@ -239,7 +239,7 @@ impl LocalAi {
                 };
                 // A custom chat model that has been removed from Ollama: go back to the recommendation and remember why.
                 let cfg = config::load(&self.dir);
-                if cfg.chat_custom && plan.chat.size_bytes.is_none() && !installed.iter().any(|m| m.name == plan.chat.tag) {
+                if cfg.chat_custom && cfg.chat.as_deref() == Some(plan.chat.tag.as_str()) && plan.chat.size_bytes.is_none() && !installed.iter().any(|m| m.name == plan.chat.tag) {
                     let next = config::Config { chat: None, chat_custom: false, chat_num_ctx: None, fell_back_from: Some(plan.chat.tag.clone()), ..cfg };
                     let _ = config::save(&self.dir, &next);
                     plan = match self.plan() {
@@ -269,7 +269,7 @@ impl LocalAi {
         let mut out = Vec::new();
         for m in installed.iter().filter(|m| m.name != models::EMBED.tag) {
             // A model whose details cannot be read is left out rather than offered.
-            if client.show(&m.name).await.is_ok_and(|f| f.can_chat) {
+            if client.show(&m.name).await.is_ok_and(|f| f.can_chat && models::custom_window(f.context_length) >= models::CUSTOM_MIN_CTX) {
                 out.push(ChatModelInfo { tag: m.name.clone(), size_bytes: m.size, recommended: recommended.as_deref() == Some(m.name.as_str()) });
             }
         }
@@ -288,6 +288,9 @@ impl LocalAi {
     /// model is never changed. Nothing is stored unless the choice is valid.
     pub async fn set_chat_model(&self, tag: Option<String>) -> Result<(), AiError> {
         let mut cfg = config::load(&self.dir);
+        // Choosing the model the table recommends for this machine is the same as having no choice: keep the table's window.
+        let recommended = models::choose(self.machine.total_ram_bytes()).map(|p| p.chat.tag);
+        let tag = tag.filter(|t| recommended.as_deref() != Some(t.as_str()));
         match tag {
             None => {
                 cfg.chat = None;
@@ -305,8 +308,10 @@ impl LocalAi {
                 if !facts.can_chat {
                     return Err(AiError::new(ErrorCode::InvalidParams, "That model can't chat."));
                 }
-                // 0 means the model did not say; use the default window.
-                let ctx = facts.context_length.filter(|&c| c > 0).unwrap_or(models::CUSTOM_DEFAULT_CTX).min(models::CUSTOM_MAX_CTX);
+                let ctx = models::custom_window(facts.context_length);
+                if ctx < models::CUSTOM_MIN_CTX {
+                    return Err(AiError::new(ErrorCode::InvalidParams, "That model can only read a little text at once."));
+                }
                 cfg.chat = Some(tag);
                 cfg.chat_custom = true;
                 cfg.chat_num_ctx = Some(ctx);

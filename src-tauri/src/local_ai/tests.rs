@@ -1015,6 +1015,9 @@ const LIBRARY: Shown = &[
     ("qwen3:8b", &["completion"], 40960),
     ("bge-m3", &["embedding"], 8192),
     (EMBED, &["embedding"], 2048),
+    ("tiny:1", &["completion"], 2048),
+    ("small:1", &["completion"], 4096),
+    ("qwen3:4b-instruct-2507-q4_K_M", &["completion"], 262144),
 ];
 
 /// Up and current; lists `installed` (which a test may change) and answers `/api/show` from `LIBRARY`.
@@ -1185,4 +1188,32 @@ fn a_custom_chat_model_is_never_downloaded_and_pull_keeps_the_choice() {
     assert!(after.chat_custom);
     assert_eq!(after.chat_num_ctx, Some(8192));
     assert_eq!(after.embed.as_deref(), Some(EMBED));
+}
+
+#[test]
+fn choosing_the_recommended_model_is_no_choice_and_keeps_the_table_window() {
+    let m = choosing_server(installed(&[EMBED, "qwen3:4b-instruct-2507-q4_K_M", "llama3.1:8b"]));
+    let (ai, t) = svc(&m, Fake::new(8));
+    block_on(ai.set_chat_model(Some("llama3.1:8b".into()))).unwrap();
+    block_on(ai.set_chat_model(Some("qwen3:4b-instruct-2507-q4_K_M".into()))).unwrap();
+    let c = cfg_of(&t);
+    assert_eq!((c.chat, c.chat_custom, c.chat_num_ctx), (None, false, None));
+    let p = ai.plan().unwrap();
+    assert_eq!((p.chat.tag.as_str(), p.chat.num_ctx), ("qwen3:4b-instruct-2507-q4_K_M", 8192));
+    assert!(p.chat.size_bytes.is_some());
+    assert!(!block_on(ai.chat_choices()).unwrap().custom);
+}
+
+#[test]
+fn a_model_with_too_small_a_window_is_neither_listed_nor_settable() {
+    let m = choosing_server(installed(&[EMBED, "tiny:1", "small:1", "llama3.1:8b"]));
+    let (ai, t) = svc(&m, Fake::new(16));
+    let listed: Vec<_> = block_on(ai.chat_choices()).unwrap().models.into_iter().map(|m| m.tag).collect();
+    assert_eq!(listed, vec!["llama3.1:8b", "small:1"]);
+    let err = block_on(ai.set_chat_model(Some("tiny:1".into()))).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidParams);
+    assert!(err.message.contains("only read a little text"), "{}", err.message);
+    assert_eq!(cfg_of(&t).chat, None);
+    block_on(ai.set_chat_model(Some("small:1".into()))).unwrap();
+    assert_eq!(cfg_of(&t).chat_num_ctx, Some(4096));
 }

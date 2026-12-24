@@ -66,6 +66,14 @@ pub static CHAT_TIERS: [ChatSpec; 3] = [
 /// Largest context window offered for a custom chat model, and the one used until its own limit is known.
 pub const CUSTOM_MAX_CTX: u32 = 16384;
 pub const CUSTOM_DEFAULT_CTX: u32 = 8192;
+/// Smallest window a custom chat model may have; below it the input cap would leave next to no room for the passages.
+pub const CUSTOM_MIN_CTX: u32 = 4096;
+
+/// The window used for a custom model, from what it reports: 0 or nothing means it did not say (the default), and
+/// the result is capped at `CUSTOM_MAX_CTX`.
+pub fn custom_window(reported: Option<u32>) -> u32 {
+    reported.filter(|&c| c > 0).unwrap_or(CUSTOM_DEFAULT_CTX).min(CUSTOM_MAX_CTX)
+}
 
 /// The chat model in use. Owned, because a custom model's tag is not in the static table.
 #[derive(Debug, Clone, PartialEq, Eq)]
