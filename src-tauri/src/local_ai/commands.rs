@@ -5,7 +5,7 @@
 //! once. Progress and text reach the UI through a `Channel`.
 
 use super::client::ChatMessage;
-use super::service::{AiStatus, ChatDone, ChatOptions, EmbedKind, LocalAi, PullEvent};
+use super::service::{AiStatus, ChatChoices, ChatDone, ChatOptions, EmbedKind, LocalAi, PullEvent};
 use super::{AiError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -26,6 +26,8 @@ pub const COMMAND_NAMES: &[&str] = &[
     "ai_embed",
     "ai_chat",
     "ai_cancel_chat",
+    "local_ai_chat_choices",
+    "local_ai_set_chat_model",
 ];
 
 pub struct AiState {
@@ -57,6 +59,17 @@ async fn run_cancellable<T: Send + 'static>(
 #[tauri::command]
 pub async fn local_ai_status(state: State<'_, AiState>) -> Result<AiStatus, AiError> {
     Ok(state.ai.status().await)
+}
+
+#[tauri::command]
+pub async fn local_ai_chat_choices(state: State<'_, AiState>) -> Result<ChatChoices, AiError> {
+    state.ai.chat_choices().await
+}
+
+/// `None` goes back to the model recommended for this computer.
+#[tauri::command]
+pub async fn local_ai_set_chat_model(state: State<'_, AiState>, tag: Option<String>) -> Result<(), AiError> {
+    state.ai.set_chat_model(tag).await
 }
 
 #[tauri::command]

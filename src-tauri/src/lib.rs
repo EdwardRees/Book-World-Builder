@@ -106,6 +106,8 @@ pub fn run() {
             local_ai::commands::ai_embed,
             local_ai::commands::ai_chat,
             local_ai::commands::ai_cancel_chat,
+            local_ai::commands::local_ai_chat_choices,
+            local_ai::commands::local_ai_set_chat_model,
             extensions::commands::ext_list,
             extensions::commands::ext_frame_url,
             extensions::commands::ext_stage_dir,

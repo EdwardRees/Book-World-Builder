@@ -94,6 +94,22 @@ pub enum PullEvent {
     Done,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChatModelInfo {
+    pub tag: String,
+    pub size_bytes: u64,
+    pub recommended: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChatChoices {
+    pub models: Vec<ChatModelInfo>,
+    /// The tag in use; empty when there is no plan.
+    pub selected: String,
+    pub custom: bool,
+    pub fell_back_from: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmbedKind {
     Query,
@@ -178,7 +194,8 @@ impl LocalAi {
         self.client.as_ref().ok_or_else(|| self.endpoint.clone().unwrap_err())
     }
 
-    /// The models in use: the stored choice if it is still in the table, else the best fit for this machine's RAM.
+    /// The models in use: the user's own chat choice if they made one, else the stored choice if it is still in the
+    /// table, else the best fit for this machine's RAM.
     pub fn plan(&self) -> Option<Plan> {
         let cfg = config::load(&self.dir);
         if cfg.chat_custom
@@ -199,10 +216,8 @@ impl LocalAi {
             Ok(c) => c,
             Err(_) => return AiStatus::Unavailable { why: Unavailable::RemoteEndpoint },
         };
-        let Some(plan) = self.plan() else {
-            return AiStatus::Unavailable {
-                why: Unavailable::TooLittleMemory { ram_gb: gb(self.machine.total_ram_bytes()), needed_gb: gb(models::min_ram_bytes()) },
-            };
+        let Some(mut plan) = self.plan() else {
+            return too_little_memory(self.machine.total_ram_bytes());
         };
         match client.probe().await {
             Probe::Down => {
@@ -222,6 +237,16 @@ impl LocalAi {
                     // Ollama answered the version probe a moment ago; if the list fails it is restarting. Treat as not running yet.
                     Err(_) => return AiStatus::NeedsSetup { step: SetupStep::StartOllama { can_auto_start: false } },
                 };
+                // A custom chat model that has been removed from Ollama: go back to the recommendation and remember why.
+                let cfg = config::load(&self.dir);
+                if cfg.chat_custom && plan.chat.size_bytes.is_none() && !installed.iter().any(|m| m.name == plan.chat.tag) {
+                    let next = config::Config { chat: None, chat_custom: false, chat_num_ctx: None, fell_back_from: Some(plan.chat.tag.clone()), ..cfg };
+                    let _ = config::save(&self.dir, &next);
+                    plan = match self.plan() {
+                        Some(p) => p,
+                        None => return too_little_memory(self.machine.total_ram_bytes()),
+                    };
+                }
                 let missing = missing_models(&plan, &installed);
                 if !missing.is_empty() {
                     let total_bytes = missing.iter().map(|m| m.size_bytes).sum();
@@ -233,6 +258,62 @@ impl LocalAi {
                 AiStatus::Ready { embedding_id: embedding_id(plan.embed.tag, digest) }
             }
         }
+    }
+
+    /// The installed models that can chat (other than the embedding model), the one in use, and whether it was chosen by
+    /// the user. The recommendation for this machine, if installed, comes first; the rest are by name.
+    pub async fn chat_choices(&self) -> Result<ChatChoices, AiError> {
+        let client = self.client()?;
+        let installed = client.list_models().await?;
+        let recommended = models::choose(self.machine.total_ram_bytes()).map(|p| p.chat.tag);
+        let mut out = Vec::new();
+        for m in installed.iter().filter(|m| m.name != models::EMBED.tag) {
+            // A model whose details cannot be read is left out rather than offered.
+            if client.show(&m.name).await.is_ok_and(|f| f.can_chat) {
+                out.push(ChatModelInfo { tag: m.name.clone(), size_bytes: m.size, recommended: recommended.as_deref() == Some(m.name.as_str()) });
+            }
+        }
+        out.sort_by(|a, b| b.recommended.cmp(&a.recommended).then_with(|| a.tag.cmp(&b.tag)));
+        let cfg = config::load(&self.dir);
+        let plan = self.plan();
+        Ok(ChatChoices {
+            models: out,
+            selected: plan.as_ref().map(|p| p.chat.tag.clone()).unwrap_or_default(),
+            custom: plan.as_ref().is_some_and(|p| p.chat.size_bytes.is_none()),
+            fell_back_from: cfg.fell_back_from,
+        })
+    }
+
+    /// Chooses the chat model from those installed (`Some`), or goes back to the recommendation (`None`). The embedding
+    /// model is never changed. Nothing is stored unless the choice is valid.
+    pub async fn set_chat_model(&self, tag: Option<String>) -> Result<(), AiError> {
+        let mut cfg = config::load(&self.dir);
+        match tag {
+            None => {
+                cfg.chat = None;
+                cfg.chat_custom = false;
+                cfg.chat_num_ctx = None;
+                cfg.fell_back_from = None;
+            }
+            Some(tag) => {
+                let client = self.client()?;
+                let installed = client.list_models().await?;
+                if tag == models::EMBED.tag || !installed.iter().any(|m| m.name == tag) {
+                    return Err(AiError::new(ErrorCode::ModelUnavailable, "That model isn't installed in Ollama."));
+                }
+                let facts = client.show(&tag).await?;
+                if !facts.can_chat {
+                    return Err(AiError::new(ErrorCode::InvalidParams, "That model can't chat."));
+                }
+                // 0 means the model did not say; use the default window.
+                let ctx = facts.context_length.filter(|&c| c > 0).unwrap_or(models::CUSTOM_DEFAULT_CTX).min(models::CUSTOM_MAX_CTX);
+                cfg.chat = Some(tag);
+                cfg.chat_custom = true;
+                cfg.chat_num_ctx = Some(ctx);
+                cfg.fell_back_from = None;
+            }
+        }
+        config::save(&self.dir, &cfg).map_err(|e| AiError::new(ErrorCode::Internal, format!("Couldn't save the choice: {e}")))
     }
 
     /// Tries to start Ollama; the caller then polls `status`. Returns whether a start was attempted.
@@ -403,6 +484,10 @@ impl LocalAi {
         self.client()?.chat(&plan.chat.tag, &messages, &params, &mut sink).await.map_err(unavailable_if_missing)?;
         done.ok_or_else(|| AiError::new(ErrorCode::OllamaStopped, "The local AI stopped before it finished."))
     }
+}
+
+fn too_little_memory(ram: u64) -> AiStatus {
+    AiStatus::Unavailable { why: Unavailable::TooLittleMemory { ram_gb: gb(ram), needed_gb: gb(models::min_ram_bytes()) } }
 }
 
 fn not_available() -> AiError {

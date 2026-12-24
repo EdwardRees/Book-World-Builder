@@ -1006,3 +1006,183 @@ fn a_model_that_rejects_think_still_answers() {
     assert!(reqs[0].get("think").is_some());
     assert!(reqs[1].get("think").is_none());
 }
+
+// ------------------------------------------------------ choosing the chat model
+
+type Shown = &'static [(&'static str, &'static [&'static str], u64)];
+const LIBRARY: Shown = &[
+    ("llama3.1:8b", &["completion"], 131072),
+    ("qwen3:8b", &["completion"], 40960),
+    ("bge-m3", &["embedding"], 8192),
+    (EMBED, &["embedding"], 2048),
+];
+
+/// Up and current; lists `installed` (which a test may change) and answers `/api/show` from `LIBRARY`.
+fn choosing_server(installed: Arc<Mutex<Vec<&'static str>>>) -> Mock {
+    Mock::start(move |path, body| match path {
+        "/api/version" => Reply::Json(200, json!({ "version": "0.40.21" })),
+        "/api/tags" => {
+            let names: Vec<(&str, &str)> = installed.lock().unwrap().iter().map(|n| (*n, "sha256:x")).collect();
+            tags(&names)
+        }
+        "/api/show" => match LIBRARY.iter().find(|(n, _, _)| Some(*n) == body["model"].as_str()) {
+            Some((_, caps, ctx)) => Reply::Json(200, json!({ "capabilities": caps, "model_info": { "x.context_length": ctx } })),
+            None => Reply::Json(404, json!({ "error": "not found" })),
+        },
+        _ => Reply::Json(404, json!({})),
+    })
+}
+
+fn installed(names: &[&'static str]) -> Arc<Mutex<Vec<&'static str>>> {
+    Arc::new(Mutex::new(names.to_vec()))
+}
+
+fn cfg_of(t: &Tmp) -> super::config::Config {
+    super::config::load(&t.0)
+}
+
+#[test]
+fn choices_list_installed_chat_models_with_the_recommendation_first() {
+    let m = choosing_server(installed(&[EMBED, "llama3.1:8b", "qwen3:8b", "bge-m3"]));
+    let (ai, _t) = svc(&m, Fake::new(16));
+    let c = block_on(ai.chat_choices()).unwrap();
+    let tagsv: Vec<_> = c.models.iter().map(|m| (m.tag.as_str(), m.recommended)).collect();
+    assert_eq!(tagsv, vec![("qwen3:8b", true), ("llama3.1:8b", false)]);
+    assert_eq!(c.selected, "qwen3:8b");
+    assert!(!c.custom);
+    assert_eq!(c.fell_back_from, None);
+}
+
+#[test]
+fn setting_a_model_stores_its_window_capped_at_16384() {
+    let m = choosing_server(installed(&[EMBED, "llama3.1:8b"]));
+    let (ai, t) = svc(&m, Fake::new(16));
+    block_on(ai.set_chat_model(Some("llama3.1:8b".into()))).unwrap();
+    let c = cfg_of(&t);
+    assert!(c.chat_custom);
+    assert_eq!(c.chat.as_deref(), Some("llama3.1:8b"));
+    assert_eq!(c.chat_num_ctx, Some(16384));
+    assert_eq!(ai.plan().unwrap().chat.tag, "llama3.1:8b");
+    let choices = block_on(ai.chat_choices()).unwrap();
+    assert!(choices.custom);
+    assert_eq!(choices.selected, "llama3.1:8b");
+    let mut text = |_: String| {};
+    let _ = block_on(ai.chat(HOST_CALLER, vec![msg("user", "hi")], ChatOptions::default(), &mut text));
+    let reqs = m.requests_to("/api/chat");
+    assert_eq!(reqs[0]["options"]["num_ctx"], 16384);
+    assert_eq!(reqs[0]["model"], "llama3.1:8b");
+}
+
+#[test]
+fn a_model_that_does_not_report_its_window_uses_the_default() {
+    let m = Mock::start(|path, _| match path {
+        "/api/tags" => tags(&[("a:1", "d"), ("b:1", "d")]),
+        "/api/show" => Reply::Json(200, json!({ "capabilities": ["completion"], "model_info": { "a.context_length": 0 } })),
+        _ => Reply::Json(404, json!({})),
+    });
+    let (ai, t) = svc(&m, Fake::new(16));
+    block_on(ai.set_chat_model(Some("a:1".into()))).unwrap();
+    assert_eq!(cfg_of(&t).chat_num_ctx, Some(8192));
+}
+
+#[test]
+fn an_embedding_only_or_missing_model_cannot_be_chosen_and_nothing_changes() {
+    let m = choosing_server(installed(&[EMBED, "llama3.1:8b", "bge-m3"]));
+    let (ai, t) = svc(&m, Fake::new(16));
+    block_on(ai.set_chat_model(Some("llama3.1:8b".into()))).unwrap();
+    let before = cfg_of(&t);
+    assert_eq!(block_on(ai.set_chat_model(Some("bge-m3".into()))).unwrap_err().code, ErrorCode::InvalidParams);
+    assert_eq!(cfg_of(&t), before);
+    assert_eq!(block_on(ai.set_chat_model(Some("nope:1".into()))).unwrap_err().code, ErrorCode::ModelUnavailable);
+    assert_eq!(cfg_of(&t), before);
+    assert!(block_on(ai.set_chat_model(Some(EMBED.into()))).is_err());
+    assert_eq!(cfg_of(&t), before);
+}
+
+#[test]
+fn clearing_the_choice_restores_the_recommendation() {
+    let m = choosing_server(installed(&[EMBED, "llama3.1:8b", "qwen3:8b"]));
+    let (ai, t) = svc(&m, Fake::new(16));
+    super::config::save(&t.0, &super::config::Config { embed: Some(EMBED.into()), fell_back_from: Some("old:1".into()), ..Default::default() }).unwrap();
+    block_on(ai.set_chat_model(Some("llama3.1:8b".into()))).unwrap();
+    block_on(ai.set_chat_model(None)).unwrap();
+    let c = cfg_of(&t);
+    assert_eq!((c.chat, c.chat_custom, c.chat_num_ctx, c.fell_back_from), (None, false, None, None));
+    assert_eq!(c.embed.as_deref(), Some(EMBED));
+    assert_eq!(ai.plan().unwrap().chat.tag, "qwen3:8b");
+}
+
+#[test]
+fn a_removed_custom_model_falls_back_and_says_so() {
+    let inst = installed(&[EMBED, "llama3.1:8b", "qwen3:8b"]);
+    let m = choosing_server(inst.clone());
+    let (ai, t) = svc(&m, Fake::new(16));
+    block_on(ai.set_chat_model(Some("llama3.1:8b".into()))).unwrap();
+    assert!(matches!(block_on(ai.status()), AiStatus::Ready { .. }));
+    *inst.lock().unwrap() = vec![EMBED, "qwen3:8b"];
+    assert!(matches!(block_on(ai.status()), AiStatus::Ready { .. }));
+    let c = block_on(ai.chat_choices()).unwrap();
+    assert_eq!(c.fell_back_from.as_deref(), Some("llama3.1:8b"));
+    assert_eq!(c.selected, "qwen3:8b");
+    assert!(!c.custom);
+    let cfg = cfg_of(&t);
+    assert_eq!((cfg.chat_custom, cfg.chat, cfg.chat_num_ctx), (false, None, None));
+    // a new pick clears the note
+    *inst.lock().unwrap() = vec![EMBED, "qwen3:8b", "llama3.1:8b"];
+    block_on(ai.set_chat_model(Some("llama3.1:8b".into()))).unwrap();
+    assert_eq!(cfg_of(&t).fell_back_from, None);
+    // and so does going back to the recommendation
+    *inst.lock().unwrap() = vec![EMBED, "qwen3:8b"];
+    block_on(ai.status());
+    assert!(cfg_of(&t).fell_back_from.is_some());
+    block_on(ai.set_chat_model(None)).unwrap();
+    assert_eq!(cfg_of(&t).fell_back_from, None);
+}
+
+#[test]
+fn a_removed_custom_model_with_the_recommendation_missing_shows_the_download_step() {
+    let m = choosing_server(installed(&[EMBED]));
+    let (ai, _t) = svc(&m, Fake::new(16));
+    super::config::save(&_t.0, &super::config::Config { chat: Some("llama3.1:8b".into()), chat_custom: true, chat_num_ctx: Some(8192), ..Default::default() }).unwrap();
+    match block_on(ai.status()) {
+        AiStatus::NeedsSetup { step: SetupStep::DownloadModels { models, .. } } => assert_eq!(models.iter().map(|m| m.role).collect::<Vec<_>>(), vec![Role::Chat]),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn ready_status_still_carries_only_the_opaque_id() {
+    let m = choosing_server(installed(&[EMBED, "llama3.1:8b"]));
+    let (ai, _t) = svc(&m, Fake::new(16));
+    block_on(ai.set_chat_model(Some("llama3.1:8b".into()))).unwrap();
+    let v = serde_json::to_value(block_on(ai.status())).unwrap();
+    let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, vec!["embedding_id", "state"]);
+}
+
+#[test]
+fn a_custom_chat_model_is_never_downloaded_and_pull_keeps_the_choice() {
+    // the embedding model is missing; the custom chat model is installed
+    let m = Mock::start(|path, _| match path {
+        "/api/version" => Reply::Json(200, json!({ "version": "0.40.21" })),
+        "/api/tags" => tags(&[("llama3.1:8b", "d")]),
+        "/api/pull" => ok_pull(""),
+        _ => Reply::Json(404, json!({})),
+    });
+    let (ai, t) = svc(&m, Fake::new(16));
+    let custom = super::config::Config { chat: Some("llama3.1:8b".into()), chat_custom: true, chat_num_ctx: Some(8192), ..Default::default() };
+    super::config::save(&t.0, &custom).unwrap();
+    match block_on(ai.status()) {
+        AiStatus::NeedsSetup { step: SetupStep::DownloadModels { models, .. } } => assert_eq!(models.iter().map(|m| m.role).collect::<Vec<_>>(), vec![Role::Embedding]),
+        other => panic!("{other:?}"),
+    }
+    let _ = pull_all(&ai); // verification fails (the mock never lists the embedding model); only the requests matter
+    let pulled: Vec<String> = m.requests_to("/api/pull").iter().map(|b| b["model"].as_str().unwrap().to_string()).collect();
+    assert_eq!(pulled, vec![EMBED]);
+    let after = cfg_of(&t);
+    assert_eq!(after.chat, custom.chat);
+    assert!(after.chat_custom);
+    assert_eq!(after.chat_num_ctx, Some(8192));
+    assert_eq!(after.embed.as_deref(), Some(EMBED));
+}
