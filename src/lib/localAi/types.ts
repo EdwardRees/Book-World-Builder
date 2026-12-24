@@ -24,6 +24,11 @@ export type PullEvent =
 /** What the Rust side rejects with. `message` is already plain language; `detail` is the raw text for a disclosure. */
 export type AiErrorInfo = { code: string; message: string; detail?: string };
 
+export type ChatModelInfo = { tag: string; size_bytes: number; recommended: boolean };
+
+/** `selected` may be missing from `models` if Ollama could not describe it a moment ago. */
+export type ChatChoices = { models: ChatModelInfo[]; selected: string; custom: boolean; fell_back_from: string | null };
+
 export interface LocalAiApi {
   status(): Promise<AiStatus>;
   /** Asks the app to start an installed Ollama. Resolves to whether a start was attempted. */
@@ -32,4 +37,8 @@ export interface LocalAiApi {
   pull(onEvent: (e: PullEvent) => void): Promise<void>;
   cancelPull(): Promise<void>;
   openUrl(url: string): Promise<void>;
+  /** The installed chat models, and which one is in use. */
+  chatChoices(): Promise<ChatChoices>;
+  /** Uses this installed model for chat; `null` goes back to the recommended one. */
+  setChatModel(tag: string | null): Promise<void>;
 }

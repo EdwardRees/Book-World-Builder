@@ -3,7 +3,7 @@
  * desktop build (`src-tauri/src/local_ai`, not `wf_commands!`), and the Tauri modules are imported on first use so
  * nothing here is loaded, or reachable, in the browser version.
  */
-import type { AiStatus, LocalAiApi, PullEvent } from './types';
+import type { AiStatus, ChatChoices, LocalAiApi, PullEvent } from './types';
 
 export const localAiApi: LocalAiApi = {
   async status() {
@@ -23,6 +23,14 @@ export const localAiApi: LocalAiApi = {
   async cancelPull() {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('local_ai_cancel_pull');
+  },
+  async chatChoices() {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<ChatChoices>('local_ai_chat_choices');
+  },
+  async setChatModel(tag) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('local_ai_set_chat_model', { tag });
   },
   async openUrl(url) {
     const { openUrl } = await import('@tauri-apps/plugin-opener');

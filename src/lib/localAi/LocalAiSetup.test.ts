@@ -2,9 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import LocalAiSetup from './LocalAiSetup.svelte';
-import type { AiStatus, LocalAiApi, PullEvent } from './types';
+import type { AiStatus, ChatChoices, LocalAiApi, PullEvent } from './types';
 
 const DOWNLOAD: AiStatus = { state: 'needs_setup', step: 'download_models', models: [{ role: 'embedding', size_bytes: 274_302_030 }, { role: 'chat', size_bytes: 2_497_293_316 }], total_bytes: 2_771_595_346, free_disk_bytes: 100e9 };
+
+const CHOICES: ChatChoices = {
+  models: [{ tag: 'qwen3:8b', size_bytes: 5_225_387_677, recommended: true }, { tag: 'llama3.1:8b', size_bytes: 4_920_000_000, recommended: false }],
+  selected: 'qwen3:8b', custom: false, fell_back_from: null
+};
+const READY: AiStatus = { state: 'ready', embedding_id: 'abc' };
 
 function fakeApi(statuses: AiStatus[], extra: Partial<LocalAiApi> = {}) {
   type Mocked = { [K in keyof LocalAiApi]: ReturnType<typeof vi.fn<LocalAiApi[K]>> };
@@ -15,6 +21,8 @@ function fakeApi(statuses: AiStatus[], extra: Partial<LocalAiApi> = {}) {
     pull: vi.fn(async (_cb: (e: PullEvent) => void) => {}),
     cancelPull: vi.fn(async () => {}),
     openUrl: vi.fn(async () => {}),
+    chatChoices: vi.fn(async () => CHOICES),
+    setChatModel: vi.fn(async (_tag: string | null) => {}),
     ...extra
   };
   return api as unknown as Mocked;
@@ -144,5 +152,86 @@ describe('Local AI setup screen', () => {
     const calls = api.status.mock.calls.length;
     vi.advanceTimersByTime(20_000); await settle();
     expect(api.status.mock.calls.length).toBe(calls);
+  });
+});
+
+describe('Advanced chat model picker', () => {
+  const disclosure = () => [...document.querySelectorAll('details')].find((d) => /Advanced: choose the chat model/.test(d.querySelector('summary')?.textContent ?? '')) as HTMLDetailsElement | undefined;
+  const radios = () => [...disclosure()!.querySelectorAll('input[type="radio"]')] as HTMLInputElement[];
+
+  it('is closed by default and lists one radio per model with the selected one checked', async () => {
+    await show(fakeApi([READY]));
+    const d = disclosure()!;
+    expect(d).toBeDefined();
+    expect(d.open).toBe(false);
+    d.open = true;
+    expect(radios()).toHaveLength(2);
+    expect(radios().map((r) => r.checked)).toEqual([true, false]);
+    expect(text()).toContain('llama3.1:8b');
+    expect(text()).toContain('recommended for this computer');
+  });
+
+  it('sets the chosen model once, then re-reads status and choices', async () => {
+    const after: ChatChoices = { ...CHOICES, selected: 'llama3.1:8b', custom: true };
+    const api = fakeApi([READY, READY], { chatChoices: vi.fn().mockResolvedValueOnce(CHOICES).mockResolvedValue(after) });
+    await show(api);
+    disclosure()!.open = true;
+    radios()[1].click(); await settle();
+    expect(api.setChatModel).toHaveBeenCalledTimes(1);
+    expect(api.setChatModel).toHaveBeenCalledWith('llama3.1:8b');
+    expect(api.status).toHaveBeenCalledTimes(2);
+    expect(api.chatChoices).toHaveBeenCalledTimes(2);
+    expect(radios().map((r) => r.checked)).toEqual([false, true]);
+  });
+
+  it('restores the recommendation with null, and the button is disabled unless custom', async () => {
+    await show(fakeApi([READY]));
+    expect(button(/Use the recommended model/)!.disabled).toBe(true);
+    unmount(app!); app = undefined; document.body.innerHTML = '';
+    const api = fakeApi([READY, READY], { chatChoices: vi.fn(async () => ({ ...CHOICES, selected: 'llama3.1:8b', custom: true })) });
+    await show(api);
+    const b = button(/Use the recommended model/)!;
+    expect(b.disabled).toBe(false);
+    b.click(); await settle();
+    expect(api.setChatModel).toHaveBeenCalledWith(null);
+  });
+
+  it('says when the chosen model is gone and the recommendation is back in use', async () => {
+    await show(fakeApi([READY], { chatChoices: vi.fn(async () => ({ ...CHOICES, fell_back_from: 'llama3.2:3b' })) }));
+    const t = text();
+    expect(t).toContain('llama3.2:3b');
+    expect(t).toContain('no longer installed');
+    expect(t).toContain('recommended');
+  });
+
+  it('still shows a selected model that the list omitted', async () => {
+    await show(fakeApi([READY], { chatChoices: vi.fn(async () => ({ ...CHOICES, models: [CHOICES.models[1]], selected: 'qwen3:8b', custom: true })) }));
+    disclosure()!.open = true;
+    expect(radios()).toHaveLength(2);
+    const sel = radios().find((r) => r.checked)!;
+    expect(sel.value).toBe('qwen3:8b');
+  });
+
+  it.each([
+    [{ state: 'needs_setup', step: 'install_ollama', download_url: 'u' }, false],
+    [{ state: 'needs_setup', step: 'start_ollama', can_auto_start: true }, false],
+    [{ state: 'needs_setup', step: 'update_ollama', found: '0.5.1', download_url: 'u' }, false],
+    [{ state: 'unavailable', reason: 'port_in_use' }, false],
+    [READY, true],
+    [DOWNLOAD, true]
+  ])('is shown only when the models can be listed: %o', async (s, present) => {
+    const api = fakeApi([s as AiStatus]);
+    await show(api);
+    expect(disclosure() !== undefined).toBe(present);
+    if (!present) expect(api.chatChoices).not.toHaveBeenCalled();
+  });
+
+  it('shows a failed change in the error banner and keeps the previous selection', async () => {
+    const api = fakeApi([READY, READY], { setChatModel: vi.fn(async () => { throw { code: 'internal', message: 'That model is not installed.' }; }) });
+    await show(api);
+    disclosure()!.open = true;
+    radios()[1].click(); await settle();
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('That model is not installed.');
+    expect(radios().map((r) => r.checked)).toEqual([true, false]);
   });
 });

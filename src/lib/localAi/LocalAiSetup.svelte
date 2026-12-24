@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { localAiApi } from './api';
-  import { diskNote, formatBytes, percent, pollInterval, progressLine, toErrorInfo } from './view';
-  import type { AiErrorInfo, AiStatus, LocalAiApi, PullEvent } from './types';
+  import { chatModelLabel, diskNote, formatBytes, percent, pollInterval, progressLine, toErrorInfo } from './view';
+  import type { AiErrorInfo, AiStatus, ChatChoices, LocalAiApi, PullEvent } from './types';
 
   let { api = localAiApi }: { api?: LocalAiApi } = $props();
 
@@ -14,7 +14,20 @@
   /** A failed status check, and a failed download. Kept apart: re-checking status must not erase a download failure. */
   let statusError = $state<AiErrorInfo | null>(null);
   let pullError = $state<AiErrorInfo | null>(null);
-  const error = $derived(pullError ?? statusError);
+  let chooseError = $state<AiErrorInfo | null>(null);
+  const error = $derived(pullError ?? chooseError ?? statusError);
+  let choices = $state<ChatChoices | null>(null);
+  let choosing = $state(false);
+  let picker = $state<HTMLFieldSetElement>();
+  const canChoose = $derived(status?.state === 'ready' || (status?.state === 'needs_setup' && status.step === 'download_models'));
+  /** The installed models, plus the selected one if the list left it out, so the current choice is always visible. */
+  const options = $derived(
+    choices
+      ? choices.models.some((m) => m.tag === choices!.selected)
+        ? choices.models.map((m) => ({ tag: m.tag, label: chatModelLabel(m) }))
+        : [{ tag: choices.selected, label: choices.selected }, ...choices.models.map((m) => ({ tag: m.tag, label: chatModelLabel(m) }))]
+      : []
+  );
   let startTried = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   let alive = true;
@@ -28,11 +41,40 @@
     } finally {
       checking = false;
     }
+    if (canChoose) await loadChoices();
+    else choices = null;
     // Ollama is installed but closed: try to open it once, without asking the user to do anything.
     if (status?.state === 'needs_setup' && status.step === 'start_ollama' && !startTried) {
       startTried = true;
       void api.startOllama().catch(() => {});
     }
+  }
+
+  async function loadChoices() {
+    try {
+      choices = await api.chatChoices();
+    } catch (e) {
+      statusError = toErrorInfo(e);
+    }
+  }
+
+  /** Radios keep whatever the user clicked; put them back on the model that is actually in use. */
+  function syncRadios() {
+    for (const r of picker?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? []) r.checked = r.value === choices?.selected;
+  }
+
+  async function choose(tag: string | null) {
+    choosing = true;
+    chooseError = null;
+    try {
+      await api.setChatModel(tag);
+    } catch (e) {
+      chooseError = toErrorInfo(e);
+    }
+    // Status first, then the list: the backend may have fallen back to the recommended model.
+    if (alive) await refresh();
+    choosing = false;
+    syncRadios();
   }
 
   onMount(() => void refresh());
@@ -157,6 +199,28 @@
         </section>
       {/if}
     {/if}
+
+    {#if canChoose && choices && !pulling}
+      <details class="advanced" data-testid="advanced">
+        <summary>Advanced: choose the chat model</summary>
+        {#if choices.fell_back_from}
+          <p class="muted">The model you chose, {choices.fell_back_from}, is no longer installed, so InkAlly went back to the recommended one.</p>
+        {/if}
+        <p class="muted">Extensions that answer questions will use this model. Larger models need more memory and can be slow.</p>
+        <fieldset bind:this={picker} disabled={choosing}>
+          <legend class="sr">Chat model</legend>
+          {#each options as o (o.tag)}
+            <label class="opt">
+              <input type="radio" name="chat-model" value={o.tag} checked={o.tag === choices.selected} onchange={() => void choose(o.tag)} />
+              <span>{o.label}</span>
+            </label>
+          {/each}
+        </fieldset>
+        <div class="row">
+          <button type="button" onclick={() => void choose(null)} disabled={!choices.custom || choosing}>Use the recommended model</button>
+        </div>
+      </details>
+    {/if}
   </div>
 </main>
 
@@ -174,5 +238,10 @@
   .err { background: #b3261e; color: #fff; padding: 0.5rem 1rem; border-radius: var(--radius); margin: 0.6rem 0; }
   .err code { word-break: break-all; }
   .ok { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 0.5rem 0.9rem; margin: 0.6rem 0; }
+  .advanced { margin: 1rem 0; }
+  .advanced summary { cursor: pointer; }
+  fieldset { border: none; margin: 0.5rem 0 0; padding: 0; }
+  .opt { display: flex; gap: 0.5rem; align-items: center; padding: 0.15rem 0; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .warn { border-left: 3px solid var(--border); background: var(--surface); padding: 0.5rem 0.9rem; margin: 0.6rem 0; }
 </style>

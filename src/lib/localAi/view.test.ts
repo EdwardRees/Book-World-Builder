@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diskNote, formatBytes, percent, pollInterval, progressLine, toErrorInfo } from './view';
+import { chatModelLabel, diskNote, formatBytes, percent, pollInterval, progressLine, toErrorInfo } from './view';
 import type { AiStatus } from './types';
 
 describe('formatBytes', () => {
@@ -62,5 +62,17 @@ describe('diskNote', () => {
     expect(diskNote(9.5e9, 5e9).text).toMatch(/only 5\.0 GB is free/);
     expect(diskNote(9.5e9, 50e9).enough).toBe(true);
     expect(diskNote(9.5e9, null).enough).toBe(true);
+  });
+});
+
+describe('chatModelLabel', () => {
+  it('names the model and size, and marks the recommended one', () => {
+    const rec = chatModelLabel({ tag: 'qwen3:8b', size_bytes: 5_225_387_677, recommended: true });
+    expect(rec).toContain('qwen3:8b');
+    expect(rec).toContain(formatBytes(5_225_387_677));
+    expect(rec).toContain('recommended for this computer');
+    const other = chatModelLabel({ tag: 'llama3.1:8b', size_bytes: 4_920_000_000, recommended: false });
+    expect(other).toContain('llama3.1:8b');
+    expect(other).not.toContain('recommended for this computer');
   });
 });

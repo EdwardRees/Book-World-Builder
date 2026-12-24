@@ -1,4 +1,4 @@
-import type { AiErrorInfo, AiStatus, ModelRole, PullEvent } from './types';
+import type { AiErrorInfo, AiStatus, ChatModelInfo, ModelRole, PullEvent } from './types';
 
 /** Decimal units, as disk and download sizes are quoted: 9,550,500,107 is "9.6 GB". */
 export function formatBytes(n: number): string {
@@ -44,4 +44,8 @@ export function diskNote(total: number, free: number | null): { enough: boolean;
   return enough
     ? { enough, text: `It needs about ${formatBytes(total)} of free disk space; you have ${formatBytes(free)}.` }
     : { enough, text: `It needs about ${formatBytes(total)} of free disk space, and only ${formatBytes(free)} is free. Free up some space, then try again.` };
+}
+
+export function chatModelLabel(m: ChatModelInfo): string {
+  return `${m.tag} (${formatBytes(m.size_bytes)})${m.recommended ? ', recommended for this computer' : ''}`;
 }
