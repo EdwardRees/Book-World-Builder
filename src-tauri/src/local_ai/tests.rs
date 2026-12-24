@@ -1007,6 +1007,28 @@ fn a_model_that_rejects_think_still_answers() {
     assert!(reqs[1].get("think").is_none());
 }
 
+#[test]
+fn a_model_that_rejected_think_is_not_asked_with_it_again() {
+    let m = Mock::start(|path, body| match path {
+        "/api/chat" if body.get("think").is_some() => Reply::Json(400, json!({ "error": "\"m\" does not support thinking" })),
+        "/api/chat" => Reply::Stream(hello_parts()),
+        _ => Reply::Json(404, json!({})),
+    });
+    let c = OllamaClient::new(&m.endpoint());
+    let p = ChatParams { temperature: None, num_predict: 10, num_ctx: 100 };
+    block_on(c.chat("m", &[msg("user", "hi")], &p, &mut |_| {})).unwrap();
+    assert_eq!(m.requests_to("/api/chat").len(), 2);
+    block_on(c.chat("m", &[msg("user", "hi")], &p, &mut |_| {})).unwrap();
+    let reqs = m.requests_to("/api/chat");
+    assert_eq!(reqs.len(), 3, "the second chat makes exactly one request");
+    assert!(reqs[2].get("think").is_none());
+    // another model still gets think: false first
+    block_on(c.chat("other", &[msg("user", "hi")], &p, &mut |_| {})).unwrap();
+    let reqs = m.requests_to("/api/chat");
+    assert_eq!(reqs[3]["think"], json!(false));
+    assert_eq!(reqs[3]["model"], "other");
+}
+
 // ------------------------------------------------------ choosing the chat model
 
 type Shown = &'static [(&'static str, &'static [&'static str], u64)];
@@ -1216,4 +1238,38 @@ fn a_model_with_too_small_a_window_is_neither_listed_nor_settable() {
     assert_eq!(cfg_of(&t).chat, None);
     block_on(ai.set_chat_model(Some("small:1".into()))).unwrap();
     assert_eq!(cfg_of(&t).chat_num_ctx, Some(4096));
+}
+
+// ------------------------------------------- choosing a model below the memory floor
+
+#[test]
+fn a_computer_under_the_floor_can_list_and_choose_an_installed_model() {
+    let m = choosing_server(installed(&[EMBED, "llama3.1:8b", "qwen3:8b"]));
+    let (ai, t) = svc(&m, Fake::new(4));
+    assert!(matches!(block_on(ai.status()), AiStatus::Unavailable { why: Unavailable::TooLittleMemory { .. } }));
+    let c = block_on(ai.chat_choices()).unwrap();
+    let listed: Vec<_> = c.models.iter().map(|m| (m.tag.as_str(), m.recommended)).collect();
+    assert_eq!(listed, vec![("llama3.1:8b", false), ("qwen3:8b", false)]);
+    assert_eq!(c.selected, "");
+    assert!(!c.custom);
+    block_on(ai.set_chat_model(Some("qwen3:8b".into()))).unwrap();
+    let cfg = cfg_of(&t);
+    assert_eq!((cfg.chat_custom, cfg.chat.as_deref(), cfg.chat_num_ctx), (true, Some("qwen3:8b"), Some(16384)));
+    // status moves on: the embedding model is there, so it is ready
+    assert!(matches!(block_on(ai.status()), AiStatus::Ready { .. }));
+    let c = block_on(ai.chat_choices()).unwrap();
+    assert_eq!((c.selected.as_str(), c.custom), ("qwen3:8b", true));
+}
+
+#[test]
+fn a_custom_choice_under_the_floor_only_needs_the_embedding_model() {
+    let m = choosing_server(installed(&["llama3.1:8b"]));
+    let (ai, _t) = svc(&m, Fake::new(4));
+    block_on(ai.set_chat_model(Some("llama3.1:8b".into()))).unwrap();
+    match block_on(ai.status()) {
+        AiStatus::NeedsSetup { step: SetupStep::DownloadModels { models, .. } } => {
+            assert_eq!(models.iter().map(|m| m.role).collect::<Vec<_>>(), vec![Role::Embedding]);
+        }
+        other => panic!("{other:?}"),
+    }
 }

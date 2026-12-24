@@ -139,6 +139,9 @@ pub struct ModelFacts {
 pub struct OllamaClient {
     http: reqwest::Client,
     base: String,
+    /// Models that answered the think-related 400 and then chatted fine without `think`; not stored anywhere, so a
+    /// restart (or an Ollama update that teaches the model to think) simply asks again.
+    no_think: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 pub fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
@@ -160,7 +163,7 @@ impl OllamaClient {
             .read_timeout(Duration::from_secs(180))
             .build()
             .expect("an HTTP client with no TLS and no proxy always builds");
-        OllamaClient { http, base: endpoint.base_url() }
+        OllamaClient { http, base: endpoint.base_url(), no_think: Default::default() }
     }
 
     fn url(&self, path: &str) -> String {
@@ -285,8 +288,12 @@ impl OllamaClient {
         }
         // `think: false` keeps hybrid-reasoning models from streaming their reasoning into the answer.
         let mut body = json!({ "model": model, "messages": messages, "stream": true, "think": false, "options": options });
+        let known = self.no_think.lock().unwrap().contains(model);
+        if known {
+            body.as_object_mut().expect("the chat body is an object").remove("think");
+        }
         let mut resp = self.post_chat(&body).await?;
-        if resp.status().as_u16() == 400 {
+        if !known && resp.status().as_u16() == 400 {
             // Some models reject `think` outright; ask again once without it.
             let text = resp.text().await.unwrap_or_default();
             if !text.to_lowercase().contains("think") {
@@ -294,6 +301,9 @@ impl OllamaClient {
             }
             body.as_object_mut().expect("the chat body is an object").remove("think");
             resp = self.post_chat(&body).await?;
+            if resp.status().is_success() {
+                self.no_think.lock().unwrap().insert(model.to_string());
+            }
         }
         let mut resp = check_status(resp).await?;
         let mut lines = Lines::default();
