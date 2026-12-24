@@ -133,7 +133,8 @@ describe('Local AI setup screen', () => {
     [{ state: 'unavailable', reason: 'remote_endpoint' }, /another computer/],
     [{ state: 'unavailable', reason: 'port_in_use' }, /Another program/]
   ])('says plainly when local AI cannot work here: %o', async (s, re) => {
-    await show(fakeApi([s as AiStatus]));
+    // Ollama is not reachable (or not used), so there is no list to offer.
+    await show(fakeApi([s as AiStatus], { chatChoices: vi.fn(async () => { throw { code: 'unavailable', message: 'no list' }; }) }));
     expect(document.querySelector('[data-testid="unavailable"]')).not.toBeNull();
     expect(text()).toMatch(re);
     expect(text()).toContain("Local AI isn't available");
@@ -152,6 +153,49 @@ describe('Local AI setup screen', () => {
     const calls = api.status.mock.calls.length;
     vi.advanceTimersByTime(20_000); await settle();
     expect(api.status.mock.calls.length).toBe(calls);
+  });
+});
+
+describe('Advanced chat model picker on a computer under the memory floor', () => {
+  const LOW: AiStatus = { state: 'unavailable', reason: 'too_little_memory', ram_gb: 4, needed_gb: 7 };
+  const NONE_RECOMMENDED: ChatChoices = {
+    models: [{ tag: 'llama3.1:8b', size_bytes: 4_920_000_000, recommended: false }, { tag: 'qwen3:8b', size_bytes: 5_225_387_677, recommended: false }],
+    selected: '', custom: false, fell_back_from: null
+  };
+  const disclosure = () => [...document.querySelectorAll('details')].find((d) => /Advanced: choose the chat model/.test(d.querySelector('summary')?.textContent ?? '')) as HTMLDetailsElement | undefined;
+
+  it('offers the installed models, with no recommendation and no restore button', async () => {
+    const api = fakeApi([LOW], { chatChoices: vi.fn(async () => NONE_RECOMMENDED) });
+    await show(api);
+    expect(api.chatChoices).toHaveBeenCalled();
+    const d = disclosure()!;
+    expect(d).toBeDefined();
+    d.open = true;
+    expect(d.querySelectorAll('input[type="radio"]')).toHaveLength(2);
+    expect([...d.querySelectorAll('input[type="radio"]')].some((r) => (r as HTMLInputElement).checked)).toBe(false);
+    expect(text()).not.toMatch(/recommended for this computer/);
+    expect(button(/Use the recommended model/)).toBeUndefined();
+    expect(button(/^Use this model$/)!.disabled).toBe(true);
+    expect(document.querySelector('[data-testid="unavailable"]')!.textContent).toMatch(/already have a chat model installed/);
+    expect(text()).toMatch(/274 MB/);
+  });
+
+  it('chooses one, then moves on when the status changes', async () => {
+    const api = fakeApi([LOW, READY], { chatChoices: vi.fn().mockResolvedValueOnce(NONE_RECOMMENDED).mockResolvedValue({ ...NONE_RECOMMENDED, selected: 'qwen3:8b', custom: true }) });
+    await show(api);
+    disclosure()!.open = true;
+    ([...disclosure()!.querySelectorAll('input[type="radio"]')][1] as HTMLInputElement).click(); await settle();
+    button(/^Use this model$/)!.click(); await settle();
+    expect(api.setChatModel).toHaveBeenCalledWith('qwen3:8b');
+    expect(document.querySelector('[data-testid="ready"]')).not.toBeNull();
+  });
+
+  it('stays hidden, with no error banner, when the list cannot be read', async () => {
+    await show(fakeApi([LOW], { chatChoices: vi.fn(async () => { throw { code: 'ollama_stopped', message: 'Ollama is not running.' }; }) }));
+    expect(disclosure()).toBeUndefined();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(text()).toContain("Local AI isn't available");
+    expect(text()).toMatch(/about 4 GB of memory/);
   });
 });
 

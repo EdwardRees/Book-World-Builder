@@ -22,11 +22,13 @@
   /** The radio the user has selected but not yet confirmed; null means the model in use. */
   let pick = $state<string | null>(null);
   const picked = $derived(pick ?? choices?.selected ?? '');
-  const canChoose = $derived(status?.state === 'ready' || (status?.state === 'needs_setup' && status.step === 'download_models'));
+  /** Under the memory floor there is no recommendation, but a model already installed can still be chosen. */
+  const lowMemory = $derived(status?.state === 'unavailable' && status.reason === 'too_little_memory');
+  const canChoose = $derived(status?.state === 'ready' || (status?.state === 'needs_setup' && status.step === 'download_models') || lowMemory);
   /** The installed models, plus the selected one if the list left it out, so the current choice is always visible. */
   const options = $derived(
     choices
-      ? choices.models.some((m) => m.tag === choices!.selected)
+      ? choices.models.some((m) => m.tag === choices!.selected) || !choices.selected
         ? choices.models.map((m) => ({ tag: m.tag, label: chatModelLabel(m), recommended: m.recommended }))
         : [{ tag: choices.selected, label: choices.selected, recommended: false }, ...choices.models.map((m) => ({ tag: m.tag, label: chatModelLabel(m), recommended: m.recommended }))]
       : []
@@ -57,7 +59,9 @@
     try {
       choices = await api.chatChoices();
     } catch (e) {
-      statusError = toErrorInfo(e);
+      // Under the memory floor, a list that cannot be read (Ollama not running) just means there is nothing to offer.
+      if (lowMemory) choices = null;
+      else statusError = toErrorInfo(e);
     }
   }
 
@@ -154,6 +158,8 @@
         {#if status.reason === 'too_little_memory'}
           <p>This computer has about {status.ram_gb} GB of memory, and local AI needs at least {status.needed_gb} GB.
             Extensions that need it stay installed but switched off. Everything else in InkAlly works as usual.</p>
+          <p>If Ollama is running and you already have a chat model installed, you can choose it below. InkAlly may then
+            still download the small reading model (about 274 MB). Larger models can be slow on this computer.</p>
         {:else if status.reason === 'remote_endpoint'}
           <p>Ollama is set up to run on another computer. InkAlly only uses AI on this computer, so your writing never
             leaves it, and local AI is switched off.</p>
@@ -217,7 +223,7 @@
       <details class="advanced" data-testid="advanced">
         <summary>Advanced: choose the chat model</summary>
         <p class="muted">Extensions that answer questions will use this model. Larger models need more memory and can be slow.</p>
-        <p data-testid="in-use">In use: {choices.selected} ({choices.custom ? 'your choice' : 'recommended for this computer'})</p>
+        <p data-testid="in-use">{#if !choices.selected}In use: none yet. Choose a model you already have installed.{:else}In use: {choices.selected} ({choices.custom ? 'your choice' : 'recommended for this computer'}){/if}</p>
         <fieldset bind:this={picker}>
           <legend class="sr">Chat model</legend>
           {#each options as o (o.tag)}
@@ -229,7 +235,9 @@
         </fieldset>
         <div class="row">
           <button type="button" onclick={(e) => void choose(options.find((o) => o.tag === picked)?.recommended ? null : picked, e.currentTarget)} disabled={choosing || picked === choices.selected}>Use this model</button>
-          <button type="button" onclick={(e) => void choose(null, e.currentTarget)} disabled={!choices.custom || choosing}>Use the recommended model</button>
+          {#if !lowMemory}
+            <button type="button" onclick={(e) => void choose(null, e.currentTarget)} disabled={!choices.custom || choosing}>Use the recommended model</button>
+          {/if}
         </div>
       </details>
     {/if}
