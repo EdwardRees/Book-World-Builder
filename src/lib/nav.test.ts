@@ -1,11 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { CHROMELESS_ROUTES, NAV, areaTarget, claimedRoutes, locate, parseLastPages, withVisit } from './nav';
+import { CHROMELESS_ROUTES, NAV, areaTarget, claimedRoutes, locate, navFor, parseLastPages, withVisit } from './nav';
 
 /** Route patterns of every real page under src/routes, e.g. `/wiki/[slug]`. */
 function realRoutes(): string[] {
   const files = Object.keys(import.meta.glob('/src/routes/**/+page.svelte'));
   return files.map((f) => f.replace('/src/routes', '').replace(/\/\+page\.svelte$/, '') || '/');
 }
+
+describe('optional features', () => {
+  const hrefs = (n: typeof NAV) => n.flatMap((a) => a.pages.map((p) => p.href));
+  it('list Extensions only on the desktop and only once switched on', () => {
+    expect(hrefs(navFor(true))).not.toContain('/extensions');
+    expect(hrefs(navFor(true, NAV, new Set(['extensions'])))).toContain('/extensions');
+    expect(hrefs(navFor(false, NAV, new Set(['extensions'])))).not.toContain('/extensions');
+  });
+});
+
+describe('desktop-only pages', () => {
+  const hrefs = (n: typeof NAV) => n.flatMap((a) => a.pages.map((p) => p.href));
+  it('are listed on the desktop and left out of the browser version', () => {
+    expect(hrefs(navFor(true))).toContain('/local-ai');
+    expect(hrefs(navFor(false))).not.toContain('/local-ai');
+    expect(hrefs(navFor(false))).toContain('/backup');
+  });
+  it('never leave an empty area behind', () => {
+    const only: typeof NAV = [{ id: 'x', label: 'X', description: '', pages: [{ href: '/x', label: 'X', description: '', desktopOnly: true }] }, ...NAV];
+    expect(navFor(false, only).map((a) => a.id)).not.toContain('x');
+  });
+});
 
 describe('nav config', () => {
   it('finds the real routes (guards the glob itself)', () => {

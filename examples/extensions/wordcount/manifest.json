@@ -1,0 +1,11 @@
+{
+  "id": "dev.inkally.wordcount",
+  "name": "Word counts",
+  "version": "1.0.0",
+  "description": "A side panel that lists your books with their word counts and updates as you write.",
+  "author": "InkAlly developers",
+  "apiVersion": 1,
+  "entry": "index.html",
+  "permissions": ["book.read", "book.changes", "ui"],
+  "contributes": { "surfaces": [ { "id": "counts", "type": "panel", "title": "Word counts", "icon": "chart" } ] }
+}

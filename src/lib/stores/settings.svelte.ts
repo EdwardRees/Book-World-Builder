@@ -24,6 +24,8 @@ class Settings {
   homeView = $state<HomeView>('shelf');
   /** The one-time "click an underlined word" hint has been shown. */
   spellHintSeen = $state(false);
+  /** Desktop only: extensions are switched on (off by default; while off, no extension code runs and the page is hidden). */
+  extensions = $state(false);
   loaded = $state(false);
 
   async load() {
@@ -39,6 +41,7 @@ class Settings {
       this.chaptersStatus = parseStatusFilter(all.chapters_status);
       this.chaptersPov = parsePovFilter(all.chapters_pov);
       this.homeView = parseHomeView(all.home_view);
+      this.extensions = __WF_DESKTOP__ && all.extensions_enabled === 'true';
     } catch {
       /* defaults stay */
     }
@@ -91,6 +94,11 @@ class Settings {
   async markSpellHintSeen() {
     this.spellHintSeen = true;
     try { await data.setSetting('spell_hint_seen', 'true'); } catch { /* keep the in-memory value */ }
+  }
+
+  async setExtensions(v: boolean) {
+    this.extensions = v;
+    await data.setSetting('extensions_enabled', String(v));
   }
 
   async setSpellcheck(v: boolean) {

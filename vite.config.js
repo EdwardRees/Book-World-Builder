@@ -19,7 +19,9 @@ try {
 export default defineConfig(() => ({
   plugins: [sveltekit()],
 
-  define: { __WF_WASM__: JSON.stringify(wasmFiles) },
+  // `__WF_DESKTOP__` is a compile-time constant (scripts/build.mjs sets WF_TARGET), so code behind it is removed from the
+  // web build entirely: no chunk, and no entry in the service worker's precache list. Tests and `vite dev` count as desktop.
+  define: { __WF_WASM__: JSON.stringify(wasmFiles), __WF_DESKTOP__: JSON.stringify(process.env.WF_TARGET !== "web") },
 
   // Component tests mount Svelte components in jsdom, which needs the browser build of Svelte.
   resolve: process.env.VITEST ? { conditions: ["browser"] } : undefined,

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { settings } from '$lib/stores/settings.svelte';
+  import { inTauri } from '$lib/env';
 
   let open = $state(false);
   let error = $state<string | null>(null);
@@ -33,6 +34,13 @@
         <span>Check spelling while writing
           <small>Uses the built-in dictionary. Names, aliases and glossary terms are never flagged.</small></span>
       </label>
+      {#if __WF_DESKTOP__ && inTauri}
+        <label class="row">
+          <input type="checkbox" checked={settings.extensions} onchange={(e) => toggle(() => settings.setExtensions(e.currentTarget.checked))} />
+          <span>Extensions (advanced)
+            <small>Add features made by other people. They run in a sealed box and can only do what you allow. Off: no extension runs and the Extensions page is hidden.</small></span>
+        </label>
+      {/if}
       {#if error}<div class="err" role="alert">{error}</div>{/if}
     </div>
   {/if}

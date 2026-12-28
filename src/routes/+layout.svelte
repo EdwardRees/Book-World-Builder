@@ -11,13 +11,17 @@
   import BookSwitcher from '$lib/components/BookSwitcher.svelte';
   import SideNav from '$lib/components/SideNav.svelte';
   import { goto } from '$app/navigation';
-  import { NAV, areaTarget, locate } from '$lib/nav';
+  import { NAV, areaTarget, locate, navFor } from '$lib/nav';
   import { dataReady, inTauri } from '$lib/data';
   import { web } from '$lib/stores/web.svelte';
   import WebNotices from '$lib/components/WebNotices.svelte';
   import WebStatus from '$lib/components/WebStatus.svelte';
 
   let { children } = $props();
+
+  // The docked extension panels. The browser build removes this import at compile time, so none of it is in that bundle.
+  const panelDock = __WF_DESKTOP__ && inTauri ? import('$lib/extensions/PanelDock.svelte') : null;
+  const frameLayer = __WF_DESKTOP__ && inTauri ? import('$lib/extensions/FrameLayer.svelte') : null;
 
   // In a browser the wasm core loads first (instant on desktop); nothing talks to the data layer until it is ready.
   type BootState = 'loading' | 'ready' | { error: string; locked: boolean };
@@ -143,10 +147,12 @@
   <WebNotices />
   {#if manuscript.error}<div class="err" role="alert">{manuscript.error}</div>{/if}
   <div class="shell">
-    <SideNav areas={NAV} activeAreaId={here?.area.id ?? null} activeHref={here?.page.href ?? null}
+    <SideNav areas={navFor(inTauri, NAV, settings.extensions ? new Set(['extensions']) : new Set())} activeAreaId={here?.area.id ?? null} activeHref={here?.page.href ?? null}
              open={listOpen} {narrow} onopenchange={setListOpen} onnavigate={() => { if (narrow) sheetOpen = false; }}
              lastPages={settings.lastPages} onopenarea={openArea} />
     <div class="body">{@render children()}</div>
+    {#if panelDock && settings.extensions}{#await panelDock then m}{@const Dock = m.default}<Dock />{/await}{/if}
+    {#if frameLayer && settings.extensions}{#await frameLayer then m}{@const Layer = m.default}<Layer />{/await}{/if}
   </div>
 </div>
 {/if}

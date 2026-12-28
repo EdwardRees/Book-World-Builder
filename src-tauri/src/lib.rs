@@ -9,6 +9,10 @@ mod export;
 mod import;
 #[cfg(feature = "desktop")]
 mod legacy;
+#[cfg(feature = "desktop")]
+mod extensions;
+#[cfg(feature = "desktop")]
+mod local_ai;
 mod mentions;
 mod spell;
 #[cfg(feature = "web")]
@@ -27,6 +31,18 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .register_uri_scheme_protocol("ext", |ctx, req| {
+            let state = ctx.app_handle().state::<extensions::commands::ExtState>();
+            let reply = match state.registry.lock() {
+                Ok(reg) => extensions::scheme::serve(&reg, &state.root, req.method().as_str(), req.uri().path()),
+                Err(_) => extensions::scheme::serve_unavailable(),
+            };
+            let mut b = tauri::http::Response::builder().status(reply.status);
+            for (k, v) in &reply.headers {
+                b = b.header(*k, v.as_str());
+            }
+            b.body(reply.body).unwrap_or_default()
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -37,6 +53,27 @@ pub fn run() {
             std::fs::create_dir_all(dir.join("assets"))?;
             commands::themes::seed_examples(&commands::themes::themes_dir(&dir));
             app.manage(AppDir(dir.clone()));
+            // Extensions: their own database and folder, apart from the book data. The registry is shared with the
+            // local-model service so an extension can only use the AI while it is enabled and granted `ai`.
+            let ext = extensions::commands::ExtState::new(
+                dir.join("extensions"),
+                extensions::registry::Registry::open(&dir.join("extensions.db"))
+                    .map_err(|e| format!("extensions database: {}", e.message))?,
+                &app.package_info().version.to_string(),
+            );
+            for id in ext.startup() {
+                eprintln!("extension switched off at start-up (files changed or missing): {id}");
+            }
+            let grants = std::sync::Arc::new(extensions::registry::SharedRegistry(ext.registry.clone()));
+            app.manage(ext);
+            app.manage(local_ai::commands::AiState::new(
+                local_ai::service::LocalAi::new(
+                    dir.clone(),
+                    local_ai::client::Endpoint::from_env_value(std::env::var("OLLAMA_HOST").ok().as_deref()),
+                    Box::new(local_ai::service::RealMachine),
+                )
+                .with_grants(grants),
+            ));
             // Safety net: at most one automatic backup a day, off the main thread. It runs under the
             // database lock (so it cannot overlap a restore) and never blocks or fails startup.
             let handle = app.handle().clone();
@@ -51,6 +88,8 @@ pub fn run() {
                     Err(e) => eprintln!("automatic backup failed: {e}"),
                 }
             });
+            // The main window is built here, not by the config, so the extension hardening applies to it.
+            extensions::harden::build_main_window(app)?;
             let speller = std::sync::Arc::new(spell::Speller::new());
             app.manage(speller.clone());
             // Warm the default dictionary off the main thread so the first check is instant.
@@ -60,6 +99,33 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            local_ai::commands::local_ai_status,
+            local_ai::commands::local_ai_start_ollama,
+            local_ai::commands::local_ai_pull,
+            local_ai::commands::local_ai_cancel_pull,
+            local_ai::commands::ai_embed,
+            local_ai::commands::ai_chat,
+            local_ai::commands::ai_cancel_chat,
+            local_ai::commands::local_ai_chat_choices,
+            local_ai::commands::local_ai_set_chat_model,
+            extensions::commands::ext_list,
+            extensions::commands::ext_frame_url,
+            extensions::commands::ext_stage_dir,
+            extensions::commands::ext_stage_file,
+            extensions::commands::ext_confirm_install,
+            extensions::commands::ext_cancel_install,
+            extensions::commands::ext_set_enabled,
+            extensions::commands::ext_set_grants,
+            extensions::commands::ext_remove,
+            extensions::commands::ext_settings_get,
+            extensions::commands::ext_setting_set,
+            extensions::commands::ext_settings_reset,
+            extensions::commands::ext_storage_get,
+            extensions::commands::ext_storage_get_range,
+            extensions::commands::ext_storage_set,
+            extensions::commands::ext_storage_delete,
+            extensions::commands::ext_storage_list,
+            extensions::commands::ext_storage_usage,
             get_book,
             list_books_cmd,
             create_book_cmd,

@@ -14,6 +14,7 @@ beforeEach(() => {
   settings.chaptersStatus = 'all';
   settings.chaptersPov = 'all';
   settings.homeView = 'shelf';
+  settings.extensions = false;
   settings.loaded = false;
 });
 
@@ -150,5 +151,24 @@ describe('spell hint (settings store)', () => {
     await settings.markSpellHintSeen();
     expect(settings.spellHintSeen).toBe(true);
     expect(api.setSetting).toHaveBeenCalledWith('spell_hint_seen', 'true');
+  });
+});
+
+describe('extensions switch', () => {
+  it('is off unless explicitly stored as true', async () => {
+    api.listSettings.mockResolvedValue({});
+    await settings.load();
+    expect(settings.extensions).toBe(false);
+    api.listSettings.mockResolvedValue({ extensions_enabled: 'maybe' });
+    await settings.load();
+    expect(settings.extensions).toBe(false);
+    api.listSettings.mockResolvedValue({ extensions_enabled: 'true' });
+    await settings.load();
+    expect(settings.extensions).toBe(true);
+  });
+  it('is stored when changed', async () => {
+    await settings.setExtensions(true);
+    expect(api.setSetting).toHaveBeenCalledWith('extensions_enabled', 'true');
+    expect(settings.extensions).toBe(true);
   });
 });
