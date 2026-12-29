@@ -596,3 +596,68 @@ fn existing_rows_migrate_as_unpinned() {
     let pinned: i64 = c.query_row("SELECT pinned FROM board_items WHERE id='it'", [], |r| r.get(0)).unwrap();
     assert_eq!(pinned, 0);
 }
+
+fn pin(c: &Connection, id: &str, on: bool) {
+    update_item(c, id, BoardItemUpdate { pinned: Some(on), ..Default::default() }).unwrap();
+}
+
+#[test]
+fn pinned_item_rejects_single_geometry_edit_and_delete() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let n = create_item(&c, &b.id, note(5.0, 5.0, "a")).unwrap();
+    pin(&c, &n.id, true);
+    for u in [
+        BoardItemUpdate { x: Some(9.0), ..Default::default() },
+        BoardItemUpdate { y: Some(9.0), ..Default::default() },
+        BoardItemUpdate { width: Some(90.0), ..Default::default() },
+        BoardItemUpdate { height: Some(90.0), ..Default::default() },
+    ] {
+        assert!(err(update_item(&c, &n.id, u)).contains("pinned"));
+    }
+    let ok = update_item(&c, &n.id, BoardItemUpdate { text: Some(Some("t".into())), color: Some(Some("blue".into())), z: Some(7), ..Default::default() }).unwrap();
+    assert_eq!((ok.text.as_deref(), ok.z, ok.x), (Some("t"), 7, 5.0));
+    assert!(err(delete_item(&c, &n.id)).contains("pinned"));
+    assert_eq!(get_board(&c, &b.id).unwrap().items.len(), 1);
+    let moved = update_item(&c, &n.id, BoardItemUpdate { pinned: Some(false), x: Some(9.0), ..Default::default() }).unwrap();
+    assert_eq!((moved.pinned, moved.x), (false, 9.0));
+    delete_item(&c, &n.id).unwrap();
+}
+
+#[test]
+fn bulk_move_skips_pinned_and_reports_them() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let a = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    let p = create_item(&c, &b.id, note(1.0, 1.0, "p")).unwrap();
+    let d = create_item(&c, &b.id, note(2.0, 2.0, "d")).unwrap();
+    pin(&c, &p.id, true);
+    let skipped = move_items(&c, &b.id, &[mv(&a.id, 10.0, 10.0), mv(&p.id, 20.0, 20.0), mv(&d.id, 30.0, 30.0)]).unwrap();
+    assert_eq!(skipped, vec![p.id.clone()]);
+    let items = get_board(&c, &b.id).unwrap().items;
+    let at = |id: &str| items.iter().find(|i| i.id == id).map(|i| (i.x, i.y)).unwrap();
+    assert_eq!((at(&a.id), at(&p.id), at(&d.id)), ((10.0, 10.0), (1.0, 1.0), (30.0, 30.0)));
+    let before = get_board(&c, &b.id).unwrap().board.updated_at;
+    let all = move_items(&c, &b.id, &[mv(&p.id, 99.0, 99.0)]).unwrap();
+    assert_eq!(all, vec![p.id.clone()]);
+    assert_eq!(get_board(&c, &b.id).unwrap().board.updated_at, before, "nothing written, board not touched");
+}
+
+#[test]
+fn bulk_delete_skips_pinned_and_reports_them() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let a = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    let p = create_item(&c, &b.id, note(1.0, 1.0, "p")).unwrap();
+    create_link(&c, &b.id, &a.id, &p.id, None).unwrap();
+    pin(&c, &p.id, true);
+    let skipped = delete_items(&c, &b.id, &[a.id.clone(), p.id.clone()]).unwrap();
+    assert_eq!(skipped, vec![p.id.clone()]);
+    let d = get_board(&c, &b.id).unwrap();
+    assert_eq!(d.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), vec![p.id.clone()]);
+    assert!(d.links.is_empty(), "the deleted item's connector goes with it");
+    let foreign = create_board(&c, &w, "O").unwrap();
+    let other = create_item(&c, &foreign.id, note(0.0, 0.0, "x")).unwrap();
+    assert!(err(delete_items(&c, &b.id, &[p.id.clone(), other.id])).contains("on this board"));
+    assert_eq!(get_board(&c, &b.id).unwrap().items.len(), 1);
+}

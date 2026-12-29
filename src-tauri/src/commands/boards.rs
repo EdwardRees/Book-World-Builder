@@ -474,8 +474,15 @@ fn insert_item(conn: &Connection, board_id: &str, i: BoardItemInput, restore: Op
     get_item(conn, &id)
 }
 
+fn pinned_err() -> DbError {
+    DbError::Invalid("This item is pinned. Unpin it first.".into())
+}
+
 pub fn update_item(conn: &Connection, id: &str, u: BoardItemUpdate) -> DbResult<BoardItem> {
     let cur = get_item(conn, id)?;
+    if cur.pinned && u.pinned != Some(false) && (u.x.is_some() || u.y.is_some() || u.width.is_some() || u.height.is_some()) {
+        return Err(pinned_err());
+    }
     let (x, y) = (u.x.unwrap_or(cur.x), u.y.unwrap_or(cur.y));
     let (w, h) = (u.width.unwrap_or(cur.width), u.height.unwrap_or(cur.height));
     check_coord(x, "x")?;
@@ -505,7 +512,7 @@ pub fn update_item(conn: &Connection, id: &str, u: BoardItemUpdate) -> DbResult<
 
 /// Moves (and optionally resizes) several items of one board in one transaction (a drag, a resize, or a keyboard
 /// nudge flushed after a pause). All or nothing: one bad id, position or size rejects the whole batch.
-pub fn move_items(conn: &Connection, board_id: &str, moves: &[ItemMove]) -> DbResult<()> {
+pub fn move_items(conn: &Connection, board_id: &str, moves: &[ItemMove]) -> DbResult<Vec<String>> {
     board_world(conn, board_id)?;
     if moves.len() > MAX_BATCH {
         return Err(DbError::Invalid(format!("At most {MAX_BATCH} items can be moved at once.")));
@@ -522,7 +529,21 @@ pub fn move_items(conn: &Connection, board_id: &str, moves: &[ItemMove]) -> DbRe
     }
     let tx = conn.unchecked_transaction()?;
     let ts = now();
+    let mut skipped = Vec::new();
+    let mut applied = 0;
     for m in moves {
+        let pinned: Option<i64> = tx
+            .query_row("SELECT pinned FROM board_items WHERE id=?1 AND board_id=?2", params![m.id, board_id], |r| r.get(0))
+            .optional()?;
+        match pinned {
+            None => return Err(DbError::NotFound(format!("board item {} on this board", m.id))),
+            Some(p) if p != 0 => {
+                skipped.push(m.id.clone());
+                continue;
+            }
+            Some(_) => {}
+        }
+        applied += 1;
         let n = tx.execute(
             "UPDATE board_items SET x=?1, y=?2, width=coalesce(?3, width), height=coalesce(?4, height), updated_at=?5
              WHERE id=?6 AND board_id=?7",
@@ -532,16 +553,19 @@ pub fn move_items(conn: &Connection, board_id: &str, moves: &[ItemMove]) -> DbRe
             return Err(DbError::NotFound(format!("board item {} on this board", m.id)));
         }
     }
-    if !moves.is_empty() {
+    if applied > 0 {
         touch(&tx, board_id)?;
     }
     tx.commit()?;
-    Ok(())
+    Ok(skipped)
 }
 
 /// Deletes an item and the connectors attached to it.
 pub fn delete_item(conn: &Connection, id: &str) -> DbResult<()> {
     let cur = get_item(conn, id)?;
+    if cur.pinned {
+        return Err(pinned_err());
+    }
     conn.execute("DELETE FROM board_items WHERE id=?1", [id])?;
     touch(conn, &cur.board_id)?;
     Ok(())
@@ -549,23 +573,37 @@ pub fn delete_item(conn: &Connection, id: &str) -> DbResult<()> {
 
 /// Deletes several items of one board (and their connectors) in one transaction: all or nothing, so a group delete
 /// never leaves half of the group behind. An id that is not on this board rejects the whole batch.
-pub fn delete_items(conn: &Connection, board_id: &str, ids: &[String]) -> DbResult<()> {
+pub fn delete_items(conn: &Connection, board_id: &str, ids: &[String]) -> DbResult<Vec<String>> {
     board_world(conn, board_id)?;
     if ids.len() > MAX_BATCH {
         return Err(DbError::Invalid(format!("At most {MAX_BATCH} items can be deleted at once.")));
     }
     let tx = conn.unchecked_transaction()?;
+    let mut skipped = Vec::new();
+    let mut deleted = 0;
     for id in ids {
+        let pinned: Option<i64> = tx
+            .query_row("SELECT pinned FROM board_items WHERE id=?1 AND board_id=?2", params![id, board_id], |r| r.get(0))
+            .optional()?;
+        match pinned {
+            None => return Err(DbError::NotFound(format!("board item {id} on this board"))),
+            Some(p) if p != 0 => {
+                skipped.push(id.clone());
+                continue;
+            }
+            Some(_) => {}
+        }
+        deleted += 1;
         let n = tx.execute("DELETE FROM board_items WHERE id=?1 AND board_id=?2", params![id, board_id])?;
         if n == 0 {
             return Err(DbError::NotFound(format!("board item {id} on this board")));
         }
     }
-    if !ids.is_empty() {
+    if deleted > 0 {
         touch(&tx, board_id)?;
     }
     tx.commit()?;
-    Ok(())
+    Ok(skipped)
 }
 
 fn check_id(id: &str, what: &str) -> DbResult<()> {

@@ -660,7 +660,7 @@ pub fn update_board_item_cmd(db: State<Db>, id: String, update: BoardItemUpdate)
     db.with(|c| boards::update_item(c, &id, update))
 }
 
-pub fn move_board_items_cmd(db: State<Db>, board_id: String, moves: Vec<ItemMove>) -> DbResult<()> {
+pub fn move_board_items_cmd(db: State<Db>, board_id: String, moves: Vec<ItemMove>) -> DbResult<Vec<String>> {
     db.with(|c| boards::move_items(c, &board_id, &moves))
 }
 
@@ -672,7 +672,7 @@ pub fn restore_board_items_cmd(db: State<Db>, board_id: String, items: Vec<Board
     db.with(|c| boards::restore_items(c, &board_id, &items, &links))
 }
 
-pub fn delete_board_items_cmd(db: State<Db>, board_id: String, ids: Vec<String>) -> DbResult<()> {
+pub fn delete_board_items_cmd(db: State<Db>, board_id: String, ids: Vec<String>) -> DbResult<Vec<String>> {
     db.with(|c| boards::delete_items(c, &board_id, &ids))
 }
 
