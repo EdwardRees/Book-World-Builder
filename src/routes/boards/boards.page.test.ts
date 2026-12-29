@@ -530,7 +530,7 @@ describe('boards page', () => {
       expect(api.restoreBoardItems).toHaveBeenCalledTimes(1);
       const [boardId, items, links] = api.restoreBoardItems.mock.calls[0];
       expect(boardId).toBe('b1');
-      expect(items).toEqual([{ id: 'a', kind: 'note', x: 7, y: 9, width: 321, height: 99, z: 4, text: 'Alpha', color: null, entry_id: null, asset_id: null }]);
+      expect(items).toEqual([{ id: 'a', kind: 'note', x: 7, y: 9, width: 321, height: 99, z: 4, pinned: false, text: 'Alpha', color: null, entry_id: null, asset_id: null }]);
       expect(links).toEqual([{ id: 'l', from_item_id: 'a', to_item_id: 'b', label: 'rivals', direction: 'both' }]);
       expect(item('a').style.left).toBe('7px');
       expect(document.querySelectorAll('svg.links line')).toHaveLength(1);
