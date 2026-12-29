@@ -10,7 +10,7 @@ import type {
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
   EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate,
   PinInput, PinUpdate, RegionInput, RegionUpdate,
-  BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardLink, BoardLinkRestore, BoardRecord, BoardRestored, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, LinkDirection, LayoutView, NodePosition,
+  BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardLink, BoardLinkRestore, BoardRecord, BoardRestored, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, ItemZ, LayerOp, LinkDirection, LayoutView, NodePosition,
   BookEntryState, BookState, RevealPoint, SeriesBible,
   CharacterKnowledge, Fact, FactEdit, FactKnowers, IronyGap, Knowledge, KnowledgeEdit,
   CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership, SiblingLink, SiblingLinkInput, SiblingLinkUpdate, EntrySiblingLink, SiblingSuggestion,
@@ -268,12 +268,14 @@ export interface DataAdapter {
   /** Notes, entry cards (one per entry per board) and images (an image asset of the world). Colours are names. */
   createBoardItem(boardId: string, input: BoardItemInput): Promise<BoardItem>;
   updateBoardItem(id: string, update: BoardItemUpdate): Promise<BoardItem>;
-  /** Moves (and, when a move carries a width and height, resizes) several items at once, all or nothing. */
-  moveBoardItems(boardId: string, moves: ItemMove[]): Promise<void>;
+  /** Moves (and, when a move carries a width and height, resizes) several items at once, all or nothing. Pinned items stay put; the result lists their ids. */
+  moveBoardItems(boardId: string, moves: ItemMove[]): Promise<string[]>;
   /** Also removes the item's connectors. */
   deleteBoardItem(id: string): Promise<void>;
-  /** Deletes several items of the board (and their connectors) in one transaction, all or nothing. */
-  deleteBoardItems(boardId: string, ids: string[]): Promise<void>;
+  /** Deletes several items of the board (and their connectors) in one transaction, all or nothing. Pinned items are kept; the result lists their ids. */
+  deleteBoardItems(boardId: string, ids: string[]): Promise<string[]>;
+  /** Restacks the board (the chosen items keep their order relative to each other) and renumbers z as 0..n; returns the items whose z changed. */
+  reorderBoardItems(boardId: string, ids: string[], op: LayerOp): Promise<ItemZ[]>;
   /**
    * Puts items and connectors back with the ids, positions, sizes and stacking order they had (undo of a delete, redo of
    * a create), validated like new ones and all or nothing. Refuses an id that is in use.

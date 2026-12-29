@@ -4,7 +4,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import type { BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardLinkRestore, LinkDirection } from '$lib/types';
 
 const mk = (id: string, over: Partial<BoardItem> = {}): BoardItem => ({
-  id, board_id: 'b1', kind: 'note', x: 0, y: 0, width: 200, height: 160, z: 0, text: id, color: 'yellow', entry_id: null, entry_name: null,
+  id, board_id: 'b1', kind: 'note', x: 0, y: 0, width: 200, height: 160, z: 0, pinned: false, text: id, color: 'yellow', entry_id: null, entry_name: null,
   entry_type: null, entry_slug: null, entry_summary: null, asset_id: null, asset_alt: null, asset_width: null, asset_height: null, ...over
 });
 let detail: BoardDetail;

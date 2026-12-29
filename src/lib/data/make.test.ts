@@ -63,3 +63,12 @@ describe('series adapter methods', () => {
     expect(invoke).toHaveBeenCalledWith('purge_orphan_assets_cmd');
   });
 });
+
+describe('board layering adapter methods', () => {
+  it('reorderBoardItems calls reorder_board_items_cmd with the board, ids and operation', async () => {
+    const invoke = vi.fn().mockResolvedValue([]);
+    const data = makeAdapter(invoke);
+    await data.reorderBoardItems('b1', ['a', 'b'], 'front');
+    expect(invoke).toHaveBeenCalledWith('reorder_board_items_cmd', { boardId: 'b1', ids: ['a', 'b'], op: 'front' });
+  });
+});

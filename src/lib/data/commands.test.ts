@@ -20,7 +20,7 @@ describe('Tauri command registration', () => {
     }
   });
   it('includes the board commands', () => {
-    for (const n of ['list_boards_cmd', 'get_board_cmd', 'move_board_items_cmd', 'create_board_link_cmd', 'boards_for_entry_cmd', 'delete_board_items_cmd', 'restore_board_items_cmd', 'set_board_link_direction_cmd']) expect(registered.has(n)).toBe(true);
+    for (const n of ['list_boards_cmd', 'get_board_cmd', 'move_board_items_cmd', 'create_board_link_cmd', 'boards_for_entry_cmd', 'delete_board_items_cmd', 'reorder_board_items_cmd', 'restore_board_items_cmd', 'set_board_link_direction_cmd']) expect(registered.has(n)).toBe(true);
   });
   it('includes the sibling commands', () => {
     for (const n of ['create_sibling_link_cmd', 'update_sibling_link_cmd', 'delete_sibling_link_cmd', 'list_entry_sibling_links_cmd', 'suggest_entry_siblings_cmd']) expect(registered.has(n)).toBe(true);

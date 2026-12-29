@@ -151,6 +151,7 @@ export const WRITES: Readonly<Record<string, Marked>> = {
   moveBoardItems: null,
   deleteBoardItem: null,
   deleteBoardItems: null,
+  reorderBoardItems: null,
   restoreBoardItems: null,
   createBoardLink: null,
   updateBoardLink: null,

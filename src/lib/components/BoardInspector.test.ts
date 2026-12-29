@@ -8,7 +8,7 @@ import BoardList from './BoardList.svelte';
 import BoardMultiInspector from './BoardMultiInspector.svelte';
 
 const item = (id: string, over: Partial<BoardItem> = {}): BoardItem => ({
-  id, board_id: 'b', kind: 'note', x: 10, y: 20, width: 200, height: 160, z: 0, text: id, color: 'yellow', entry_id: null, entry_name: null,
+  id, board_id: 'b', kind: 'note', x: 10, y: 20, width: 200, height: 160, z: 0, pinned: false, text: id, color: 'yellow', entry_id: null, entry_name: null,
   entry_type: null, entry_slug: null, entry_summary: null, asset_id: null, asset_alt: null, asset_width: null, asset_height: null, ...over
 });
 const items = [

@@ -481,7 +481,7 @@
 
   // ---- applying an undo step or its inverse ----
   const asRestore = (i: BoardItem): BoardItemRestore => ({
-    id: i.id, kind: i.kind, x: i.x, y: i.y, width: i.width, height: i.height, z: i.z, text: i.text, color: i.color, entry_id: i.entry_id, asset_id: i.asset_id
+    id: i.id, kind: i.kind, x: i.x, y: i.y, width: i.width, height: i.height, z: i.z, pinned: i.pinned, text: i.text, color: i.color, entry_id: i.entry_id, asset_id: i.asset_id
   });
 
   /** Applies a command as it is written (undo applies the inverse). Returns false, with the error shown, when it could not be done. */
