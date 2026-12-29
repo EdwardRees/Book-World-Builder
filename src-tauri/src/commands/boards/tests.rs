@@ -661,3 +661,78 @@ fn bulk_delete_skips_pinned_and_reports_them() {
     assert!(err(delete_items(&c, &b.id, &[p.id.clone(), other.id])).contains("on this board"));
     assert_eq!(get_board(&c, &b.id).unwrap().items.len(), 1);
 }
+
+/// Four notes a, b, c, d (z 0..3) and their ids.
+fn four(c: &Connection) -> (String, Vec<String>) {
+    let w = ensure_default_book(c).unwrap().world_id;
+    let b = create_board(c, &w, "B").unwrap();
+    let ids = ["a", "b", "c", "d"].iter().map(|t| create_item(c, &b.id, note(0.0, 0.0, t)).unwrap().id).collect();
+    (b.id, ids)
+}
+
+/// The board's items back to front, as their text.
+fn order(c: &Connection, board: &str) -> (String, Vec<i64>) {
+    let items = get_board(c, board).unwrap().items;
+    (items.iter().map(|i| i.text.clone().unwrap()).collect(), items.iter().map(|i| i.z).collect())
+}
+
+fn sel(ids: &[String], which: &[usize]) -> Vec<String> {
+    which.iter().map(|i| ids[*i].clone()).collect()
+}
+
+#[test]
+fn front_and_back_keep_selected_relative_order() {
+    let c = open_in_memory().unwrap();
+    let (b, ids) = four(&c);
+    let changed = reorder_items(&c, &b, &sel(&ids, &[3, 1]), LayerOp::Front).unwrap();
+    assert_eq!(order(&c, &b), ("acbd".to_string(), vec![0, 1, 2, 3]));
+    assert_eq!(changed.iter().map(|z| (z.id.clone(), z.z)).collect::<Vec<_>>(), vec![(ids[2].clone(), 1), (ids[1].clone(), 2)]);
+    reorder_items(&c, &b, &sel(&ids, &[3, 1]), LayerOp::Back).unwrap();
+    assert_eq!(order(&c, &b), ("bdac".to_string(), vec![0, 1, 2, 3]));
+}
+
+#[test]
+fn forward_and_backward_move_one_step_past_unselected_neighbour() {
+    let c = open_in_memory().unwrap();
+    let (b, ids) = four(&c);
+    reorder_items(&c, &b, &sel(&ids, &[1]), LayerOp::Forward).unwrap();
+    assert_eq!(order(&c, &b).0, "acbd");
+    reorder_items(&c, &b, &sel(&ids, &[1]), LayerOp::Backward).unwrap();
+    assert_eq!(order(&c, &b).0, "abcd");
+    reorder_items(&c, &b, &sel(&ids, &[1, 2]), LayerOp::Forward).unwrap();
+    assert_eq!(order(&c, &b).0, "adbc");
+    let c2 = open_in_memory().unwrap();
+    let (b2, ids2) = four(&c2);
+    assert!(reorder_items(&c2, &b2, &sel(&ids2, &[0]), LayerOp::Backward).unwrap().is_empty(), "already at the back");
+    assert!(reorder_items(&c2, &b2, &sel(&ids2, &[3]), LayerOp::Forward).unwrap().is_empty(), "already in front");
+    assert!(reorder_items(&c2, &b2, &sel(&ids2, &[2, 3]), LayerOp::Front).unwrap().is_empty(), "already the top two");
+}
+
+#[test]
+fn reorder_renormalises_duplicate_and_sparse_z() {
+    let c = open_in_memory().unwrap();
+    let (b, ids) = four(&c);
+    for (id, z) in [(&ids[0], 5), (&ids[1], 5), (&ids[2], 900), (&ids[3], 900)] {
+        c.execute("UPDATE board_items SET z=?1 WHERE id=?2", params![z, id]).unwrap();
+    }
+    reorder_items(&c, &b, &sel(&ids, &[0]), LayerOp::Front).unwrap();
+    assert_eq!(order(&c, &b), ("bcda".to_string(), vec![0, 1, 2, 3]));
+}
+
+#[test]
+fn reorder_works_on_pinned_items_and_rejects_bad_requests() {
+    let c = open_in_memory().unwrap();
+    let (b, ids) = four(&c);
+    pin(&c, &ids[0], true);
+    reorder_items(&c, &b, &sel(&ids, &[0]), LayerOp::Front).unwrap();
+    assert_eq!(order(&c, &b).0, "bcda");
+    let w = get_board(&c, &b).unwrap().board.world_id;
+    let other = create_board(&c, &w, "O").unwrap();
+    let foreign = create_item(&c, &other.id, note(0.0, 0.0, "x")).unwrap();
+    assert!(err(reorder_items(&c, &b, &[foreign.id], LayerOp::Front)).contains("on this board"));
+    assert!(err(reorder_items(&c, &b, &["nope".to_string()], LayerOp::Front)).contains("on this board"));
+    assert!(err(reorder_items(&c, &b, &[], LayerOp::Front)).contains("Select at least one item"));
+    let many: Vec<String> = (0..1001).map(|i| format!("m{i}")).collect();
+    assert!(err(reorder_items(&c, &b, &many, LayerOp::Front)).contains("At most"));
+    assert_eq!(order(&c, &b).0, "bcda");
+}

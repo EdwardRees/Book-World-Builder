@@ -606,6 +606,80 @@ pub fn delete_items(conn: &Connection, board_id: &str, ids: &[String]) -> DbResu
     Ok(skipped)
 }
 
+/// A layering change: all the way to the front or back, or one step past the nearest item that is not selected.
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum LayerOp {
+    Front,
+    Back,
+    Forward,
+    Backward,
+}
+
+/// An item's stacking order after a reorder.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct ItemZ {
+    pub id: String,
+    pub z: i64,
+}
+
+/// Restacks the board: moves the chosen items as `op` says (they keep their order relative to each other), then
+/// renumbers every item's `z` as 0..n in stacking order, so values never drift toward the limit. Returns the items
+/// whose `z` changed, back to front; nothing changed means no write. Pinned items can be reordered (a pin locks
+/// position and size, not stacking).
+pub fn reorder_items(conn: &Connection, board_id: &str, ids: &[String], op: LayerOp) -> DbResult<Vec<ItemZ>> {
+    board_world(conn, board_id)?;
+    if ids.len() > MAX_BATCH {
+        return Err(DbError::Invalid(format!("At most {MAX_BATCH} items can be reordered at once.")));
+    }
+    if ids.is_empty() {
+        return Err(DbError::Invalid("Select at least one item.".into()));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let current: Vec<(String, i64)> = tx
+        .prepare("SELECT id, z FROM board_items WHERE board_id=?1 ORDER BY z, rowid")?
+        .query_map([board_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for id in ids {
+        if !current.iter().any(|(i, _)| i == id) {
+            return Err(DbError::NotFound(format!("board item {id} on this board")));
+        }
+    }
+    let chosen = |id: &str| ids.iter().any(|i| i == id);
+    let mut order: Vec<&(String, i64)> = current.iter().collect();
+    match op {
+        LayerOp::Front => order.sort_by_key(|(id, _)| chosen(id)),
+        LayerOp::Back => order.sort_by_key(|(id, _)| !chosen(id)),
+        LayerOp::Forward => {
+            for i in (0..order.len().saturating_sub(1)).rev() {
+                if chosen(&order[i].0) && !chosen(&order[i + 1].0) {
+                    order.swap(i, i + 1);
+                }
+            }
+        }
+        LayerOp::Backward => {
+            for i in 1..order.len() {
+                if chosen(&order[i].0) && !chosen(&order[i - 1].0) {
+                    order.swap(i, i - 1);
+                }
+            }
+        }
+    }
+    let mut changed = Vec::new();
+    for (z, (id, old)) in order.iter().enumerate() {
+        let z = z as i64;
+        if *old != z {
+            tx.execute("UPDATE board_items SET z=?1 WHERE id=?2", params![z, id])?;
+            changed.push(ItemZ { id: id.clone(), z });
+        }
+    }
+    if !changed.is_empty() {
+        touch(&tx, board_id)?;
+    }
+    tx.commit()?;
+    Ok(changed)
+}
+
 fn check_id(id: &str, what: &str) -> DbResult<()> {
     if !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         Ok(())

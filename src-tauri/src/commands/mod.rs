@@ -27,7 +27,7 @@ use assets::{Asset, AssetUsage, DeleteReport, MissingAlt, PurgeReport};
 use book_states::{BookEntryState, BookState, SeriesBible};
 use book_styles::StyleState;
 use boards::{BoardItemRestore, BoardLinkRestore, BoardRestored};
-use boards::{BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove};
+use boards::{BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, ItemZ, LayerOp};
 use books::{BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, ShelfWorld};
 use chapters::*;
 use entries::*;
@@ -674,6 +674,10 @@ pub fn restore_board_items_cmd(db: State<Db>, board_id: String, items: Vec<Board
 
 pub fn delete_board_items_cmd(db: State<Db>, board_id: String, ids: Vec<String>) -> DbResult<Vec<String>> {
     db.with(|c| boards::delete_items(c, &board_id, &ids))
+}
+
+pub fn reorder_board_items_cmd(db: State<Db>, board_id: String, ids: Vec<String>, op: LayerOp) -> DbResult<Vec<ItemZ>> {
+    db.with(|c| boards::reorder_items(c, &board_id, &ids, op))
 }
 
 pub fn create_board_link_cmd(db: State<Db>, board_id: String, from_item_id: String, to_item_id: String, label: Option<String>, direction: Option<String>) -> DbResult<BoardLink> {
