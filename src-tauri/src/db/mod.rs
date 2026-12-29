@@ -299,7 +299,8 @@ pub(crate) mod tests {
         assert_eq!(conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
         assert_eq!(conn.prepare("PRAGMA foreign_key_check").unwrap().query_map([], |_| Ok(())).unwrap().count(), 0);
 
-        // The new tables work with the old data, and running again changes nothing.
+        // The new tables work with the old data (the board code targets the latest schema, so bring it up to date first), and running again changes nothing.
+        migrate(&conn).unwrap();
         let b = crate::commands::boards::create_board(&conn, "w", "Ideas").unwrap();
         let item = crate::commands::boards::create_item(
             &conn,
