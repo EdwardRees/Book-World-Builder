@@ -65,6 +65,7 @@ pub struct BoardItem {
     pub width: f64,
     pub height: f64,
     pub z: i64,
+    pub pinned: bool,
     pub text: Option<String>,
     pub color: Option<String>,
     pub entry_id: Option<String>,
@@ -119,6 +120,7 @@ pub struct BoardItemUpdate {
     pub width: Option<f64>,
     pub height: Option<f64>,
     pub z: Option<i64>,
+    pub pinned: Option<bool>,
     #[serde(default, deserialize_with = "double_option")]
     pub text: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
@@ -152,6 +154,8 @@ pub struct BoardItemRestore {
     pub color: Option<String>,
     pub entry_id: Option<String>,
     pub asset_id: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 /// A connector as it was, to put back. Both ends must be on the board once the items of the same call are back.
@@ -327,7 +331,7 @@ pub fn list_boards(conn: &Connection, world_id: &str) -> DbResult<Vec<BoardSumma
 }
 
 const ITEM_SELECT: &str = "SELECT i.id, i.board_id, i.kind, i.x, i.y, i.width, i.height, i.z, i.text, i.color,
-        i.entry_id, e.name, e.type, e.slug, e.summary, i.asset_id, a.alt_text, a.width, a.height
+        i.entry_id, e.name, e.type, e.slug, e.summary, i.asset_id, a.alt_text, a.width, a.height, i.pinned
      FROM board_items i LEFT JOIN entries e ON e.id = i.entry_id LEFT JOIN assets a ON a.id = i.asset_id";
 
 fn row_item(r: &rusqlite::Row) -> rusqlite::Result<BoardItem> {
@@ -351,6 +355,7 @@ fn row_item(r: &rusqlite::Row) -> rusqlite::Result<BoardItem> {
         asset_alt: r.get(16)?,
         asset_width: r.get(17)?,
         asset_height: r.get(18)?,
+        pinned: r.get::<_, i64>(19)? != 0,
     })
 }
 
@@ -385,7 +390,7 @@ pub fn create_item(conn: &Connection, board_id: &str, i: BoardItemInput) -> DbRe
 /// keeps that id and z, and a note's colour is taken as given (null stays "default"); otherwise a new id is made, the
 /// item goes to the front and a note starts yellow. Every other rule (kind, limits, same world, one card per entry)
 /// is the same for both.
-fn insert_item(conn: &Connection, board_id: &str, i: BoardItemInput, restore: Option<(&str, i64)>) -> DbResult<BoardItem> {
+fn insert_item(conn: &Connection, board_id: &str, i: BoardItemInput, restore: Option<(&str, i64, bool)>) -> DbResult<BoardItem> {
     let world = board_world(conn, board_id)?;
     let kind = i.kind.trim().to_ascii_lowercase();
     if !KINDS.contains(&kind.as_str()) {
@@ -455,15 +460,15 @@ fn insert_item(conn: &Connection, board_id: &str, i: BoardItemInput, restore: Op
         h = v;
     }
     let color = if restore.is_none() && kind == "note" && color.is_none() { Some("yellow".to_string()) } else { color };
-    let (id, z) = match restore {
-        Some((id, z)) => (id.to_string(), z),
-        None => (new_id(), conn.query_row("SELECT coalesce(max(z), -1) + 1 FROM board_items WHERE board_id=?1", [board_id], |r| r.get(0))?),
+    let (id, z, pinned) = match restore {
+        Some((id, z, pinned)) => (id.to_string(), z, pinned),
+        None => (new_id(), conn.query_row("SELECT coalesce(max(z), -1) + 1 FROM board_items WHERE board_id=?1", [board_id], |r| r.get(0))?, false),
     };
     let ts = now();
     conn.execute(
-        "INSERT INTO board_items (id, board_id, kind, x, y, width, height, z, text, color, entry_id, asset_id, created_at, updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13)",
-        params![id, board_id, kind, i.x, i.y, w, h, z, text, color, i.entry_id, i.asset_id, ts],
+        "INSERT INTO board_items (id, board_id, kind, x, y, width, height, z, text, color, entry_id, asset_id, pinned, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14)",
+        params![id, board_id, kind, i.x, i.y, w, h, z, text, color, i.entry_id, i.asset_id, pinned, ts],
     )?;
     touch(conn, board_id)?;
     get_item(conn, &id)
@@ -485,13 +490,14 @@ pub fn update_item(conn: &Connection, id: &str, u: BoardItemUpdate) -> DbResult<
         Some(c) => clean_color(c)?,
         None => cur.color,
     };
+    let pinned = u.pinned.unwrap_or(cur.pinned);
     let z = u.z.unwrap_or(cur.z);
     if z.abs() > 1_000_000 {
         return Err(DbError::Invalid("Stacking order is out of range.".into()));
     }
     conn.execute(
-        "UPDATE board_items SET x=?1, y=?2, width=?3, height=?4, z=?5, text=?6, color=?7, updated_at=?8 WHERE id=?9",
-        params![x, y, w, h, z, text, color, now(), id],
+        "UPDATE board_items SET x=?1, y=?2, width=?3, height=?4, z=?5, text=?6, color=?7, pinned=?8, updated_at=?9 WHERE id=?10",
+        params![x, y, w, h, z, text, color, pinned, now(), id],
     )?;
     touch(conn, &cur.board_id)?;
     get_item(conn, id)
@@ -602,7 +608,7 @@ pub fn restore_items(conn: &Connection, board_id: &str, items: &[BoardItemRestor
             entry_id: i.entry_id.clone(),
             asset_id: i.asset_id.clone(),
         };
-        done.items.push(insert_item(&tx, board_id, input, Some((&i.id, i.z)))?);
+        done.items.push(insert_item(&tx, board_id, input, Some((&i.id, i.z, i.pinned)))?);
     }
     for l in links {
         check_id(&l.id, "Connector")?;

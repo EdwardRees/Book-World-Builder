@@ -287,6 +287,7 @@ fn as_restore(i: &BoardItem) -> BoardItemRestore {
         color: i.color.clone(),
         entry_id: i.entry_id.clone(),
         asset_id: i.asset_id.clone(),
+        pinned: i.pinned,
     }
 }
 
@@ -412,7 +413,7 @@ fn restored_items_count_against_the_item_limit() {
         )
         .unwrap();
     }
-    let one = BoardItemRestore { id: "extra".into(), kind: "note".into(), x: 0.0, y: 0.0, width: 50.0, height: 50.0, z: 0, text: None, color: None, entry_id: None, asset_id: None };
+    let one = BoardItemRestore { id: "extra".into(), kind: "note".into(), x: 0.0, y: 0.0, width: 50.0, height: 50.0, z: 0, text: None, color: None, entry_id: None, asset_id: None, pinned: false };
     assert!(err(restore_items(&c, &b.id, &[one], &[])).contains("at most"));
 }
 
@@ -552,4 +553,46 @@ fn schema_rejects_inconsistent_items_even_if_rust_is_bypassed() {
     assert!(ins("entry", None).is_err());
     assert!(ins("note", Some("x")).is_err());
     assert!(ins("bogus", None).is_err());
+}
+
+#[test]
+fn items_start_unpinned_and_pin_round_trips() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let n = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    assert!(!n.pinned);
+    let p = update_item(&c, &n.id, BoardItemUpdate { pinned: Some(true), ..Default::default() }).unwrap();
+    assert!(p.pinned);
+    assert!(get_board(&c, &b.id).unwrap().items[0].pinned);
+    let u = update_item(&c, &n.id, BoardItemUpdate { pinned: Some(false), ..Default::default() }).unwrap();
+    assert!(!u.pinned);
+}
+
+#[test]
+fn restore_keeps_pinned() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let n = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    let mut r = as_restore(&n);
+    r.id = "restored-1".into();
+    r.pinned = true;
+    let done = restore_items(&c, &b.id, &[r], &[]).unwrap();
+    assert!(done.items[0].pinned);
+}
+
+#[test]
+fn existing_rows_migrate_as_unpinned() {
+    let c = Connection::open_in_memory().unwrap();
+    crate::db::configure(&c).unwrap();
+    crate::db::migrate_to(&c, 17).unwrap();
+    let b = ensure_default_book(&c).unwrap();
+    c.execute("INSERT INTO boards (id, world_id, name, created_at, updated_at) VALUES ('bd', ?1, 'B', 't', 't')", [&b.world_id]).unwrap();
+    c.execute(
+        "INSERT INTO board_items (id, board_id, kind, x, y, width, height, z, text, created_at, updated_at) VALUES ('it','bd','note',0,0,10,10,0,'x','t','t')",
+        [],
+    )
+    .unwrap();
+    crate::db::migrate_to(&c, 18).unwrap();
+    let pinned: i64 = c.query_row("SELECT pinned FROM board_items WHERE id='it'", [], |r| r.get(0)).unwrap();
+    assert_eq!(pinned, 0);
 }
