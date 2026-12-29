@@ -903,4 +903,68 @@ describe('pinned items and layering on the page', () => {
     await settle();
     expect(api.reorderBoardItems).toHaveBeenCalledWith('b1', ['a'], 'back');
   });
+
+  describe('pin changes reach the server before the moves and deletes that depend on them', () => {
+    const unpin = () => { field('Pin in place').click(); flushSync(); };
+    const order = (a: { mock: { invocationCallOrder: number[] } }, b: { mock: { invocationCallOrder: number[] } }) => a.mock.invocationCallOrder[0] < b.mock.invocationCallOrder[0];
+
+    it('an unpin followed at once by a move is saved before the move', async () => {
+      pinA();
+      await open();
+      item('a').focus();
+      await settle();
+      unpin();
+      key(item('a'), 'ArrowRight');
+      expect(item('a').style.left).toBe('10px');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.updateBoardItem).toHaveBeenCalledWith('a', { pinned: false });
+      expect(api.moveBoardItems).toHaveBeenCalledWith('b1', [{ id: 'a', x: 10, y: 0 }]);
+      expect(order(api.updateBoardItem, api.moveBoardItems)).toBe(true);
+    });
+
+    it('an unpin followed at once by a delete is saved before the delete', async () => {
+      pinA();
+      await open();
+      item('a').focus();
+      await settle();
+      unpin();
+      button('Delete note').click();
+      flushSync();
+      button('Yes, delete').click();
+      await settle();
+      expect(api.updateBoardItem).toHaveBeenCalledWith('a', { pinned: false });
+      expect(api.deleteBoardItem).toHaveBeenCalledWith('a');
+      expect(order(api.updateBoardItem, api.deleteBoardItem)).toBe(true);
+    });
+
+    it('a move the server skipped because the item is pinned there is put back and reported', async () => {
+      await open();
+      item('a').focus();
+      await settle();
+      detail.items = [mk('a', { text: 'Alpha', pinned: true }), mk('b', { text: 'Beta', x: 400 })]; // pinned on the server, unpinned here
+      api.moveBoardItems.mockResolvedValueOnce(['a']);
+      key(item('a'), 'ArrowRight');
+      await vi.advanceTimersByTimeAsync(500);
+      await settle();
+      expect(item('a').style.left).toBe('0px');
+      expect(item('a').classList.contains('pinned')).toBe(true);
+      expect(document.querySelector('[role=alert]')!.textContent).toContain('pinned');
+    });
+
+    it('redoing a delete that the server only partly did is finished, not left as a step that can never succeed', async () => {
+      await open();
+      ctrlA();
+      key(item('a'), 'Delete');
+      await settle();
+      button('Yes, delete').click();
+      await settle();
+      key(document.body, 'z', { ctrlKey: true });
+      await settle();
+      api.deleteBoardItems.mockResolvedValueOnce(['a']);
+      key(document.body, 'z', { ctrlKey: true, shiftKey: true });
+      await settle();
+      const redo = [...document.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'Redo')!;
+      expect(redo.disabled).toBe(true);
+    });
+  });
 });

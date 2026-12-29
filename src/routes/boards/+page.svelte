@@ -69,8 +69,43 @@
   // ---- saving: positions and edits are applied locally at once and sent after a pause ----
   let boardId: string | null = null;
   const saveFailed = (e: unknown) => { error = `Some changes could not be saved (they will be retried): ${e}`; };
-  const moves = createMoveQueue(async (m) => { if (boardId) await data.moveBoardItems(boardId, m); }, 400, saveFailed);
   const patches = new Map<string, BoardItemUpdate>();
+  /** Sends the waiting unpins now: a pinned item on the server refuses to move, so an unpin must land before a move that follows it. */
+  async function flushUnpins() {
+    const unpins = [...patches.entries()].filter(([, p]) => p.pinned === false);
+    for (const [id, patch] of unpins) {
+      patches.delete(id);
+      try {
+        await data.updateBoardItem(id, patch);
+      } catch (e) {
+        patches.set(id, { ...patch, ...patches.get(id) });
+        throw e;
+      }
+    }
+  }
+  const moves = createMoveQueue(async (m) => {
+    if (!boardId) return;
+    await flushUnpins();
+    const skipped = (await data.moveBoardItems(boardId, m)) ?? [];
+    if (skipped.length) void resyncItems(skipped);
+  }, 400, saveFailed);
+  /** Items the server would not move (pinned there): show them as the server has them, and say so. */
+  async function resyncItems(ids: string[]) {
+    const id = boardId;
+    if (!id) return;
+    const fresh = await run(() => data.getBoard(id));
+    if (!fresh || !detail || boardId !== id) return;
+    const byId = new Map(fresh.items.map((i) => [i.id, i]));
+    patchLocalMany(new Map(ids.flatMap((i) => { const f = byId.get(i); return f ? [[i, { x: f.x, y: f.y, width: f.width, height: f.height, pinned: f.pinned }] as const] : []; })));
+    error = `${pinnedWere(ids.length)} left in place because they are pinned.`;
+  }
+  /** Drops the edits still waiting for an item that is about to be deleted, except a pin change, which the delete depends on. */
+  function dropEdits(id: string) {
+    moves.forget(id);
+    const p = patches.get(id);
+    if (p && 'pinned' in p) patches.set(id, { pinned: p.pinned });
+    else patches.delete(id);
+  }
   const patchSaver = debounced(async () => {
     const batch = [...patches.entries()];
     patches.clear();
@@ -453,7 +488,7 @@
     const gone = selectedItems.filter((i) => !i.pinned);
     if (!gone.length) { confirmItemDelete = false; say("Pinned items can't be deleted. Unpin them first."); return; }
     const ids = gone.map((i) => i.id);
-    for (const id of ids) { moves.forget(id); patches.delete(id); }
+    for (const id of ids) dropEdits(id);
     await flushAll();
     const r = ids.length === 1 ? await run(() => data.deleteBoardItem(ids[0])) : await run(() => data.deleteBoardItems(detail!.board.id, ids));
     if (r === undefined && error) return;
@@ -550,7 +585,7 @@
         return true;
       }
       case 'remove': {
-        for (const i of c.items) { moves.forget(i.id); patches.delete(i.id); }
+        for (const i of c.items) dropEdits(i.id);
         await flushAll();
         const ids = c.items.map((i) => i.id);
         const set = new Set(ids);
@@ -567,8 +602,9 @@
           // Pinned since: the server kept them, so they stay on the board; the rest are gone.
           const gone = new Set(ids.filter((id) => !kept.includes(id)));
           detail = { ...detail, items: detail.items.filter((i) => !gone.has(i.id)), links: detail.links.filter((l) => !gone.has(l.from_item_id) && !gone.has(l.to_item_id)) };
-          error = `${pinnedWere(kept.length)} left on the board. Unpin ${kept.length === 1 ? 'it' : 'them'} and try again.`;
-          return false;
+          error = `${pinnedWere(kept.length)} left on the board because they are pinned.`;
+          confirmItemDelete = false;
+          return true; // the rest is done; retrying would only ask for rows that are already gone
         }
         for (const l of c.links) {
           if (set.has(l.from_item_id) || set.has(l.to_item_id)) continue; // went with its item
