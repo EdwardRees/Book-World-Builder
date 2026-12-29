@@ -861,4 +861,46 @@ describe('pinned items and layering on the page', () => {
     expect(api.deleteBoardItem).not.toHaveBeenCalled();
     expect(api.deleteBoardItems).not.toHaveBeenCalled();
   });
+
+  it('pins the selected item from the panel: shown at once, saved once, and one undo step', async () => {
+    await open();
+    item('a').focus();
+    await settle();
+    field('Pin in place').click();
+    flushSync();
+    expect(item('a').classList.contains('pinned')).toBe(true);
+    expect(item('a').getAttribute('aria-label')).toContain('pinned');
+    expect(live()).toBe('Pinned item.');
+    await vi.advanceTimersByTimeAsync(600);
+    expect(api.updateBoardItem).toHaveBeenCalledTimes(1);
+    expect(api.updateBoardItem).toHaveBeenCalledWith('a', { pinned: true });
+    key(item('a'), 'z', { ctrlKey: true });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(item('a').classList.contains('pinned')).toBe(false);
+    expect(api.updateBoardItem).toHaveBeenLastCalledWith('a', { pinned: false });
+  });
+
+  it('Pin all pins every selected item, and the button then offers Unpin all', async () => {
+    await open();
+    ctrlA();
+    button('Pin all').click();
+    flushSync();
+    expect(item('a').classList.contains('pinned') && item('b').classList.contains('pinned')).toBe(true);
+    expect(button('Unpin all')).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(api.updateBoardItem).toHaveBeenCalledWith('a', { pinned: true });
+    expect(api.updateBoardItem).toHaveBeenCalledWith('b', { pinned: true });
+  });
+
+  it('a pinned item still takes layer commands from the panel, but its position fields and delete are locked', async () => {
+    pinA();
+    await open();
+    item('a').focus();
+    await settle();
+    expect(field('X').disabled).toBe(true);
+    expect(button('Delete note').disabled).toBe(true);
+    button('Send to back').click();
+    await settle();
+    expect(api.reorderBoardItems).toHaveBeenCalledWith('b1', ['a'], 'back');
+  });
 });

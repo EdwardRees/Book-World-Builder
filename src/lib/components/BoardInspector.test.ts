@@ -21,10 +21,10 @@ let app: ReturnType<typeof mount> | undefined;
 afterEach(() => { if (app) unmount(app); app = undefined; document.body.innerHTML = ''; });
 
 function setup(over: Record<string, unknown> = {}) {
-  const log = { update: [] as BoardItemUpdate[], front: 0, connect: [] as [string, string | null, string][], disconnect: [] as string[], label: [] as [string, string | null][], req: 0, cancel: 0, confirm: 0 };
+  const log = { update: [] as BoardItemUpdate[], layer: [] as string[], pin: [] as boolean[], connect: [] as [string, string | null, string][], disconnect: [] as string[], label: [] as [string, string | null][], req: 0, cancel: 0, confirm: 0 };
   const props = reactive({
     item: items[0], items, links, confirmDelete: false,
-    onupdate: (p: BoardItemUpdate) => log.update.push(p), onfront: () => log.front++,
+    onupdate: (p: BoardItemUpdate) => log.update.push(p), onlayer: (op: string) => log.layer.push(op), onpin: (v: boolean) => log.pin.push(v),
     onconnect: (to: string, l: string | null, d: string) => log.connect.push([to, l, d]), ondisconnect: (id: string) => log.disconnect.push(id),
     onlabel: (id: string, l: string | null) => log.label.push([id, l]), onrequestdelete: () => log.req++,
     oncanceldelete: () => log.cancel++, onconfirmdelete: () => log.confirm++, ...over
@@ -68,7 +68,7 @@ describe('BoardInspector', () => {
     change(field('Colour'), '');
     button('Bring to front').click();
     expect(log.update).toEqual([{ text: 'New words\nline 2' }, { text: null }, { color: 'pink' }, { color: null }]);
-    expect(log.front).toBe(1);
+    expect(log.layer).toEqual(['front']);
   });
 
   it('uses "Caption" for entry cards and offers a link to the entry', () => {
@@ -156,19 +156,72 @@ describe('BoardInspector arrowheads', () => {
   });
 });
 
+describe('BoardInspector pin and layers', () => {
+  it('has a "Pin in place" checkbox that reflects and changes the pin', () => {
+    const { log, props } = setup();
+    const box = field('Pin in place');
+    expect(box.checked).toBe(false);
+    box.click();
+    flushSync();
+    expect(log.pin).toEqual([true]);
+    props.item = { ...items[0], pinned: true };
+    flushSync();
+    expect(field('Pin in place').checked).toBe(true);
+    field('Pin in place').click();
+    expect(log.pin).toEqual([true, false]);
+  });
+
+  it('offers the four layer actions, which keep working on a pinned item', () => {
+    const { log } = setup({ item: { ...items[0], pinned: true } });
+    for (const t of ['Bring to front', 'Bring forward', 'Send backward', 'Send to back']) {
+      expect(button(t).disabled).toBe(false);
+      button(t).click();
+    }
+    expect(log.layer).toEqual(['front', 'forward', 'backward', 'back']);
+  });
+
+  it('locks position, size and delete while pinned, and says how to unlock', () => {
+    setup({ item: { ...items[0], pinned: true } });
+    for (const l of ['X', 'Y', 'Width', 'Height']) expect(field(l).disabled).toBe(true);
+    expect(button('Delete note').disabled).toBe(true);
+    expect(document.querySelector('.inspector')!.textContent).toContain('Unpin to delete');
+    expect(field('Text').disabled).toBe(false);
+    expect(field('Colour').disabled).toBe(false);
+  });
+
+  it('leaves the fields and delete enabled when not pinned', () => {
+    setup();
+    for (const l of ['X', 'Y', 'Width', 'Height']) expect(field(l).disabled).toBe(false);
+    expect(button('Delete note').disabled).toBe(false);
+  });
+});
+
 describe('BoardMultiInspector', () => {
   function multi(selected: BoardItem[], over: Record<string, unknown> = {}) {
-    const log = { color: [] as (string | null)[], clear: 0, req: 0, cancel: 0, confirm: 0 };
+    const log = { color: [] as (string | null)[], layer: [] as string[], pin: [] as boolean[], clear: 0, req: 0, cancel: 0, confirm: 0 };
     app = mount(BoardMultiInspector, {
       target: document.body,
       props: {
-        items: selected, linkCount: 0, confirmDelete: false, oncolor: (c: string | null) => log.color.push(c), onclear: () => log.clear++,
+        items: selected, linkCount: 0, confirmDelete: false, oncolor: (c: string | null) => log.color.push(c), onlayer: (op: string) => log.layer.push(op), onpin: (v: boolean) => log.pin.push(v), onclear: () => log.clear++,
         onrequestdelete: () => log.req++, oncanceldelete: () => log.cancel++, onconfirmdelete: () => log.confirm++, ...over
       }
     });
     flushSync();
     return log;
   }
+
+  it('pins everything selected, then offers to unpin once all are pinned; layer buttons apply to the selection', () => {
+    const log = multi([items[0], { ...items[1], pinned: true }]);
+    button('Pin all').click();
+    expect(log.pin).toEqual([true]);
+    unmount(app!); app = undefined; document.body.innerHTML = '';
+    const again = multi([{ ...items[0], pinned: true }, { ...items[1], pinned: true }]);
+    expect(document.body.textContent).not.toContain('Pin all');
+    button('Unpin all').click();
+    expect(again.pin).toEqual([false]);
+    for (const t of ['Bring to front', 'Bring forward', 'Send backward', 'Send to back']) button(t).click();
+    expect(again.layer).toEqual(['front', 'forward', 'backward', 'back']);
+  });
 
   it('shows a count and the names, and sets one colour for all', () => {
     const log = multi([items[0], items[1], items[3]]);

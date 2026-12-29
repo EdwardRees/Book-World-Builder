@@ -305,7 +305,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
 <div bind:this={viewport} bind:clientWidth={w} bind:clientHeight={h} class="viewport" class:selecting={dragSelects} role="application" tabindex="0"
      aria-roledescription="board"
-     aria-label="Board canvas. Plus and minus zoom, arrow keys pan. Tab moves between items; arrow keys move the selected items, Alt plus arrow keys resize the focused item, Shift for larger steps; Delete removes them. Control or Command plus A selects all; Shift plus Space adds the focused item to the selection."
+     aria-label="Board canvas. Plus and minus zoom, arrow keys pan. Tab moves between items; arrow keys move the selected items, Alt plus arrow keys resize the focused item, Shift for larger steps; Delete removes them. Control or Command plus A selects all; Shift plus Space adds the focused item to the selection. Control or Command plus a square bracket moves the selection one layer back or forward; add Shift for the very back or front. Pinned items stay where they are."
      onpointerdown={downBackground} onpointermove={move} onpointerup={up} onpointercancel={up}
      onfocusout={(e) => { if (!viewport?.contains(e.relatedTarget as Node | null)) extending = false; }}
      onkeydown={canvasKey}>

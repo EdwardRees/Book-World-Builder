@@ -430,7 +430,13 @@
   /** Layer changes run one at a time, in the order asked, so quick repeated key presses cannot overtake each other. */
   let layering: Promise<void> = Promise.resolve();
   const layer = (ids: string[], op: LayerOp) => (layering = layering.then(() => doLayer(ids, op)));
-  const front = () => void layer(selectedIds, 'front');
+  function setPinned(ids: string[], pinned: boolean) {
+    const mine = detail?.items.filter((i) => ids.includes(i.id)) ?? [];
+    if (!mine.length) return;
+    const what = mine.length === 1 ? itemTitle(mine[0]) : countItems(mine.length);
+    patchItems(mine.map((i) => i.id), { pinned }, `${pinned ? 'Pin' : 'Unpin'} ${what}`);
+    say(`${pinned ? 'Pinned' : 'Unpinned'} ${mine.length === 1 ? 'item' : countItems(mine.length)}.`);
+  }
 
   async function requestDelete(asked: string[]) {
     const ids = asked.filter((id) => !isPinned(id));
@@ -732,13 +738,13 @@
   {#if detail && selected}
     {#key selected.id}
       <BoardInspector item={selected} items={detail.items} links={detail.links} confirmDelete={confirmItemDelete}
-                      {lockImages} onlockimages={(v) => (lockImages = v)} {onupdate} onfront={front} onconnect={(to, l, d) => void connect(to, l, d)} ondisconnect={(id) => void disconnect(id)}
+                      {lockImages} onlockimages={(v) => (lockImages = v)} {onupdate} onlayer={(op) => void layer(selectedIds, op)} onpin={(v) => setPinned(selectedIds, v)} onconnect={(to, l, d) => void connect(to, l, d)} ondisconnect={(id) => void disconnect(id)}
                       onlabel={(id, l) => void relabel(id, l)} ondirection={(id, d) => void setDirection(id, d)} onrequestdelete={() => (confirmItemDelete = true)}
                       oncanceldelete={() => (confirmItemDelete = false)} onconfirmdelete={() => void confirmDelete()} />
     {/key}
   {:else if detail && selectedItems.length > 1}
     <BoardMultiInspector items={selectedItems} linkCount={linksOfSelection} confirmDelete={confirmItemDelete}
-                         oncolor={setColor} onclear={() => setSelection([])} onrequestdelete={() => void requestDelete(selectedIds)}
+                         oncolor={setColor} onlayer={(op) => void layer(selectedIds, op)} onpin={(v) => setPinned(selectedIds, v)} onclear={() => setSelection([])} onrequestdelete={() => void requestDelete(selectedIds)}
                          oncanceldelete={() => (confirmItemDelete = false)} onconfirmdelete={() => void confirmDelete()} />
   {:else if detail}
     <h2>Selected item</h2>
