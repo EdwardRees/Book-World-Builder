@@ -29,6 +29,7 @@
     onselectset,
     onmove,
     onresize,
+    onpinned,
     ondelete
   }: {
     items: BoardItem[];
@@ -49,6 +50,8 @@
     onmove: (moves: { id: string; x: number; y: number }[], commit: boolean, via: 'pointer' | 'key') => void;
     /** An item was resized with a handle (`via` pointer; `commit` on release) or Alt+arrow (`via` key). */
     onresize?: (id: string, box: Box, commit: boolean, via: 'pointer' | 'key') => void;
+    /** A keyboard move or resize was asked for pinned items, which stay where they are (nothing is sent to `onmove`/`onresize` for them). */
+    onpinned?: (ids: string[], what: 'move' | 'resize') => void;
     /** The Delete key was pressed (the page asks for confirmation); the ids are the whole selection when the item is in it. */
     ondelete: (ids: string[]) => void;
   } = $props();
@@ -180,8 +183,8 @@
     if (!sameIds(p.selection, selectedIds)) onselectset(p.selection);
     pressedId = it.id; // the focus that this press causes must not change what the press just selected
     if (!p.drag.length) { ev.stopPropagation(); return; } // removed from the selection: nothing to drag
-    dragIds = p.drag;
-    origins = new Map(p.drag.flatMap((d) => { const i = byId.get(d); return i ? [[d, { x: i.x, y: i.y }] as const] : []; }));
+    dragIds = p.drag.filter((d) => !byId.get(d)?.pinned); // pinned items stay put, even in a group drag
+    origins = new Map(dragIds.flatMap((d) => { const i = byId.get(d); return i ? [[d, { x: i.x, y: i.y }] as const] : []; }));
     drag.down(ev, it.id);
   }
   function endItemGesture(ev?: PointerEvent) {
@@ -211,6 +214,7 @@
     return r.box;
   });
   const handled = $derived(selectedIds.length === 1 ? (byId.get(selectedIds[0]) ?? null) : null);
+  const handledResizable = $derived(handled && !handled.pinned ? handled : null);
 
   // ---- keyboard ----
   /** After Shift+Space: Tab moves between items without changing the selection and Space adds or removes the focused one. */
@@ -230,7 +234,8 @@
       const next = keyResize(ev.key, ev.shiftKey, cur, { lockAspect: lockImages && it.kind === 'image' });
       if (next) {
         ev.preventDefault(); ev.stopPropagation();
-        if (!sameBox(cur, next)) onresize?.(it.id, next, false, 'key');
+        if (it.pinned) onpinned?.([it.id], 'resize');
+        else if (!sameBox(cur, next)) onresize?.(it.id, next, false, 'key');
         return;
       }
     }
@@ -251,12 +256,15 @@
     if (d) {
       ev.preventDefault(); ev.stopPropagation();
       const group = chosen.has(it.id) && selectedIds.length > 1 ? selectedIds : [it.id];
-      onmove(group.flatMap((id) => {
+      const stuck = group.filter((id) => byId.get(id)?.pinned);
+      const moves = group.flatMap((id) => {
         const m = byId.get(id);
-        if (!m) return [];
+        if (!m || m.pinned) return [];
         const [x, y] = nudge(m.x, m.y, d[0], d[1]);
         return [{ id, x, y }];
-      }), false, 'key');
+      });
+      if (moves.length) onmove(moves, false, 'key');
+      if (stuck.length) onpinned?.(stuck, 'move');
     } else if (ev.key === 'Delete' || ev.key === 'Backspace') {
       ev.preventDefault();
       ondelete(chosen.has(it.id) && selectedIds.length > 1 ? selectedIds : [it.id]);
@@ -323,7 +331,7 @@
     {/if}
     {#each items as it (it.id)}
       {@const sel = chosen.has(it.id)}
-      <div class="item {it.kind}" class:selected={sel} data-item={it.id} role="group" aria-roledescription="board item"
+      <div class="item {it.kind}" class:selected={sel} class:pinned={it.pinned} data-item={it.id} role="group" aria-roledescription="board item"
            aria-label={itemLabel(it, links, sel)} tabindex={it.id === stop ? 0 : -1}
            style="left: {it.x}px; top: {it.y}px; width: {it.width}px; height: {it.height}px; z-index: {it.z + 1}; --fill: {safeColor(it.color)}"
            onpointerdown={(e) => downItem(e, it)} onpointermove={moveItem} onpointerup={upItem} onpointercancel={endItemGesture}
@@ -345,14 +353,14 @@
         {/if}
       </div>
     {/each}
-    {#if handled && onresize}
+    {#if handledResizable && onresize}
       <!-- Resize handles are a pointer convenience: the keyboard alternative is Alt+arrow on the item, the size fields are in the panel. -->
       <div class="handles" aria-hidden="true"
-           style="left: {handled.x}px; top: {handled.y}px; width: {handled.width}px; height: {handled.height}px; --hs: {12 / view.zoom}px">
+           style="left: {handledResizable.x}px; top: {handledResizable.y}px; width: {handledResizable.width}px; height: {handledResizable.height}px; --hs: {12 / view.zoom}px">
         {#each HANDLES as hd (hd)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <span class="handle {hd}" data-handle={hd} title="Resize from the {HANDLE_LABEL[hd]}"
-                onpointerdown={(e) => resizing.down(e, handled.id, hd)} onpointermove={resizing.move}
+                onpointerdown={(e) => resizing.down(e, handledResizable.id, hd)} onpointermove={resizing.move}
                 onpointerup={resizing.up} onpointercancel={resizing.cancel}></span>
         {/each}
       </div>
@@ -375,6 +383,8 @@
   .arrow { fill: var(--fg); opacity: 0.7; }
   .link-label { fill: var(--fg); paint-order: stroke; stroke: var(--surface); stroke-linejoin: round; }
   .item { position: absolute; box-sizing: border-box; overflow: hidden; padding: 0.5rem; border-radius: calc(var(--radius) * 1.5); background: var(--fill, #fff); color: #1b1b1b; border: 1px solid rgb(0 0 0 / 0.25); box-shadow: 0 2px 6px rgb(0 0 0 / 0.2); cursor: move; font-size: 14px; line-height: 1.35; }
+  .item.pinned { cursor: default; }
+  .item.pinned::after { content: '📌'; position: absolute; top: 2px; right: 4px; font-size: 12px; pointer-events: none; }
   .item.selected { outline: 3px solid var(--accent); outline-offset: 1px; }
   .handles { position: absolute; z-index: 1000000; pointer-events: none; }
   .handle { position: absolute; width: var(--hs); height: var(--hs); box-sizing: border-box; background: var(--bg); border: 2px solid var(--accent); border-radius: 2px; pointer-events: auto; touch-action: none; }

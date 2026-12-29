@@ -17,9 +17,10 @@ const api = vi.hoisted(() => ({
   deleteBoard: vi.fn(async () => {}),
   createBoardItem: vi.fn(async (_b: string, input: BoardItemInput) => mk('new', { kind: input.kind, x: input.x, y: input.y, entry_id: input.entry_id ?? null, entry_name: input.entry_id ? 'Aria' : null, entry_slug: input.entry_id ? 'aria' : null, entry_type: input.entry_id ? 'character' : null, z: 5 })),
   updateBoardItem: vi.fn(async () => mk('a')),
-  moveBoardItems: vi.fn(async (_b: string, _moves: unknown[]) => {}),
+  moveBoardItems: vi.fn(async (_b: string, _moves: unknown[]): Promise<string[]> => []),
   deleteBoardItem: vi.fn(async () => {}),
-  deleteBoardItems: vi.fn(async () => {}),
+  deleteBoardItems: vi.fn(async (): Promise<string[]> => []),
+  reorderBoardItems: vi.fn(async (_b: string, _ids: string[], _op: string): Promise<{ id: string; z: number }[]> => []),
   restoreBoardItems: vi.fn(async (b: string, items: BoardItemRestore[], links: BoardLinkRestore[]) => ({
     items: items.map((i) => mk(i.id, { ...i, entry_name: i.entry_id ? 'Aria' : null, entry_slug: i.entry_id ? 'aria' : null, entry_type: i.entry_id ? ('character' as const) : null })),
     links: links.map((l) => ({ ...l, board_id: b }))
@@ -745,5 +746,119 @@ describe('boards page', () => {
     key(item('a'), 'ArrowRight');
     await vi.advanceTimersByTimeAsync(500);
     expect(api.moveBoardItems).toHaveBeenLastCalledWith('b1', [{ id: 'a', x: 20, y: 0 }]);
+  });
+});
+
+describe('pinned items and layering on the page', () => {
+  const live = () => document.querySelector('[aria-live=polite]')!.textContent;
+  const ctrlA = () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })); flushSync(); };
+  const bracket = (t: Element, code: 'BracketLeft' | 'BracketRight', shiftKey = false) => {
+    t.dispatchEvent(new KeyboardEvent('keydown', { key: shiftKey ? (code === 'BracketRight' ? '}' : '{') : code === 'BracketRight' ? ']' : '[', code, ctrlKey: true, shiftKey, bubbles: true, cancelable: true }));
+    flushSync();
+  };
+  const pinA = () => { detail.items = [mk('a', { text: 'Alpha', pinned: true }), mk('b', { text: 'Beta', x: 400 })]; };
+
+  it('Ctrl+Shift+] brings the selection to the front through reorderBoardItems and one undo restores the old order', async () => {
+    detail.items = [mk('a', { text: 'Alpha', z: 0 }), mk('b', { text: 'Beta', x: 400, z: 1 })];
+    api.reorderBoardItems.mockResolvedValueOnce([{ id: 'b', z: 0 }, { id: 'a', z: 1 }]);
+    await open();
+    item('a').focus();
+    await settle();
+    bracket(item('a'), 'BracketRight', true);
+    await settle();
+    expect(api.reorderBoardItems).toHaveBeenCalledWith('b1', ['a'], 'front');
+    expect(item('a').style.zIndex).toBe('2');
+    expect(item('b').style.zIndex).toBe('1');
+    key(item('a'), 'z', { ctrlKey: true });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(item('a').style.zIndex).toBe('1');
+    expect(api.updateBoardItem).toHaveBeenCalledWith('a', { z: 0 });
+    expect(api.updateBoardItem).toHaveBeenCalledWith('b', { z: 1 });
+  });
+
+  it('Ctrl+] and Ctrl+[ move the selection one step; Ctrl+Shift+[ sends it to the back', async () => {
+    await open();
+    item('b').focus();
+    await settle();
+    bracket(item('b'), 'BracketLeft');
+    bracket(item('b'), 'BracketRight');
+    bracket(item('b'), 'BracketLeft', true);
+    await settle();
+    expect(api.reorderBoardItems.mock.calls.map((c) => [c[1], c[2]])).toEqual([[['b'], 'backward'], [['b'], 'forward'], [['b'], 'back']]);
+  });
+
+  it('a reorder that changes nothing says so and leaves nothing to undo', async () => {
+    await open();
+    item('a').focus();
+    await settle();
+    bracket(item('a'), 'BracketRight', true);
+    await settle();
+    expect(live()).toContain('already');
+    key(item('a'), 'z', { ctrlKey: true });
+    await settle();
+    expect(live()).toBe('Nothing to undo.');
+  });
+
+  it('the Bring to front button uses the same reorder command', async () => {
+    await open();
+    item('a').focus();
+    await settle();
+    button('Bring to front').click();
+    await settle();
+    expect(api.reorderBoardItems).toHaveBeenCalledWith('b1', ['a'], 'front');
+    expect(api.updateBoardItem).not.toHaveBeenCalled();
+  });
+
+  it('arrow keys on a mixed selection move only the unpinned items and say what was left', async () => {
+    pinA();
+    await open();
+    ctrlA();
+    item('b').focus();
+    await settle();
+    key(item('b'), 'ArrowRight');
+    expect(item('a').style.left).toBe('0px');
+    expect(item('b').style.left).toBe('410px');
+    expect(live()).toContain('1 pinned item was left in place');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(api.moveBoardItems).toHaveBeenCalledWith('b1', [{ id: 'b', x: 410, y: 0 }]);
+  });
+
+  it('arrow keys on a pinned item alone change nothing and say why', async () => {
+    pinA();
+    await open();
+    item('a').focus();
+    await settle();
+    key(item('a'), 'ArrowRight');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(item('a').style.left).toBe('0px');
+    expect(api.moveBoardItems).not.toHaveBeenCalled();
+    expect(live()).toContain('pinned');
+  });
+
+  it('Delete on a mixed selection asks only about the unpinned items', async () => {
+    pinA();
+    await open();
+    ctrlA();
+    key(item('b'), 'Delete');
+    await settle();
+    expect(document.querySelector('.inspector [role=alert]')!.textContent).toContain('Delete this note');
+    expect(live()).toContain('1 pinned item was left out');
+    button('Yes, delete').click();
+    await settle();
+    expect(api.deleteBoardItem).toHaveBeenCalledWith('b');
+    expect(item('a')).toBeTruthy();
+  });
+
+  it('Delete on pinned items alone asks nothing and calls nothing', async () => {
+    pinA();
+    await open();
+    item('a').focus();
+    await settle();
+    key(item('a'), 'Delete');
+    await settle();
+    expect(document.querySelector('.inspector [role=alert]')).toBeNull();
+    expect(live()).toBe("Pinned items can't be deleted. Unpin them first.");
+    expect(api.deleteBoardItem).not.toHaveBeenCalled();
+    expect(api.deleteBoardItems).not.toHaveBeenCalled();
   });
 });

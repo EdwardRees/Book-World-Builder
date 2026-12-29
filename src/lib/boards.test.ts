@@ -111,6 +111,7 @@ describe('placing and naming', () => {
     expect(itemTitle(item('i', { kind: 'image', asset_alt: 'A map', text: 'Caption' }))).toBe('Caption');
     expect(itemLabel(e, [link('l', 'e', 'x'), link('m', 'y', 'e')], true)).toBe('Entry card, character: Aria, 2 connections, selected');
     expect(itemLabel(item('n'), [], false)).toBe('Note: n');
+    expect(itemLabel({ ...item('n'), pinned: true }, [], true)).toBe('Note: n, pinned, selected');
     expect(itemLabel(item('n'), [link('l', 'n', 'x')], false)).toBe('Note: n, 1 connection');
   });
   it('only offers items that can still be connected', () => {

@@ -616,3 +616,61 @@ describe('BoardCanvas', () => {
     expect(el('d').textContent).toContain('Image loading');
   });
 });
+
+describe('BoardCanvas pinned items', () => {
+  const pinnedItems = [{ ...items[0], pinned: true }, ...items.slice(1)];
+
+  it('names a pinned item as pinned and marks it for styling', () => {
+    setup({ items: pinnedItems });
+    expect(el('a').getAttribute('aria-label')).toBe('Note: Alpha, 1 connection, pinned');
+    expect(el('a').classList.contains('pinned')).toBe(true);
+    expect(el('b').classList.contains('pinned')).toBe(false);
+  });
+
+  it('shows resize handles for an unpinned item but none for a pinned one', () => {
+    setup({ items: pinnedItems, selectedIds: ['b'], onresize: () => {} });
+    expect(document.querySelector('.handles')).not.toBeNull();
+    unmount(app!); app = undefined; document.body.innerHTML = '';
+    setup({ items: pinnedItems, selectedIds: ['a'], onresize: () => {} });
+    expect(document.querySelector('.handles')).toBeNull();
+  });
+
+  it('a pinned item cannot be dragged', () => {
+    const { calls } = setup({ items: pinnedItems });
+    pointer(el('a'), 'pointerdown', 10, 10);
+    pointer(el('a'), 'pointermove', 60, 40);
+    pointer(el('a'), 'pointerup', 60, 40);
+    expect(calls.select).toContainEqual(['a']); // still selectable
+    expect(calls.move).toEqual([]);
+  });
+
+  it('dragging an unpinned item of a mixed selection moves only the unpinned items', () => {
+    const { calls } = setup({ items: pinnedItems, selectedIds: ['a', 'b'] });
+    pointer(el('b'), 'pointerdown', 310, 10);
+    pointer(el('b'), 'pointermove', 350, 30);
+    expect(calls.moveBatches.at(-1)).toEqual([{ id: 'b', x: 340, y: 20 }]);
+  });
+
+  it('arrow keys do not move a pinned item, and move only the unpinned members of a group', () => {
+    const { calls } = setup({ items: pinnedItems });
+    el('a').focus();
+    key(el('a'), 'ArrowRight');
+    expect(calls.move).toEqual([]);
+    unmount(app!); app = undefined; document.body.innerHTML = '';
+    const mixed = setup({ items: pinnedItems, selectedIds: ['a', 'b'] });
+    el('b').focus();
+    key(el('b'), 'ArrowRight');
+    expect(mixed.calls.moveBatches.at(-1)).toEqual([{ id: 'b', x: 310, y: 0 }]);
+  });
+
+  it('Alt+arrow does not resize a pinned item', () => {
+    const resized: string[] = [];
+    setup({ items: pinnedItems, onresize: (id: string) => resized.push(id) });
+    el('a').focus();
+    key(el('a'), 'ArrowRight', { altKey: true });
+    expect(resized).toEqual([]);
+    el('b').focus();
+    key(el('b'), 'ArrowRight', { altKey: true });
+    expect(resized).toEqual(['b']);
+  });
+});

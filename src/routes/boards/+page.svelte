@@ -19,7 +19,7 @@
   import type { BoardCommand, GeoBox, ItemPatch } from '$lib/boardHistory';
   import { allIds, countItems, pruneSelection, sameIds, selectionBounds } from '$lib/boardSelection';
   import { moveSentence } from '$lib/viewLayout';
-  import type { BoardColor, BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardLink, BoardSummary, EntrySummary, LinkDirection } from '$lib/types';
+  import type { BoardColor, BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardLink, BoardSummary, EntrySummary, LayerOp, LinkDirection } from '$lib/types';
 
   const worldId = $derived(manuscript.book?.world_id ?? null);
 
@@ -50,6 +50,10 @@
   /** The item shown in the single-item panel (exactly one selected). */
   const selected = $derived(selectedItems.length === 1 ? selectedItems[0] : null);
   const say = (m: string) => { status = m; };
+  const isPinned = (id: string) => !!detail?.items.find((i) => i.id === id)?.pinned;
+  const pinnedWere = (n: number) => `${n} pinned ${n === 1 ? 'item was' : 'items were'}`;
+  /** Pinned items stay where they are: a keyboard move or resize that asked for some says so. */
+  const onpinned = (ids: string[], what: 'move' | 'resize') => say(`${pinnedWere(ids.length)} left in place. Unpin ${ids.length === 1 ? 'it' : 'them'} to ${what}.`);
 
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
     try {
@@ -177,8 +181,9 @@
    * Puts items at these positions and sizes: shown at once and sent after a pause. A resize goes out with the position
    * batch; the size fields (`sizeViaPatch`) send a changed size as an edit instead.
    */
-  function setGeometry(boxes: GeoBox[], sizeViaPatch = false) {
+  function setGeometry(allBoxes: GeoBox[], sizeViaPatch = false) {
     if (!detail) return;
+    const boxes = allBoxes.filter((b) => !isPinned(b.id)); // a pinned item never moves, whatever asked (undo included)
     const cur = new Map(detail.items.map((i) => [i.id, i]));
     patchLocalMany(new Map(boxes.map((b) => [b.id, { x: b.x, y: b.y, width: b.width, height: b.height }])));
     for (const b of boxes) {
@@ -207,7 +212,8 @@
     else if (via === 'key') sealSoon();
   }
 
-  function onmove(list: { id: string; x: number; y: number }[], commit: boolean, via: 'pointer' | 'key' | 'form') {
+  function onmove(asked: { id: string; x: number; y: number }[], commit: boolean, via: 'pointer' | 'key' | 'form') {
+    const list = asked.filter((m) => !isPinned(m.id));
     if (!detail || !list.length) return;
     const before = geoFor(list.map((m) => m.id));
     const after = before.map((b) => { const m = list.find((x) => x.id === b.id)!; return { ...b, x: m.x, y: m.y }; });
@@ -226,6 +232,7 @@
 
   /** A resize (handle drag or Alt+arrow): applied at once, sent with the position batch after a pause. */
   function onresize(id: string, box: Box, commit: boolean, via: 'pointer' | 'key') {
+    if (isPinned(id)) return;
     const before = geoFor([id]);
     if (!before.length) return;
     const after = [{ id, ...box }];
@@ -263,6 +270,7 @@
     if (!selected) return;
     const id = selected.id;
     const { x, y, width, height, ...rest } = patch;
+    if (selected.pinned && (x !== undefined || y !== undefined || width !== undefined || height !== undefined)) { say('This item is pinned. Unpin it to move or resize it.'); return; }
     if (x !== undefined || y !== undefined || width !== undefined || height !== undefined) {
       const before = geoFor([id]);
       const after = before.map((b) => ({ ...b, x: x ?? b.x, y: y ?? b.y, width: width ?? b.width, height: height ?? b.height }));
@@ -404,21 +412,40 @@
     if (a) await addItem({ kind: 'image', asset_id: a.id });
   }
 
-  function front() {
-    if (!detail || !selected) return;
-    onupdate({ z: nextFront(detail.items) });
-    say('Brought to front.');
+  const LAYER_LABEL: Record<LayerOp, string> = { front: 'Bring to front', back: 'Send to back', forward: 'Bring forward', backward: 'Send backward' };
+  /** Restacks items (the server renumbers every item's z); one undo step restores the old z of the items that changed. */
+  async function doLayer(ids: string[], op: LayerOp) {
+    if (!detail || !boardId || !ids.length) return;
+    await flushAll(); // pending edits go out first, so the server orders the board as it is shown
+    const was = new Map(detail.items.map((i) => [i.id, i.z]));
+    const changed = await run(() => data.reorderBoardItems(boardId!, ids, op));
+    if (!changed || !detail) return;
+    if (!changed.length) { say(`That is already ${op === 'front' || op === 'forward' ? 'in front' : 'at the back'}.`); return; }
+    const after = changed.map((c) => ({ id: c.id, z: c.z }));
+    patchLocalMany(new Map(after.map(({ id, z }) => [id, { z }])));
+    record({ type: 'patch', label: LAYER_LABEL[op], before: changed.map((c) => ({ id: c.id, z: was.get(c.id)! })), after });
+    history.seal();
+    say(`${LAYER_LABEL[op]}: ${ids.length === 1 ? 'item' : countItems(ids.length)}.`);
   }
+  /** Layer changes run one at a time, in the order asked, so quick repeated key presses cannot overtake each other. */
+  let layering: Promise<void> = Promise.resolve();
+  const layer = (ids: string[], op: LayerOp) => (layering = layering.then(() => doLayer(ids, op)));
+  const front = () => void layer(selectedIds, 'front');
 
-  async function requestDelete(ids: string[]) {
+  async function requestDelete(asked: string[]) {
+    const ids = asked.filter((id) => !isPinned(id));
+    if (!ids.length) { say("Pinned items can't be deleted. Unpin them first."); return; }
+    const left = asked.length - ids.length;
     setSelection(ids);
+    if (left) say(`${pinnedWere(left)} left out. Unpin ${left === 1 ? 'it' : 'them'} to delete ${left === 1 ? 'it' : 'them'}.`);
     confirmItemDelete = true;
     await tick();
     document.querySelector<HTMLElement>('.inspector .danger button')?.focus();
   }
   async function confirmDelete() {
     if (!detail || !selectedItems.length) return;
-    const gone = selectedItems;
+    const gone = selectedItems.filter((i) => !i.pinned);
+    if (!gone.length) { confirmItemDelete = false; say("Pinned items can't be deleted. Unpin them first."); return; }
     const ids = gone.map((i) => i.id);
     for (const id of ids) { moves.forget(id); patches.delete(id); }
     await flushAll();
@@ -485,12 +512,16 @@
   });
 
   /** Applies a command as it is written (undo applies the inverse). Returns false, with the error shown, when it could not be done. */
+  let stepNote = '';
   async function applyCommand(c: BoardCommand): Promise<boolean> {
     if (!detail || !boardId) return false;
     switch (c.type) {
-      case 'geometry':
+      case 'geometry': {
+        const stuck = c.after.filter((b) => isPinned(b.id));
         setGeometry(c.after);
+        if (stuck.length) stepNote = `${pinnedWere(stuck.length)} left in place.`;
         return true;
+      }
       case 'patch':
         applyPatches(c.after);
         return true;
@@ -518,9 +549,21 @@
         const ids = c.items.map((i) => i.id);
         const set = new Set(ids);
         let ok = true;
+        let kept: string[] = [];
         if (ids.length === 1) ok = (await run(() => data.deleteBoardItem(ids[0]))) !== undefined || !error;
-        else if (ids.length > 1) ok = (await run(() => data.deleteBoardItems(boardId!, ids))) !== undefined || !error;
+        else if (ids.length > 1) {
+          const r = await run(() => data.deleteBoardItems(boardId!, ids));
+          ok = r !== undefined || !error;
+          kept = r ?? [];
+        }
         if (!ok) return false;
+        if (kept.length && detail) {
+          // Pinned since: the server kept them, so they stay on the board; the rest are gone.
+          const gone = new Set(ids.filter((id) => !kept.includes(id)));
+          detail = { ...detail, items: detail.items.filter((i) => !gone.has(i.id)), links: detail.links.filter((l) => !gone.has(l.from_item_id) && !gone.has(l.to_item_id)) };
+          error = `${pinnedWere(kept.length)} left on the board. Unpin ${kept.length === 1 ? 'it' : 'them'} and try again.`;
+          return false;
+        }
         for (const l of c.links) {
           if (set.has(l.from_item_id) || set.has(l.to_item_id)) continue; // went with its item
           if (await run(() => data.deleteBoardLink(l.id)) === undefined && error) return false;
@@ -540,6 +583,7 @@
     syncHistory();
     if (!cmd) { say(direction === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.'); return; }
     undoBusy = true;
+    stepNote = '';
     let ok = false;
     try {
       ok = await applyCommand(direction === 'undo' ? invert(cmd) : cmd);
@@ -553,7 +597,8 @@
       return;
     }
     if (cmd.type === 'remove' || cmd.type === 'add') void run(refreshBoards);
-    say(`${direction === 'undo' ? 'Undid' : 'Redid'}: ${cmd.label}.`);
+    say(`${direction === 'undo' ? 'Undid' : 'Redid'}: ${cmd.label}.${stepNote ? ` ${stepNote}` : ''}`);
+    stepNote = '';
   }
   const undo = () => stepHistory('undo');
   const redo = () => stepHistory('redo');
@@ -576,6 +621,12 @@
   /** Ctrl/Cmd+Z undo, Shift+Ctrl/Cmd+Z and Ctrl+Y redo, Ctrl/Cmd+A select all (a text field keeps its own shortcuts). */
   function windowKey(ev: KeyboardEvent) {
     if (!detail || inTextField(ev.target) || !(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+    if ((ev.code === 'BracketRight' || ev.code === 'BracketLeft') && selectedIds.length) {
+      ev.preventDefault();
+      const up = ev.code === 'BracketRight';
+      void layer(selectedIds, ev.shiftKey ? (up ? 'front' : 'back') : up ? 'forward' : 'backward');
+      return;
+    }
     const k = ev.key.toLowerCase();
     if (k === 'z') { ev.preventDefault(); void (ev.shiftKey ? redo() : undo()); }
     else if (k === 'y' && !ev.shiftKey) { ev.preventDefault(); void redo(); }
@@ -668,7 +719,7 @@
     <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
       {#if mode === 'canvas'}
         <BoardCanvas items={detail.items} links={detail.links} {selectedIds} {imageUrls} bind:view {lockImages} {dragSelects} {snap}
-                     onselectset={setSelection} onmove={onmove} {onresize} ondelete={(ids) => void requestDelete(ids)} />
+                     onselectset={setSelection} onmove={onmove} {onresize} {onpinned} ondelete={(ids) => void requestDelete(ids)} />
       {:else}
         <BoardList items={detail.items} links={detail.links} {selectedIds} onselectset={setSelection} ondisconnect={(id) => void disconnect(id)} />
       {/if}
