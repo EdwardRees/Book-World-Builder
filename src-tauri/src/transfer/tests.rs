@@ -1,5 +1,6 @@
 use super::collect::*;
 use super::file::*;
+use super::preview::*;
 use super::scope::*;
 use crate::commands::books::{create_book, create_standalone_book};
 use crate::commands::boards::{create_board, create_item, BoardItemInput};
@@ -375,4 +376,124 @@ fn export_over_the_cap_is_refused_not_truncated() {
     assert!(e.contains("books separately"), "{e}");
     let n: i64 = c.query_row("SELECT count(*) FROM world_sync", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 0, "a refused export records nothing");
+}
+
+// ---------------------------------------------------------------
+// Preview
+// ---------------------------------------------------------------
+
+fn world_file(c: &Connection, s: &Sample) -> Vec<u8> {
+    export_bytes(c, empty_dir(), &Scope::World { world_id: s.world.clone() }).unwrap()
+}
+
+fn book_file(c: &Connection, s: &Sample, book: &str) -> Vec<u8> {
+    export_bytes(c, empty_dir(), &Scope::Book { world_id: s.world.clone(), book_id: book.to_string() }).unwrap()
+}
+
+fn edit_hero(c: &Connection, s: &Sample, name: &str) {
+    c.execute("UPDATE entries SET name=?1, updated_at='2099-05-05T00:00:00Z' WHERE id=?2", params![name, s.hero]).unwrap();
+}
+
+#[test]
+fn a_world_that_is_not_here_is_new() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = world_file(&c, &s);
+    let elsewhere = open_in_memory().unwrap();
+    let p = inspect_bytes(&elsewhere, &file).unwrap();
+    assert_eq!(p.state, SyncState::NewHere);
+    assert!(!p.local.exists && !p.can_replace && !p.id_conflict);
+    assert_eq!(p.manifest.world_id, s.world);
+}
+
+#[test]
+fn a_book_file_whose_world_is_not_here_is_new_and_cannot_replace() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = book_file(&c, &s, &s.book_a);
+    let p = inspect_bytes(&open_in_memory().unwrap(), &file).unwrap();
+    assert_eq!((p.state, p.can_replace), (SyncState::NewHere, false));
+}
+
+#[test]
+fn a_file_that_matches_the_local_copy_is_identical() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = world_file(&c, &s);
+    let p = inspect_bytes(&c, &file).unwrap();
+    assert_eq!(p.state, SyncState::Identical);
+    assert!(p.local.exists && p.can_replace);
+    assert_eq!((p.local.books, p.local.entries, p.local.images), (2, 3, 2));
+}
+
+#[test]
+fn local_work_since_the_last_transfer_is_flagged() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = world_file(&c, &s);
+    edit_hero(&c, &s, "Heroine");
+    let p = inspect_bytes(&c, &file).unwrap();
+    assert_eq!(p.state, SyncState::LocalChanged);
+    assert_eq!(p.local.last_change.as_deref(), Some("2099-05-05T00:00:00Z"));
+    assert!(p.last_synced_at.is_some());
+    assert!(p.can_replace);
+}
+
+#[test]
+fn an_unchanged_local_copy_is_in_sync_and_an_older_file_is_marked() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let old = world_file(&c, &s);
+    edit_hero(&c, &s, "Heroine");
+    world_file(&c, &s); // exporting again records the new state as synced
+    let p = inspect_bytes(&c, &old).unwrap();
+    assert_eq!(p.state, SyncState::InSync);
+    c.execute("UPDATE world_sync SET exported_at='2999-01-01T00:00:00Z'", []).unwrap();
+    assert!(inspect_bytes(&c, &old).unwrap().file_older);
+}
+
+#[test]
+fn a_copy_that_was_never_transferred_here_is_flagged_differently() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = world_file(&c, &s);
+    edit_hero(&c, &s, "Heroine");
+    c.execute("DELETE FROM world_sync", []).unwrap();
+    let p = inspect_bytes(&c, &file).unwrap();
+    assert_eq!(p.state, SyncState::NeverTransferred);
+    assert_eq!(p.last_synced_at, None);
+}
+
+#[test]
+fn a_book_file_is_compared_with_that_book_only() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = book_file(&c, &s, &s.book_a);
+    c.execute("UPDATE chapters SET title='Changed', updated_at='2099-06-06T00:00:00Z' WHERE id=?1", [&s.ch_b]).unwrap();
+    assert_eq!(inspect_bytes(&c, &file).unwrap().state, SyncState::Identical, "an edit to book B does not touch book A's comparison");
+    c.execute("UPDATE chapters SET title='Changed', updated_at='2099-06-06T00:00:00Z' WHERE id=?1", [&s.ch_a]).unwrap();
+    assert_eq!(inspect_bytes(&c, &file).unwrap().state, SyncState::LocalChanged);
+}
+
+#[test]
+fn ids_that_live_in_another_world_here_forbid_replace() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = book_file(&c, &s, &s.book_a);
+    let other = create_standalone_book(&c, "Other", None, None).unwrap();
+    c.execute("UPDATE books SET world_id=?1 WHERE id=?2", params![other.world_id, s.book_a]).unwrap();
+    let p = inspect_bytes(&c, &file).unwrap();
+    assert!(p.id_conflict);
+    assert!(!p.can_replace);
+}
+
+#[test]
+fn inspecting_writes_nothing() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = world_file(&c, &s);
+    let before = c.total_changes();
+    inspect_bytes(&c, &file).unwrap();
+    inspect_bytes(&open_in_memory().unwrap(), &file).unwrap();
+    assert_eq!(c.total_changes(), before);
 }

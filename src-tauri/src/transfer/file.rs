@@ -89,6 +89,12 @@ fn text<'a>(r: &'a serde_json::Map<String, serde_json::Value>, k: &str) -> &'a s
     r.get(k).and_then(|v| v.as_str()).unwrap_or("")
 }
 
+/// The headline numbers of a collection, for the manifest and the preview.
+pub fn counts_of(c: &Collected) -> Counts {
+    let n = |t: &str| rows(c, t).len() as i64;
+    Counts { books: n("books"), chapters: n("chapters"), entries: n("entries"), images: n("assets"), boards: n("boards") }
+}
+
 /// Remembers what a scope looked like at this export or import (see `world_sync`).
 pub(crate) fn record_sync(conn: &Connection, world_id: &str, book_id: &str, fp: &str, kind: &str, exported_at: Option<&str>) -> DbResult<()> {
     conn.execute(
@@ -124,13 +130,7 @@ pub fn export_with(conn: &Connection, data_dir: &Path, scope: &Scope, lim: &Limi
         book_id: book_id.clone(),
         book_title,
         exported_at: now(),
-        counts: Counts {
-            books: rows(&collected, "books").len() as i64,
-            chapters: rows(&collected, "chapters").len() as i64,
-            entries: rows(&collected, "entries").len() as i64,
-            images: rows(&collected, "assets").len() as i64,
-            boards: rows(&collected, "boards").len() as i64,
-        },
+        counts: counts_of(&collected),
         fingerprint: fp.clone(),
     };
 

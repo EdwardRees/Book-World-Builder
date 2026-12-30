@@ -4,6 +4,7 @@
 
 pub mod collect;
 pub mod file;
+pub mod preview;
 pub mod scope;
 
 #[cfg(test)]
