@@ -48,7 +48,7 @@ fn every_where_clause_runs() {
 fn world_sync_survives_deleting_its_world() {
     let c = open_in_memory().unwrap();
     c.execute("INSERT INTO worlds (id, name, created_at, updated_at) VALUES ('w','W','t','t')", []).unwrap();
-    c.execute("INSERT INTO world_sync (world_id, book_id, fingerprint, synced_at, kind) VALUES ('w','','f','t','export')", []).unwrap();
+    c.execute("INSERT INTO world_sync (for_world, for_book, fingerprint, synced_at, kind) VALUES ('w','','f','t','export')", []).unwrap();
     c.execute("DELETE FROM worlds WHERE id='w'", []).unwrap();
     let n: i64 = c.query_row("SELECT count(*) FROM world_sync", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 1);
