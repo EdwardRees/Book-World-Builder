@@ -41,6 +41,8 @@ pub struct ChatSpec {
 impl ChatSpec {
     /// The most characters of input (all messages together) a request may carry and still fit `num_ctx` with room for
     /// the longest allowed reply.
+    // The service now asks the plan's owned model; only the tests still call this one.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn max_input_chars(&self) -> usize {
         (self.num_ctx.saturating_sub(MAX_OUTPUT_TOKENS)) as usize * CHARS_PER_TOKEN
     }

@@ -3,6 +3,8 @@
 //! owned by a world (it is exported and imported with it) or as local-only (it never leaves the computer).
 
 /// Tables that stay on this computer: app settings, installed themes and the transfer bookkeeping itself.
+// Only the tests read this list (it guards every table being classified), so the lint is silenced outside tests.
+#[cfg_attr(not(test), allow(dead_code))]
 pub const LOCAL_ONLY: &[&str] = &["settings", "app_themes", "world_sync"];
 
 /// A table whose rows belong to a world, and the WHERE clause that selects them (`?1` is the world id).
