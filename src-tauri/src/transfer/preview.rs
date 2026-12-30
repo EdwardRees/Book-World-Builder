@@ -20,6 +20,8 @@ pub enum SyncState {
     InSync,
     /// The local copy has changed since then: replacing it would discard those changes.
     LocalChanged,
+    /// The file was made from a different version than this computer's last transfer: it may not hold work done here.
+    Diverged,
     /// A copy exists here but was never exported or imported on this computer, so nobody can say what it holds.
     NeverTransferred,
 }
@@ -74,7 +76,7 @@ pub(crate) fn has_id_conflict(conn: &Connection, world_id: &str, data: &super::c
         }
         let mut st = conn.prepare(&format!("SELECT 1 FROM {table} WHERE id=?2 AND id NOT IN (SELECT id FROM {table} WHERE {}) LIMIT 1", o.world_where))?;
         for r in rows {
-            let Some(id) = r.get("id").and_then(|v| v.as_str()) else { break };
+            let Some(id) = r.get("id").and_then(|v| v.as_str()) else { continue };
             if st.exists(rusqlite::params![world_id, id])? {
                 return Ok(true);
             }
@@ -103,7 +105,10 @@ pub fn inspect_bytes(conn: &Connection, bytes: &[u8]) -> DbResult<TransferPrevie
             SyncState::Identical
         } else {
             match &sync {
-                Some((recorded, _, _)) if *recorded == fp => SyncState::InSync,
+                Some((recorded, _, _)) if *recorded == fp => match &m.based_on {
+                    Some(base) if base != recorded => SyncState::Diverged,
+                    _ => SyncState::InSync,
+                },
                 Some(_) => SyncState::LocalChanged,
                 None => SyncState::NeverTransferred,
             }

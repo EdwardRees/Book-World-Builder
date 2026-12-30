@@ -111,6 +111,17 @@ describe('Move between computers: import', () => {
     await choose(preview({ state: 'local_changed' }));
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(new Date('2026-03-05T08:00:00Z').toLocaleString());
   });
+  it('diverged warns like a local change, focuses Cancel and explains why', async () => {
+    await choose(preview({ state: 'diverged' }));
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('This file was made from a different version than the one on this computer, so it may not include work you have here.');
+    expect(button(/Replace my copy \(discard my changes\)/)).toBeTruthy();
+    expect(document.activeElement).toBe(button(/^Cancel$/));
+  });
+  it('a book that is new here but whose ids live in another world can only be added as a separate copy', async () => {
+    await choose(preview({ state: 'new_here', id_conflict: true, can_replace: false, local: { exists: false, books: 0, chapters: 0, entries: 0, images: 0, last_change: null } }));
+    expect(button(/^Import$/)).toBeUndefined();
+    expect(button(/Import as a separate copy/)).toBeTruthy();
+  });
   it('says when the file is older than the last transfer', async () => {
     await choose(preview({ file_older: true }));
     expect(document.body.textContent).toContain('This file is older than your last transfer of this world.');

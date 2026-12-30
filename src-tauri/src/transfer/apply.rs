@@ -10,7 +10,7 @@ use crate::db::{new_id, DbError, DbResult};
 use rusqlite::{types::Value as Sql, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,16 +55,22 @@ pub(crate) fn apply_opened(conn: &Connection, data_dir: &Path, mut opened: Opene
     let done = (|| -> DbResult<()> {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
-        if replacing {
-            match &m.book_id {
-                Some(b) => tx.execute("DELETE FROM books WHERE id=?1", [b])?,
-                None => tx.execute("DELETE FROM worlds WHERE id=?1", [&m.world_id])?,
-            };
-        }
+        let tables: Vec<String> = opened.data.tables.keys().cloned().collect();
+        let before = violations(&tx, &tables)?;
         let merge_into_existing = m.book_id.is_some() && (replacing || exists_world(&tx, &m.world_id)?);
-        insert_all(&tx, data_dir, &opened, merge_into_existing, &mut written)?;
-        if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
-            return Err(DbError::Invalid("the file's contents do not fit together".into()));
+        if merge_into_existing {
+            reuse_local_rows(&tx, &mut opened.data, &m.world_id)?;
+        }
+        match (&m.book_id, replacing) {
+            (Some(b), true) => clear_book_for_update(&tx, b, &opened.data)?,
+            (None, true) => {
+                tx.execute("DELETE FROM worlds WHERE id=?1", [&m.world_id])?;
+            }
+            _ => {}
+        }
+        insert_all(&tx, data_dir, &opened, merge_into_existing, replacing && m.book_id.is_some(), &mut written)?;
+        if violations(&tx, &tables)?.difference(&before).next().is_some() {
+            return Err(DbError::Invalid("some items in the file refer to things that are not there".into()));
         }
         if mode == ImportMode::Replace {
             let mut scopes = vec![scope_of(&m)];
@@ -111,9 +117,92 @@ fn to_sql(v: &Value) -> Sql {
     }
 }
 
-fn insert_all(conn: &Connection, data_dir: &Path, opened: &Opened, merge_into_existing: bool, written: &mut Vec<(PathBuf, bool)>) -> DbResult<()> {
-    for (table, rows) in &opened.data.tables {
+/// Rows (table, rowid, constraint) that currently break a foreign key in these tables.
+fn violations(conn: &Connection, tables: &[String]) -> DbResult<HashSet<(String, i64, i64)>> {
+    let mut out = HashSet::new();
+    for t in tables {
+        let mut st = conn.prepare(&format!("PRAGMA foreign_key_check({t})"))?;
+        let found = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(-1), r.get::<_, i64>(3)?)))?;
+        for f in found {
+            out.insert(f?);
+        }
+    }
+    Ok(out)
+}
+
+/// Tables in an order where every row's parents come first, so triggers that look a parent up (the search index of an
+/// entry's aliases) find it.
+fn insert_order(conn: &Connection, data: &Collected) -> DbResult<Vec<String>> {
+    fn visit(conn: &Connection, data: &Collected, t: &str, seen: &mut HashSet<String>, out: &mut Vec<String>) -> DbResult<()> {
+        if !seen.insert(t.to_string()) {
+            return Ok(());
+        }
+        for fk in super::collect::foreign_keys(conn, t)? {
+            if fk.parent != t && data.tables.contains_key(&fk.parent) {
+                visit(conn, data, &fk.parent, seen, out)?;
+            }
+        }
+        out.push(t.to_string());
+        Ok(())
+    }
+    let (mut seen, mut out) = (HashSet::new(), Vec::new());
+    for t in data.tables.keys() {
+        visit(conn, data, t, &mut seen, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// Replacing a book keeps its row and its chapters' ids (rows elsewhere in the world refer to them): what the file does
+/// not carry is removed, the rest is updated in place by `insert_all`.
+fn clear_book_for_update(conn: &Connection, book_id: &str, data: &Collected) -> DbResult<()> {
+    for (table, wh) in BOOK_OWNED.iter().filter(|(t, _)| !matches!(*t, "books" | "chapters")) {
+        conn.execute(&format!("DELETE FROM {table} WHERE {wh}"), [book_id])?;
+    }
+    let keep: HashSet<&str> = data.tables.get("chapters").into_iter().flatten().filter_map(|r| r.get("id").and_then(|v| v.as_str())).collect();
+    let local: Vec<String> = conn.prepare("SELECT id FROM chapters WHERE book_id=?1")?.query_map([book_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    for id in local.iter().filter(|i| !keep.contains(i.as_str())) {
+        conn.execute("DELETE FROM chapters WHERE id=?1", [id])?;
+    }
+    Ok(())
+}
+
+/// A tag, entry or glossary term the file has under another id than the one here, with the same name, is the same thing:
+/// the file's row is dropped and everything that referred to it now refers to the local one.
+fn reuse_local_rows(conn: &Connection, data: &mut Collected, world_id: &str) -> DbResult<()> {
+    const KEYS: [(&str, &str, &str); 3] = [("entries", "slug", "slug = ?2"), ("tags", "name", "name = ?2 COLLATE NOCASE"), ("glossary_terms", "term", "term = ?2")];
+    let mut map: HashMap<String, String> = HashMap::new();
+    for (table, col, cond) in KEYS {
+        let Some(rows) = data.tables.get_mut(table) else { continue };
+        rows.retain(|r| {
+            let (Some(id), Some(key)) = (r.get("id").and_then(|v| v.as_str()), r.get(col).and_then(|v| v.as_str())) else { return true };
+            let local: Option<String> = conn.query_row(&format!("SELECT id FROM {table} WHERE world_id=?1 AND {cond}"), [world_id, key], |x| x.get(0)).ok();
+            match local {
+                Some(l) if l != id => {
+                    map.insert(id.to_string(), l);
+                    false
+                }
+                _ => true,
+            }
+        });
+    }
+    if map.is_empty() {
+        return Ok(());
+    }
+    for rows in data.tables.values_mut() {
+        for r in rows {
+            for v in r.values_mut() {
+                rewrite_json(v, &map);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn insert_all(conn: &Connection, data_dir: &Path, opened: &Opened, merge_into_existing: bool, update_book: bool, written: &mut Vec<(PathBuf, bool)>) -> DbResult<()> {
+    for table in &insert_order(conn, &opened.data)? {
+        let rows = &opened.data.tables[table];
         let book_owned = BOOK_OWNED.iter().any(|(t, _)| t == table);
+        let upsert = update_book && matches!(table.as_str(), "books" | "chapters");
         let verb = if merge_into_existing && !book_owned { "INSERT OR IGNORE" } else { "INSERT" };
         for row in rows {
             let mut row: Row = row.clone();
@@ -124,7 +213,11 @@ fn insert_all(conn: &Connection, data_dir: &Path, opened: &Opened, merge_into_ex
                 row.insert("rel_path".into(), Value::String(local_rel_path(data_dir, id, bytes, row.get("rel_path").and_then(|v| v.as_str()).unwrap_or(""))));
             }
             let cols: Vec<&String> = row.keys().collect();
-            let sql = format!("{verb} INTO {table} ({}) VALUES ({})", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(","), (1..=cols.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(","));
+            let mut sql = format!("{verb} INTO {table} ({}) VALUES ({})", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(","), (1..=cols.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(","));
+            if upsert {
+                let sets: Vec<String> = cols.iter().filter(|c| c.as_str() != "id").map(|c| format!("\"{c}\"=excluded.\"{c}\"")).collect();
+                sql.push_str(&format!(" ON CONFLICT(id) DO UPDATE SET {}", sets.join(",")));
+            }
             let params: Vec<Sql> = cols.iter().map(|c| to_sql(&row[*c])).collect();
             let inserted = conn.execute(&sql, rusqlite::params_from_iter(params))? > 0;
             if table == "assets" {

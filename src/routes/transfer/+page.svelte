@@ -107,7 +107,7 @@
 
   const label = (p: TransferPreview) => p.manifest.book_title ?? p.manifest.world_name;
   const kindOf = (p: TransferPreview) => (p.manifest.scope_kind === 'book' ? 'Book' : p.manifest.is_series ? 'Series' : 'World');
-  const risky = (s: string) => s === 'local_changed' || s === 'never_transferred';
+  const risky = (s: string) => s === 'local_changed' || s === 'diverged' || s === 'never_transferred';
   const counts = (c: { books?: number; chapters: number; entries: number; images: number }) =>
     `${c.books !== undefined ? `${c.books} ${c.books === 1 ? 'book' : 'books'}, ` : ''}${c.chapters} chapters, ${c.entries} entries, ${c.images} images`;
 </script>
@@ -170,6 +170,8 @@
           <p>Your copy hasn't changed since you last moved it. Importing replaces it with this file.</p>
         {:else if p.state === 'local_changed'}
           <p class="warn" role="alert">You have changed this on this computer since you last moved it (latest change {when(p.local.last_change)}). Replacing it will discard those changes.</p>
+        {:else if p.state === 'diverged'}
+          <p class="warn" role="alert">This file was made from a different version than the one on this computer, so it may not include work you have here. Replacing it will discard that work.</p>
         {:else}
           <p class="warn" role="alert">This computer has its own copy of this world that was never exported or imported here. It may contain work that is not in this file.</p>
         {/if}
@@ -177,7 +179,9 @@
         {#if p.id_conflict}<p>Some of this file's items already live in a different world here, so it can only be imported as a separate copy.</p>{/if}
 
         <div class="row">
-          {#if p.state === 'new_here'}
+          {#if p.state === 'new_here' && p.id_conflict}
+            <button type="button" class="primary" disabled={busy} onclick={() => run('copy')}>Import as a separate copy</button>
+          {:else if p.state === 'new_here'}
             <button type="button" class="primary" disabled={busy} onclick={() => run('replace')}>Import</button>
           {:else if p.state !== 'identical'}
             {#if p.can_replace}

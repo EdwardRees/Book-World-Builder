@@ -826,11 +826,11 @@ export interface IronyGap { fact: Fact; stance: Stance | null; learned_chapter_i
 export type TransferScope = { kind: 'world'; world_id: string } | { kind: 'book'; world_id: string; book_id: string };
 export type ImportMode = 'replace' | 'copy';
 /** How the copy on this computer relates to a file. */
-export type SyncState = 'new_here' | 'identical' | 'in_sync' | 'local_changed' | 'never_transferred';
+export type SyncState = 'new_here' | 'identical' | 'in_sync' | 'local_changed' | 'diverged' | 'never_transferred';
 export interface TransferCounts { books: number; chapters: number; entries: number; images: number; boards: number }
 export interface TransferManifest {
   format: number; app: string; schema_version: number; scope_kind: 'world' | 'book'; world_id: string; world_name: string;
-  is_series: boolean; book_id: string | null; book_title: string | null; exported_at: string; counts: TransferCounts; fingerprint: string;
+  is_series: boolean; book_id: string | null; book_title: string | null; exported_at: string; based_on: string | null; counts: TransferCounts; fingerprint: string;
 }
 export interface TransferLocal { exists: boolean; books: number; chapters: number; entries: number; images: number; last_change: string | null }
 export interface TransferPreview {

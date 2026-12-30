@@ -49,7 +49,7 @@ pub fn inspect_path(conn: &Connection, path: &Path) -> DbResult<TransferPreview>
 /// previous version can be restored from the backups list.
 pub fn import_from_path(conn: &Connection, data_dir: &Path, path: &Path, mode: ImportMode) -> DbResult<TransferReport> {
     let bytes = read_path(path)?;
-    if mode == ImportMode::Replace && inspect_bytes(conn, &bytes)?.local.exists {
+    if mode == ImportMode::Replace && preview::exists_locally(conn, &read_manifest(&bytes)?)? {
         crate::backup::safety_backup(conn, data_dir, chrono::Utc::now())?;
     }
     apply_bytes(conn, data_dir, &bytes, mode)

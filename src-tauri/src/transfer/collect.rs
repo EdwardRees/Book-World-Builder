@@ -61,11 +61,11 @@ fn read_rows(conn: &Connection, table: &str, where_sql: &str, args: &[&str]) -> 
     Ok(out)
 }
 
-struct Fk {
-    col: String,
-    parent: String,
-    to: String,
-    set_null: bool,
+pub(crate) struct Fk {
+    pub(crate) col: String,
+    pub(crate) parent: String,
+    pub(crate) to: String,
+    pub(crate) set_null: bool,
 }
 
 pub(crate) fn foreign_keys(conn: &Connection, table: &str) -> DbResult<Vec<Fk>> {

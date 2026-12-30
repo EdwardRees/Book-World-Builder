@@ -707,3 +707,146 @@ fn files_on_disk_round_trip_and_replace_takes_a_safety_backup() {
     assert!(super::inspect_path(&c, &dir.join("missing.inkally-world")).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---------------------------------------------------------------
+// Final-review regressions
+// ---------------------------------------------------------------
+
+/// A valid file with its contents changed by `f`: fingerprint and manifest are recomputed, so only the checks on
+/// the contents themselves can refuse it.
+fn craft(file: &[u8], f: impl Fn(&mut Collected)) -> Vec<u8> {
+    let c = open_in_memory().unwrap();
+    let mut o = open_bytes(&c, file).unwrap();
+    f(&mut o.data);
+    o.manifest.fingerprint = fingerprint(&o.data);
+    let mut members = vec![("data.json".to_string(), serde_json::to_vec(&o.data).unwrap()), ("manifest.json".to_string(), serde_json::to_vec(&o.manifest).unwrap())];
+    for (id, b) in &o.assets {
+        members.push((format!("assets/{id}"), b.clone()));
+    }
+    zip_of(&members)
+}
+
+/// Every occurrence of `old` in any text cell becomes `new`.
+fn rename_id(data: &mut Collected, old: &str, new: &str) {
+    for rows in data.tables.values_mut() {
+        for r in rows {
+            for v in r.values_mut() {
+                if let serde_json::Value::String(s) = v {
+                    if s.contains(old) {
+                        *s = s.replace(old, new);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn book_replace_keeps_world_level_links_to_the_books_chapters() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let fact: String = c.query_row("SELECT id FROM facts LIMIT 1", [], |r| r.get(0)).unwrap();
+    let rel: String = c.query_row("SELECT id FROM relationships LIMIT 1", [], |r| r.get(0)).unwrap();
+    c.execute("UPDATE entries SET reveal_chapter_id=?1 WHERE id=?2", params![s.ch_a, s.hero]).unwrap();
+    c.execute("UPDATE relationships SET start_chapter_id=?1 WHERE id=?2", params![s.ch_a, rel]).unwrap();
+    c.execute("UPDATE facts SET reveal_chapter_id=?1 WHERE id=?2", params![s.ch_a, fact]).unwrap();
+    let file = book_file(&c, &s, &s.book_a);
+    apply_bytes(&c, empty_dir(), &file, ImportMode::Replace).unwrap();
+    let get = |sql: &str, id: &str| -> Option<String> { c.query_row(sql, [id], |r| r.get(0)).unwrap() };
+    assert_eq!(get("SELECT reveal_chapter_id FROM entries WHERE id=?1", &s.hero).as_deref(), Some(s.ch_a.as_str()));
+    assert_eq!(get("SELECT start_chapter_id FROM relationships WHERE id=?1", &rel).as_deref(), Some(s.ch_a.as_str()));
+    assert_eq!(get("SELECT reveal_chapter_id FROM facts WHERE id=?1", &fact).as_deref(), Some(s.ch_a.as_str()));
+}
+
+#[test]
+fn a_crafted_file_cannot_reach_into_another_world() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let other = create_standalone_book(&c, "Other", None, None).unwrap();
+    let stranger = create_entry(&c, &other.world_id, "character", "Stranger").unwrap().summary.id;
+    let file = world_file(&c, &s);
+    let planted_alias = craft(&file, |d| {
+        let mut r = d.tables["aliases"][0].clone();
+        r.insert("id".into(), new_id().into());
+        r.insert("entry_id".into(), stranger.clone().into());
+        d.tables.get_mut("aliases").unwrap().push(r);
+    });
+    assert!(inspect_bytes(&c, &planted_alias).is_err(), "an alias for another world's entry");
+    assert!(apply_bytes(&c, empty_dir(), &planted_alias, ImportMode::Copy).is_err());
+    let planted_entry = craft(&file, |d| {
+        let mut r = d.tables["entries"][0].clone();
+        r.insert("id".into(), new_id().into());
+        r.insert("world_id".into(), other.world_id.clone().into());
+        d.tables.get_mut("entries").unwrap().push(r);
+    });
+    assert!(apply_bytes(&c, empty_dir(), &planted_entry, ImportMode::Copy).is_err(), "an entry for another world");
+    let other_world_entries: i64 = c.query_row("SELECT count(*) FROM entries WHERE world_id=?1", [&other.world_id], |r| r.get(0)).unwrap();
+    assert_eq!(other_world_entries, 1);
+    let wrong_world = craft(&file, |d| d.tables.get_mut("worlds").unwrap()[0].insert("id".into(), new_id().into()).map(|_| ()).unwrap_or(()));
+    assert!(inspect_bytes(&c, &wrong_world).is_err(), "the world row must be the manifest's world");
+    let no_id = craft(&file, |d| { d.tables.get_mut("entries").unwrap()[0].insert("id".into(), serde_json::Value::Null); });
+    assert!(inspect_bytes(&c, &no_id).is_err(), "an id must be text");
+}
+
+#[test]
+fn search_finds_aliases_after_an_import() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let hits = |c: &Connection| -> i64 { c.query_row("SELECT count(*) FROM entries_fts WHERE entries_fts MATCH 'Fiend'", [], |r| r.get(0)).unwrap() };
+    assert_eq!(hits(&c), 1, "the fixture's alias is searchable");
+    let file = world_file(&c, &s);
+    apply_bytes(&c, empty_dir(), &file, ImportMode::Replace).unwrap();
+    assert_eq!(hits(&c), 1, "after Replace");
+    let fresh = open_in_memory().unwrap();
+    apply_bytes(&fresh, empty_dir(), &file, ImportMode::Copy).unwrap();
+    assert_eq!(hits(&fresh), 1, "after Copy into a fresh database");
+}
+
+#[test]
+fn a_file_made_from_a_different_version_is_flagged_as_diverged() {
+    let a = open_in_memory().unwrap();
+    let s = sample_world(&a);
+    let f1 = world_file(&a, &s);
+    let b = open_in_memory().unwrap();
+    apply_bytes(&b, empty_dir(), &f1, ImportMode::Replace).unwrap();
+    // B changes the hero and saves a file (which records B's version as synced).
+    b.execute("UPDATE entries SET name='Heroine' WHERE id=?1", [&s.hero]).unwrap();
+    world_file(&b, &s);
+    // A changes the villain on its own and sends that.
+    a.execute("UPDATE entries SET name='Fiend' WHERE id=?1", [&s.villain]).unwrap();
+    let fa = world_file(&a, &s);
+    assert_eq!(inspect_bytes(&b, &fa).unwrap().state, SyncState::Diverged);
+    // The plain hand-over still reads as in sync: B did nothing, A moved on from what B has.
+    let b2 = open_in_memory().unwrap();
+    apply_bytes(&b2, empty_dir(), &f1, ImportMode::Replace).unwrap();
+    assert_eq!(inspect_bytes(&b2, &fa).unwrap().state, SyncState::InSync);
+}
+
+#[test]
+fn a_book_file_reuses_local_tags_and_entries_that_have_the_same_name() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = book_file(&c, &s, &s.book_a);
+    // The file's copy of the tag and of the hero have other ids than the ones here (made separately on the other computer).
+    let tag: String = c.query_row("SELECT id FROM tags", [], |r| r.get(0)).unwrap();
+    let crafted = craft(&file, |d| {
+        rename_id(d, &tag, &new_id());
+        rename_id(d, &s.hero, &new_id());
+    });
+    assert!(inspect_bytes(&c, &crafted).unwrap().can_replace);
+    apply_bytes(&c, empty_dir(), &crafted, ImportMode::Replace).unwrap();
+    let n = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(n("SELECT count(*) FROM tags"), 1);
+    assert_eq!(n("SELECT count(*) FROM entries WHERE name='Hero'"), 1);
+    let m: String = c.query_row("SELECT entry_id FROM mentions WHERE chapter_id=?1", [&s.ch_a], |r| r.get(0)).unwrap();
+    assert_eq!(m, s.hero, "the chapter's mention points at the local hero");
+}
+
+#[test]
+fn an_old_orphan_elsewhere_does_not_block_an_import() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = world_file(&c, &s);
+    c.execute_batch("PRAGMA foreign_keys=OFF; INSERT INTO aliases (id, entry_id, alias) VALUES ('orphan','nobody','x'); PRAGMA foreign_keys=ON;").unwrap();
+    apply_bytes(&c, empty_dir(), &file, ImportMode::Copy).unwrap();
+}

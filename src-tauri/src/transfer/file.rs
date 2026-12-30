@@ -7,7 +7,7 @@ use super::scope::OWNED;
 use crate::backup::safe_member_name;
 use crate::commands::assets::{read_asset_bytes, MAX_ASSET_BYTES};
 use crate::db::{now, DbError, DbResult, MIGRATIONS};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -60,6 +60,10 @@ pub struct Manifest {
     pub book_id: Option<String>,
     pub book_title: Option<String>,
     pub exported_at: String,
+    /// What the exporting computer last exported or imported for this same world or book (its fingerprint), when it had.
+    /// It lets the importer tell a file that continues its own copy from one that branched off an earlier version.
+    #[serde(default)]
+    pub based_on: Option<String>,
     pub counts: Counts,
     pub fingerprint: String,
 }
@@ -119,6 +123,9 @@ pub fn export_with(conn: &Connection, data_dir: &Path, scope: &Scope, lim: &Limi
         Scope::World { .. } => (None, None),
     };
     let world_id = text(world, "id").to_string();
+    let prior: Option<String> = conn
+        .query_row("SELECT fingerprint FROM world_sync WHERE for_world=?1 AND for_book=?2", params![world_id, book_id.clone().unwrap_or_default()], |r| r.get(0))
+        .optional()?;
     let manifest = Manifest {
         format: FORMAT,
         app: APP_NAME.into(),
@@ -130,6 +137,7 @@ pub fn export_with(conn: &Connection, data_dir: &Path, scope: &Scope, lim: &Limi
         book_id: book_id.clone(),
         book_title,
         exported_at: now(),
+        based_on: prior,
         counts: counts_of(&collected),
         fingerprint: fp.clone(),
     };
@@ -246,6 +254,7 @@ pub fn open_with(conn: &Connection, bytes: &[u8], lim: &Limits) -> DbResult<Open
     let data: Collected = serde_json::from_slice(&data_bytes.ok_or_else(|| invalid("This file has no data, so it is not a complete Inkally file."))?)
         .map_err(|_| invalid("The data in this file cannot be read."))?;
     check_against_schema(conn, &data, lim)?;
+    check_contents(conn, &manifest, &data)?;
     check_assets(&data, &assets)?;
     if fingerprint(&data) != manifest.fingerprint {
         return Err(invalid("This file is damaged (its contents do not match what was exported)."));
@@ -269,6 +278,48 @@ fn check_against_schema(conn: &Connection, data: &Collected, lim: &Limits) -> Db
         for r in rows {
             if let Some(k) = r.keys().find(|k| !cols.contains(*k)) {
                 return Err(invalid(format!("The file refers to data this version does not know ({table}.{k}).")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The rows describe one coherent world: the world row is the manifest's, every row belongs to that world, every id is
+/// text, and every reference points at a row in the file. A file that is not like that cannot have been made by this
+/// app, and applying it could write into another world on this computer.
+fn check_contents(conn: &Connection, m: &Manifest, data: &Collected) -> DbResult<()> {
+    let bad = |what: &str| invalid(format!("This file's contents are inconsistent ({what}), so it cannot be imported. Nothing was changed."));
+    let worlds = rows(data, "worlds");
+    if worlds.len() != 1 || text(&worlds[0], "id") != m.world_id {
+        return Err(bad("its world"));
+    }
+    if let Some(b) = &m.book_id {
+        if !rows(data, "books").iter().any(|r| text(r, "id") == b) {
+            return Err(bad("its book"));
+        }
+    }
+    let mut keys: HashMap<(String, String), HashSet<String>> = HashMap::new();
+    for (table, rs) in &data.tables {
+        let fks: Vec<_> = super::collect::foreign_keys(conn, table)?.into_iter().filter(|f| OWNED.iter().any(|o| o.table == f.parent)).collect();
+        for f in &fks {
+            keys.entry((f.parent.clone(), f.to.clone())).or_insert_with(|| rows(data, &f.parent).iter().filter_map(|r| r.get(&f.to).and_then(|v| v.as_str()).map(String::from)).collect());
+        }
+        for r in rs {
+            if let Some(id) = r.get("id") {
+                if !id.as_str().is_some_and(|s| !s.is_empty()) {
+                    return Err(bad(&format!("an id in {table}")));
+                }
+            }
+            if let Some(w) = r.get("world_id").filter(|v| !v.is_null()) {
+                if w.as_str() != Some(m.world_id.as_str()) {
+                    return Err(bad(&format!("{table} belongs to another world")));
+                }
+            }
+            for f in &fks {
+                let Some(v) = r.get(&f.col).filter(|v| !v.is_null()) else { continue };
+                if !v.as_str().is_some_and(|s| keys[&(f.parent.clone(), f.to.clone())].contains(s)) {
+                    return Err(bad(&format!("{table}.{} refers to something that is not in the file", f.col)));
+                }
             }
         }
     }
