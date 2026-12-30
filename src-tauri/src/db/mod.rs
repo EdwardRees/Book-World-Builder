@@ -20,6 +20,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0016_entry_groups", include_str!("migrations/0016_entry_groups.sql")),
     ("0017_series", include_str!("migrations/0017_series.sql")),
     ("0018_board_item_pinned", include_str!("migrations/0018_board_item_pinned.sql")),
+    ("0019_world_sync", include_str!("migrations/0019_world_sync.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

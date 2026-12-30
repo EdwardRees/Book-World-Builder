@@ -15,6 +15,7 @@ mod extensions;
 mod local_ai;
 mod mentions;
 mod spell;
+mod transfer;
 #[cfg(feature = "web")]
 mod web;
 #[cfg_attr(feature = "desktop", allow(dead_code))]
