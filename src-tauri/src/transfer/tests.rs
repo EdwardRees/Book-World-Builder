@@ -1,4 +1,5 @@
 use super::collect::*;
+use super::file::*;
 use super::scope::*;
 use crate::commands::books::{create_book, create_standalone_book};
 use crate::commands::boards::{create_board, create_item, BoardItemInput};
@@ -242,4 +243,136 @@ fn last_change_is_the_newest_updated_at() {
     c.execute("UPDATE entries SET updated_at='2099-01-01T00:00:00Z' WHERE id=?1", [&s.hero]).unwrap();
     let got = collect(&c, &Scope::World { world_id: s.world }).unwrap();
     assert_eq!(last_change(&got).as_deref(), Some("2099-01-01T00:00:00Z"));
+}
+
+// ---------------------------------------------------------------
+// The export file
+// ---------------------------------------------------------------
+
+fn empty_dir() -> &'static std::path::Path {
+    std::path::Path::new("")
+}
+
+fn members_of(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    use std::io::Read;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    (0..z.len())
+        .map(|i| {
+            let mut f = z.by_index(i).unwrap();
+            let mut b = Vec::new();
+            f.read_to_end(&mut b).unwrap();
+            (f.name().unwrap().to_string(), b)
+        })
+        .collect()
+}
+
+fn zip_of(members: &[(String, Vec<u8>)]) -> Vec<u8> {
+    use std::io::Write;
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (n, b) in members {
+        z.start_file(n.as_str(), zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+/// An export of the sample world with one member changed by `f` (given the member's name and bytes).
+fn tampered(c: &Connection, s: &Sample, f: impl Fn(&str, Vec<u8>) -> Vec<u8>) -> Vec<u8> {
+    let good = export_bytes(c, empty_dir(), &Scope::World { world_id: s.world.clone() }).unwrap();
+    zip_of(&members_of(&good).into_iter().map(|(n, b)| { let nb = f(&n, b); (n, nb) }).collect::<Vec<_>>())
+}
+
+fn edit_json(bytes: Vec<u8>, f: impl Fn(&mut serde_json::Value)) -> Vec<u8> {
+    let mut v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    f(&mut v);
+    serde_json::to_vec(&v).unwrap()
+}
+
+#[test]
+fn export_then_open_round_trips() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let scope = Scope::World { world_id: s.world.clone() };
+    let bytes = export_bytes(&c, empty_dir(), &scope).unwrap();
+    let o = open_bytes(&c, &bytes).unwrap();
+    assert_eq!(fingerprint(&o.data), fingerprint(&collect(&c, &scope).unwrap()));
+    assert_eq!(o.manifest.fingerprint, fingerprint(&o.data));
+    assert_eq!((o.manifest.world_id.as_str(), o.manifest.world_name.as_str(), o.manifest.scope_kind.as_str()), (s.world.as_str(), "Book A", "world"));
+    assert_eq!((o.manifest.counts.books, o.manifest.counts.chapters, o.manifest.counts.entries, o.manifest.counts.images, o.manifest.counts.boards), (2, 2, 3, 2, 1));
+    assert_eq!(o.assets.get(&s.portrait).map(|b| b.as_slice()), Some(&b"portrait-bytes"[..]));
+    assert_eq!(o.assets.len(), 2);
+    let book = export_bytes(&c, empty_dir(), &Scope::Book { world_id: s.world.clone(), book_id: s.book_a.clone() }).unwrap();
+    let ob = open_bytes(&c, &book).unwrap();
+    assert_eq!((ob.manifest.scope_kind.as_str(), ob.manifest.book_id.as_deref(), ob.manifest.book_title.as_deref()), ("book", Some(s.book_a.as_str()), Some("Book A")));
+    assert_eq!(ob.assets.len(), 1, "a book file carries only the pictures it uses");
+}
+
+#[test]
+fn export_records_sync_state() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    export_bytes(&c, empty_dir(), &Scope::World { world_id: s.world.clone() }).unwrap();
+    let rows: Vec<(String, String, String)> = c
+        .prepare("SELECT for_world, for_book, fingerprint FROM world_sync ORDER BY for_book")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(rows.len(), 3);
+    let fp = |scope: Scope| fingerprint(&collect(&c, &scope).unwrap());
+    assert_eq!(rows[0].1, "");
+    assert_eq!(rows[0].2, fp(Scope::World { world_id: s.world.clone() }));
+    let book_a = rows.iter().find(|r| r.1 == s.book_a).unwrap();
+    assert_eq!(book_a.2, fp(Scope::Book { world_id: s.world.clone(), book_id: s.book_a.clone() }));
+    let c2 = open_in_memory().unwrap();
+    let s2 = sample_world(&c2);
+    export_bytes(&c2, empty_dir(), &Scope::Book { world_id: s2.world.clone(), book_id: s2.book_b.clone() }).unwrap();
+    let n: i64 = c2.query_row("SELECT count(*) FROM world_sync", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1, "a book export records only that book");
+}
+
+#[test]
+fn open_rejects_hostile_or_damaged_files() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let reject = |what: &str, bytes: Vec<u8>, needle: &str| {
+        let e = open_bytes(&c, &bytes).err().unwrap_or_else(|| panic!("{what}: should be refused")).to_string();
+        assert!(e.to_lowercase().contains(needle), "{what}: `{e}` should mention `{needle}`");
+    };
+    reject("not a zip", b"hello".to_vec(), "not a valid");
+    let good = export_bytes(&c, empty_dir(), &Scope::World { world_id: s.world.clone() }).unwrap();
+    let no_manifest: Vec<_> = members_of(&good).into_iter().filter(|(n, _)| n != "manifest.json").collect();
+    reject("no manifest", zip_of(&no_manifest), "manifest");
+    reject("format 2", tampered(&c, &s, |n, b| if n == "manifest.json" { edit_json(b, |v| v["format"] = 2.into()) } else { b }), "newer");
+    reject("other app", tampered(&c, &s, |n, b| if n == "manifest.json" { edit_json(b, |v| v["app"] = "other".into()) } else { b }), "inkally");
+    reject("newer schema", tampered(&c, &s, |n, b| if n == "manifest.json" { edit_json(b, |v| v["schema_version"] = 9999.into()) } else { b }), "newer");
+    for bad in ["../evil", "/abs", "a\\b", "other.txt"] {
+        let mut m = members_of(&good);
+        m.push((bad.to_string(), b"x".to_vec()));
+        reject(bad, zip_of(&m), "unexpected");
+    }
+    let mut stray = members_of(&good);
+    stray.push(("assets/zzz".to_string(), b"x".to_vec()));
+    reject("image with no row", zip_of(&stray), "image");
+    reject("image bytes changed", tampered(&c, &s, |n, b| if n.starts_with("assets/") { b"tampered".to_vec() } else { b }), "image");
+    let without_image: Vec<_> = members_of(&good).into_iter().filter(|(n, _)| !n.starts_with("assets/")).collect();
+    reject("image missing", zip_of(&without_image), "image");
+    reject("unknown table", tampered(&c, &s, |n, b| if n == "data.json" { edit_json(b, |v| v["tables"]["nope"] = serde_json::json!([{"id": "x"}])) } else { b }), "nope");
+    reject("unknown column", tampered(&c, &s, |n, b| if n == "data.json" { edit_json(b, |v| v["tables"]["entries"][0]["evil"] = 1.into()) } else { b }), "evil");
+    reject("blob table", tampered(&c, &s, |n, b| if n == "data.json" { edit_json(b, |v| v["tables"]["asset_blobs"] = serde_json::json!([])) } else { b }), "asset_blobs");
+    reject("content changed after export", tampered(&c, &s, |n, b| if n == "data.json" { edit_json(b, |v| v["tables"]["entries"][0]["name"] = "Edited".into()) } else { b }), "damaged");
+    let tiny = Limits { max_rows_per_table: 1, ..Limits::default() };
+    assert!(open_with(&c, &good, &tiny).err().unwrap().to_string().contains("too many"));
+}
+
+#[test]
+fn export_over_the_cap_is_refused_not_truncated() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let tiny = Limits { max_asset_bytes: 5, ..Limits::default() };
+    let e = export_with(&c, empty_dir(), &Scope::World { world_id: s.world.clone() }, &tiny).unwrap_err().to_string();
+    assert!(e.contains("books separately"), "{e}");
+    let n: i64 = c.query_row("SELECT count(*) FROM world_sync", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 0, "a refused export records nothing");
 }

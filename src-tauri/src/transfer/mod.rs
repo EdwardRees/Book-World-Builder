@@ -3,6 +3,7 @@
 //! so the desktop commands (paths) and the web commands (picked files) share one implementation.
 
 pub mod collect;
+pub mod file;
 pub mod scope;
 
 #[cfg(test)]
