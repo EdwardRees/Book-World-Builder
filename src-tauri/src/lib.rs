@@ -15,6 +15,7 @@ mod extensions;
 mod local_ai;
 mod mentions;
 mod spell;
+mod transfer;
 #[cfg(feature = "web")]
 mod web;
 #[cfg_attr(feature = "desktop", allow(dead_code))]
@@ -256,6 +257,7 @@ pub fn run() {
             move_board_items_cmd,
             delete_board_item_cmd,
             delete_board_items_cmd,
+            reorder_board_items_cmd,
             restore_board_items_cmd,
             create_board_link_cmd,
             update_board_link_cmd,
@@ -319,6 +321,9 @@ pub fn run() {
             import_theme_file_cmd,
             get_theme_json_cmd,
             export_theme_file_cmd,
+            export_transfer_cmd,
+            inspect_transfer_cmd,
+            import_transfer_cmd,
             export_docx_cmd,
             export_odt_cmd,
             export_epub_cmd,

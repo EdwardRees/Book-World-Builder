@@ -162,6 +162,13 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
       else await invoke('export_theme_file_cmd', { id, destPath });
     },
 
+    exportTransfer: async (scope, dest) => {
+      if (isWebSave(dest)) return writeWeb('export_transfer_cmd', { scope }, dest);
+      return invoke('export_transfer_cmd', { scope, destPath: dest });
+    },
+    inspectTransfer: (file) => (isWebFile(file) ? readWeb('inspect_transfer_cmd', {}, file) : invoke('inspect_transfer_cmd', { path: file })),
+    importTransfer: (file, mode) => (isWebFile(file) ? readWeb('import_transfer_cmd', { mode }, file) : invoke('import_transfer_cmd', { path: file, mode })),
+
     importAsset: (worldId, path) => (isWebFile(path) ? readWeb('import_asset_cmd', { worldId }, path) : invoke('import_asset_cmd', { worldId, path })),
     getAsset: (id) => invoke('get_asset_cmd', { id }),
     listAssets: (worldId) => invoke('list_assets_cmd', { worldId }),
@@ -196,6 +203,7 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
     moveBoardItems: (boardId, moves) => invoke('move_board_items_cmd', { boardId, moves }),
     deleteBoardItem: (id) => invoke('delete_board_item_cmd', { id }),
     deleteBoardItems: (boardId, ids) => invoke('delete_board_items_cmd', { boardId, ids }),
+    reorderBoardItems: (boardId, ids, op) => invoke('reorder_board_items_cmd', { boardId, ids, op }),
     restoreBoardItems: (boardId, items, links) => invoke('restore_board_items_cmd', { boardId, items, links }),
     createBoardLink: (boardId, fromItemId, toItemId, label = null, direction = 'none') => invoke('create_board_link_cmd', { boardId, fromItemId, toItemId, label, direction }),
     updateBoardLink: (id, label) => invoke('update_board_link_cmd', { id, label }),

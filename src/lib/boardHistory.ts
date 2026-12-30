@@ -8,7 +8,7 @@ export const HISTORY_LIMIT = 100;
 
 export type GeoBox = Box & { id: string };
 /** The editable fields of an item other than its geometry; a key that is present was changed. */
-export interface ItemPatch { id: string; text?: string | null; color?: BoardColor | null; z?: number }
+export interface ItemPatch { id: string; text?: string | null; color?: BoardColor | null; z?: number; pinned?: boolean }
 /** The editable fields of a connector; a key that is present was changed. */
 export interface LinkPatch { id: string; label?: string | null; direction?: LinkDirection }
 

@@ -1,5 +1,6 @@
 import type { OpenTarget, SaveTarget } from '../files';
 import type {
+  TransferScope, TransferManifest, TransferPreview, TransferReport, ImportMode,
   BreakdownUpdate,
   AliasKind, AliasUpdate, AmbiguousReviewItem, Appearance, ChapterAmbiguous, ChapterEntryMention,
   Entry, EntryGroup, EntryLayout, EntrySummary, EntryType, EntryUpdate, LayoutSlot, WorldAlias,
@@ -10,7 +11,7 @@ import type {
   MembershipUpdate, Relationship, RelationshipInput, RelationshipUpdate, WorldChapter,
   EntryMaps, MapDetail, MapInput, MapPath, MapPin, MapRecord, MapRegion, MapSummary, MapUpdate, PathInput, PathUpdate,
   PinInput, PinUpdate, RegionInput, RegionUpdate,
-  BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardLink, BoardLinkRestore, BoardRecord, BoardRestored, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, LinkDirection, LayoutView, NodePosition,
+  BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardItemUpdate, BoardLink, BoardLinkRestore, BoardRecord, BoardRestored, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, ItemZ, LayerOp, LinkDirection, LayoutView, NodePosition,
   BookEntryState, BookState, RevealPoint, SeriesBible,
   CharacterKnowledge, Fact, FactEdit, FactKnowers, IronyGap, Knowledge, KnowledgeEdit,
   CharacterRelatives, EntryFamilyLink, EntryPartnership, FamilyGraph, FamilyLink, FamilyLinkInput, FamilyLinkUpdate, Partnership, SiblingLink, SiblingLinkInput, SiblingLinkUpdate, EntrySiblingLink, SiblingSuggestion,
@@ -219,6 +220,14 @@ export interface DataAdapter {
   /** Writes the saved theme's JSON to an absolute `.json` path from the save dialog. */
   exportThemeFile(id: string, destPath: SaveTarget): Promise<void>;
 
+  // ---- Moving a world, series or book between computers ----
+  /** Writes a world (a series is one) or a single book to a `.inkally-world` file and says what it holds. */
+  exportTransfer(scope: TransferScope, dest: SaveTarget): Promise<TransferManifest>;
+  /** Reads a `.inkally-world` file and compares it with what is here. Changes nothing. */
+  inspectTransfer(file: OpenTarget): Promise<TransferPreview>;
+  /** Replaces the local copy with the file's (the desktop saves a safety backup first) or adds it as a separate copy. */
+  importTransfer(file: OpenTarget, mode: ImportMode): Promise<TransferReport>;
+
   // ---- Assets (images) ----
   /** Stores an image (png/jpeg/gif/webp, 25 MB max): copied into the app folder on the desktop, kept in the database in a browser. Identical bytes return the existing asset. */
   importAsset(worldId: string, path: OpenTarget): Promise<Asset>;
@@ -268,12 +277,14 @@ export interface DataAdapter {
   /** Notes, entry cards (one per entry per board) and images (an image asset of the world). Colours are names. */
   createBoardItem(boardId: string, input: BoardItemInput): Promise<BoardItem>;
   updateBoardItem(id: string, update: BoardItemUpdate): Promise<BoardItem>;
-  /** Moves (and, when a move carries a width and height, resizes) several items at once, all or nothing. */
-  moveBoardItems(boardId: string, moves: ItemMove[]): Promise<void>;
+  /** Moves (and, when a move carries a width and height, resizes) several items at once, all or nothing. Pinned items stay put; the result lists their ids. */
+  moveBoardItems(boardId: string, moves: ItemMove[]): Promise<string[]>;
   /** Also removes the item's connectors. */
   deleteBoardItem(id: string): Promise<void>;
-  /** Deletes several items of the board (and their connectors) in one transaction, all or nothing. */
-  deleteBoardItems(boardId: string, ids: string[]): Promise<void>;
+  /** Deletes several items of the board (and their connectors) in one transaction, all or nothing. Pinned items are kept; the result lists their ids. */
+  deleteBoardItems(boardId: string, ids: string[]): Promise<string[]>;
+  /** Restacks the board (the chosen items keep their order relative to each other) and renumbers z as 0..n; returns the items whose z changed. */
+  reorderBoardItems(boardId: string, ids: string[], op: LayerOp): Promise<ItemZ[]>;
   /**
    * Puts items and connectors back with the ids, positions, sizes and stacking order they had (undo of a delete, redo of
    * a create), validated like new ones and all or nothing. Refuses an id that is in use.

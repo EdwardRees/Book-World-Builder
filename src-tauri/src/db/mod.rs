@@ -19,6 +19,8 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0015_sibling_links", include_str!("migrations/0015_sibling_links.sql")),
     ("0016_entry_groups", include_str!("migrations/0016_entry_groups.sql")),
     ("0017_series", include_str!("migrations/0017_series.sql")),
+    ("0018_board_item_pinned", include_str!("migrations/0018_board_item_pinned.sql")),
+    ("0019_world_sync", include_str!("migrations/0019_world_sync.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -298,7 +300,8 @@ pub(crate) mod tests {
         assert_eq!(conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
         assert_eq!(conn.prepare("PRAGMA foreign_key_check").unwrap().query_map([], |_| Ok(())).unwrap().count(), 0);
 
-        // The new tables work with the old data, and running again changes nothing.
+        // The new tables work with the old data (the board code targets the latest schema, so bring it up to date first), and running again changes nothing.
+        migrate(&conn).unwrap();
         let b = crate::commands::boards::create_board(&conn, "w", "Ideas").unwrap();
         let item = crate::commands::boards::create_item(
             &conn,

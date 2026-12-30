@@ -6,7 +6,7 @@ import {
 import type { BoardItem } from './types';
 
 const mk = (id: string, x: number, y: number, w = 100, h = 50, text = id): BoardItem => ({
-  id, board_id: 'b', kind: 'note', x, y, width: w, height: h, z: 0, text, color: null, entry_id: null, entry_name: null, entry_type: null,
+  id, board_id: 'b', kind: 'note', x, y, width: w, height: h, z: 0, pinned: false, text, color: null, entry_id: null, entry_name: null, entry_type: null,
   entry_slug: null, entry_summary: null, asset_id: null, asset_alt: null, asset_width: null, asset_height: null
 });
 const items = [mk('a', 0, 0), mk('b', 200, 0), mk('c', 0, 100), mk('d', 200, 100)];

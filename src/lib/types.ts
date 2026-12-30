@@ -494,7 +494,7 @@ export interface BoardRecord {
 }
 export interface BoardSummary { id: string; name: string; item_count: number; link_count: number; updated_at: string }
 export interface BoardItem {
-  id: string; board_id: string; kind: BoardItemKind; x: number; y: number; width: number; height: number; z: number;
+  id: string; board_id: string; kind: BoardItemKind; x: number; y: number; width: number; height: number; z: number; pinned: boolean;
   text: string | null; color: BoardColor | null;
   entry_id: string | null; entry_name: string | null; entry_type: EntryType | null; entry_slug: string | null;
   entry_summary: string | null;
@@ -511,13 +511,17 @@ export interface BoardItemInput {
 }
 /** Omitted keys are unchanged; null clears text or colour. */
 export interface BoardItemUpdate {
-  x?: number; y?: number; width?: number; height?: number; z?: number; text?: string | null; color?: BoardColor | null;
+  x?: number; y?: number; width?: number; height?: number; z?: number; pinned?: boolean; text?: string | null; color?: BoardColor | null;
 }
 /** An item as it was, to put back with the same id (undo of a delete). */
 export interface BoardItemRestore {
-  id: string; kind: BoardItemKind; x: number; y: number; width: number; height: number; z: number;
+  id: string; kind: BoardItemKind; x: number; y: number; width: number; height: number; z: number; pinned: boolean;
   text: string | null; color: BoardColor | null; entry_id: string | null; asset_id: string | null;
 }
+/** A layering change: to the very front or back, or one step past the nearest item that is not selected. */
+export type LayerOp = 'front' | 'back' | 'forward' | 'backward';
+/** An item's stacking order after a reorder. */
+export interface ItemZ { id: string; z: number }
 export interface BoardLinkRestore { id: string; from_item_id: string; to_item_id: string; label: string | null; direction?: LinkDirection }
 export interface BoardRestored { items: BoardItem[]; links: BoardLink[] }
 export interface BoardUpdate { name?: string; view_cx?: number; view_cy?: number; view_zoom?: number }
@@ -817,3 +821,20 @@ export interface KnowledgeEdit { learned_chapter_id: string | null; stance: Stan
 export interface CharacterKnowledge { record: Knowledge; fact: Fact; reader_knows: boolean }
 export interface FactKnowers { fact: Fact; reader_knows: boolean; knowers: Knowledge[] }
 export interface IronyGap { fact: Fact; stance: Stance | null; learned_chapter_id: string | null }
+
+// ---- Moving a world, series or book between computers ----
+export type TransferScope = { kind: 'world'; world_id: string } | { kind: 'book'; world_id: string; book_id: string };
+export type ImportMode = 'replace' | 'copy';
+/** How the copy on this computer relates to a file. */
+export type SyncState = 'new_here' | 'identical' | 'in_sync' | 'local_changed' | 'diverged' | 'never_transferred';
+export interface TransferCounts { books: number; chapters: number; entries: number; images: number; boards: number }
+export interface TransferManifest {
+  format: number; app: string; schema_version: number; scope_kind: 'world' | 'book'; world_id: string; world_name: string;
+  is_series: boolean; book_id: string | null; book_title: string | null; exported_at: string; based_on: string | null; counts: TransferCounts; fingerprint: string;
+}
+export interface TransferLocal { exists: boolean; books: number; chapters: number; entries: number; images: number; last_change: string | null }
+export interface TransferPreview {
+  manifest: TransferManifest; local: TransferLocal; state: SyncState; last_synced_at: string | null;
+  file_older: boolean; id_conflict: boolean; can_replace: boolean;
+}
+export interface TransferReport { world_id: string; book_id: string | null; mode: ImportMode; replaced: boolean; counts: TransferCounts }

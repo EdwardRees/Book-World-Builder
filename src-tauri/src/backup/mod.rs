@@ -190,7 +190,7 @@ fn stamp(t: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 /// A plain file name a user (or zip) may supply for something inside assets/ or themes/.
-fn safe_member_name(n: &str) -> bool {
+pub(crate) fn safe_member_name(n: &str) -> bool {
     !n.is_empty()
         && n.chars().count() <= 150
         && !n.starts_with('.')

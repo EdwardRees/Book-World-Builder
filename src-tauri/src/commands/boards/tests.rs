@@ -287,6 +287,7 @@ fn as_restore(i: &BoardItem) -> BoardItemRestore {
         color: i.color.clone(),
         entry_id: i.entry_id.clone(),
         asset_id: i.asset_id.clone(),
+        pinned: i.pinned,
     }
 }
 
@@ -412,7 +413,7 @@ fn restored_items_count_against_the_item_limit() {
         )
         .unwrap();
     }
-    let one = BoardItemRestore { id: "extra".into(), kind: "note".into(), x: 0.0, y: 0.0, width: 50.0, height: 50.0, z: 0, text: None, color: None, entry_id: None, asset_id: None };
+    let one = BoardItemRestore { id: "extra".into(), kind: "note".into(), x: 0.0, y: 0.0, width: 50.0, height: 50.0, z: 0, text: None, color: None, entry_id: None, asset_id: None, pinned: false };
     assert!(err(restore_items(&c, &b.id, &[one], &[])).contains("at most"));
 }
 
@@ -552,4 +553,186 @@ fn schema_rejects_inconsistent_items_even_if_rust_is_bypassed() {
     assert!(ins("entry", None).is_err());
     assert!(ins("note", Some("x")).is_err());
     assert!(ins("bogus", None).is_err());
+}
+
+#[test]
+fn items_start_unpinned_and_pin_round_trips() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let n = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    assert!(!n.pinned);
+    let p = update_item(&c, &n.id, BoardItemUpdate { pinned: Some(true), ..Default::default() }).unwrap();
+    assert!(p.pinned);
+    assert!(get_board(&c, &b.id).unwrap().items[0].pinned);
+    let u = update_item(&c, &n.id, BoardItemUpdate { pinned: Some(false), ..Default::default() }).unwrap();
+    assert!(!u.pinned);
+}
+
+#[test]
+fn restore_keeps_pinned() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let n = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    let mut r = as_restore(&n);
+    r.id = "restored-1".into();
+    r.pinned = true;
+    let done = restore_items(&c, &b.id, &[r], &[]).unwrap();
+    assert!(done.items[0].pinned);
+}
+
+#[test]
+fn existing_rows_migrate_as_unpinned() {
+    let c = Connection::open_in_memory().unwrap();
+    crate::db::configure(&c).unwrap();
+    crate::db::migrate_to(&c, 17).unwrap();
+    let b = ensure_default_book(&c).unwrap();
+    c.execute("INSERT INTO boards (id, world_id, name, created_at, updated_at) VALUES ('bd', ?1, 'B', 't', 't')", [&b.world_id]).unwrap();
+    c.execute(
+        "INSERT INTO board_items (id, board_id, kind, x, y, width, height, z, text, created_at, updated_at) VALUES ('it','bd','note',0,0,10,10,0,'x','t','t')",
+        [],
+    )
+    .unwrap();
+    crate::db::migrate_to(&c, 18).unwrap();
+    let pinned: i64 = c.query_row("SELECT pinned FROM board_items WHERE id='it'", [], |r| r.get(0)).unwrap();
+    assert_eq!(pinned, 0);
+}
+
+fn pin(c: &Connection, id: &str, on: bool) {
+    update_item(c, id, BoardItemUpdate { pinned: Some(on), ..Default::default() }).unwrap();
+}
+
+#[test]
+fn pinned_item_rejects_single_geometry_edit_and_delete() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let n = create_item(&c, &b.id, note(5.0, 5.0, "a")).unwrap();
+    pin(&c, &n.id, true);
+    for u in [
+        BoardItemUpdate { x: Some(9.0), ..Default::default() },
+        BoardItemUpdate { y: Some(9.0), ..Default::default() },
+        BoardItemUpdate { width: Some(90.0), ..Default::default() },
+        BoardItemUpdate { height: Some(90.0), ..Default::default() },
+    ] {
+        assert!(err(update_item(&c, &n.id, u)).contains("pinned"));
+    }
+    let ok = update_item(&c, &n.id, BoardItemUpdate { text: Some(Some("t".into())), color: Some(Some("blue".into())), z: Some(7), ..Default::default() }).unwrap();
+    assert_eq!((ok.text.as_deref(), ok.z, ok.x), (Some("t"), 7, 5.0));
+    assert!(err(delete_item(&c, &n.id)).contains("pinned"));
+    assert_eq!(get_board(&c, &b.id).unwrap().items.len(), 1);
+    let moved = update_item(&c, &n.id, BoardItemUpdate { pinned: Some(false), x: Some(9.0), ..Default::default() }).unwrap();
+    assert_eq!((moved.pinned, moved.x), (false, 9.0));
+    delete_item(&c, &n.id).unwrap();
+}
+
+#[test]
+fn bulk_move_skips_pinned_and_reports_them() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let a = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    let p = create_item(&c, &b.id, note(1.0, 1.0, "p")).unwrap();
+    let d = create_item(&c, &b.id, note(2.0, 2.0, "d")).unwrap();
+    pin(&c, &p.id, true);
+    let skipped = move_items(&c, &b.id, &[mv(&a.id, 10.0, 10.0), mv(&p.id, 20.0, 20.0), mv(&d.id, 30.0, 30.0)]).unwrap();
+    assert_eq!(skipped, vec![p.id.clone()]);
+    let items = get_board(&c, &b.id).unwrap().items;
+    let at = |id: &str| items.iter().find(|i| i.id == id).map(|i| (i.x, i.y)).unwrap();
+    assert_eq!((at(&a.id), at(&p.id), at(&d.id)), ((10.0, 10.0), (1.0, 1.0), (30.0, 30.0)));
+    let before = get_board(&c, &b.id).unwrap().board.updated_at;
+    let all = move_items(&c, &b.id, &[mv(&p.id, 99.0, 99.0)]).unwrap();
+    assert_eq!(all, vec![p.id.clone()]);
+    assert_eq!(get_board(&c, &b.id).unwrap().board.updated_at, before, "nothing written, board not touched");
+}
+
+#[test]
+fn bulk_delete_skips_pinned_and_reports_them() {
+    let (c, w) = setup();
+    let b = create_board(&c, &w, "B").unwrap();
+    let a = create_item(&c, &b.id, note(0.0, 0.0, "a")).unwrap();
+    let p = create_item(&c, &b.id, note(1.0, 1.0, "p")).unwrap();
+    create_link(&c, &b.id, &a.id, &p.id, None).unwrap();
+    pin(&c, &p.id, true);
+    let skipped = delete_items(&c, &b.id, &[a.id.clone(), p.id.clone()]).unwrap();
+    assert_eq!(skipped, vec![p.id.clone()]);
+    let d = get_board(&c, &b.id).unwrap();
+    assert_eq!(d.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), vec![p.id.clone()]);
+    assert!(d.links.is_empty(), "the deleted item's connector goes with it");
+    let foreign = create_board(&c, &w, "O").unwrap();
+    let other = create_item(&c, &foreign.id, note(0.0, 0.0, "x")).unwrap();
+    assert!(err(delete_items(&c, &b.id, &[p.id.clone(), other.id])).contains("on this board"));
+    assert_eq!(get_board(&c, &b.id).unwrap().items.len(), 1);
+}
+
+/// Four notes a, b, c, d (z 0..3) and their ids.
+fn four(c: &Connection) -> (String, Vec<String>) {
+    let w = ensure_default_book(c).unwrap().world_id;
+    let b = create_board(c, &w, "B").unwrap();
+    let ids = ["a", "b", "c", "d"].iter().map(|t| create_item(c, &b.id, note(0.0, 0.0, t)).unwrap().id).collect();
+    (b.id, ids)
+}
+
+/// The board's items back to front, as their text.
+fn order(c: &Connection, board: &str) -> (String, Vec<i64>) {
+    let items = get_board(c, board).unwrap().items;
+    (items.iter().map(|i| i.text.clone().unwrap()).collect(), items.iter().map(|i| i.z).collect())
+}
+
+fn sel(ids: &[String], which: &[usize]) -> Vec<String> {
+    which.iter().map(|i| ids[*i].clone()).collect()
+}
+
+#[test]
+fn front_and_back_keep_selected_relative_order() {
+    let c = open_in_memory().unwrap();
+    let (b, ids) = four(&c);
+    let changed = reorder_items(&c, &b, &sel(&ids, &[3, 1]), LayerOp::Front).unwrap();
+    assert_eq!(order(&c, &b), ("acbd".to_string(), vec![0, 1, 2, 3]));
+    assert_eq!(changed.iter().map(|z| (z.id.clone(), z.z)).collect::<Vec<_>>(), vec![(ids[2].clone(), 1), (ids[1].clone(), 2)]);
+    reorder_items(&c, &b, &sel(&ids, &[3, 1]), LayerOp::Back).unwrap();
+    assert_eq!(order(&c, &b), ("bdac".to_string(), vec![0, 1, 2, 3]));
+}
+
+#[test]
+fn forward_and_backward_move_one_step_past_unselected_neighbour() {
+    let c = open_in_memory().unwrap();
+    let (b, ids) = four(&c);
+    reorder_items(&c, &b, &sel(&ids, &[1]), LayerOp::Forward).unwrap();
+    assert_eq!(order(&c, &b).0, "acbd");
+    reorder_items(&c, &b, &sel(&ids, &[1]), LayerOp::Backward).unwrap();
+    assert_eq!(order(&c, &b).0, "abcd");
+    reorder_items(&c, &b, &sel(&ids, &[1, 2]), LayerOp::Forward).unwrap();
+    assert_eq!(order(&c, &b).0, "adbc");
+    let c2 = open_in_memory().unwrap();
+    let (b2, ids2) = four(&c2);
+    assert!(reorder_items(&c2, &b2, &sel(&ids2, &[0]), LayerOp::Backward).unwrap().is_empty(), "already at the back");
+    assert!(reorder_items(&c2, &b2, &sel(&ids2, &[3]), LayerOp::Forward).unwrap().is_empty(), "already in front");
+    assert!(reorder_items(&c2, &b2, &sel(&ids2, &[2, 3]), LayerOp::Front).unwrap().is_empty(), "already the top two");
+}
+
+#[test]
+fn reorder_renormalises_duplicate_and_sparse_z() {
+    let c = open_in_memory().unwrap();
+    let (b, ids) = four(&c);
+    for (id, z) in [(&ids[0], 5), (&ids[1], 5), (&ids[2], 900), (&ids[3], 900)] {
+        c.execute("UPDATE board_items SET z=?1 WHERE id=?2", params![z, id]).unwrap();
+    }
+    reorder_items(&c, &b, &sel(&ids, &[0]), LayerOp::Front).unwrap();
+    assert_eq!(order(&c, &b), ("bcda".to_string(), vec![0, 1, 2, 3]));
+}
+
+#[test]
+fn reorder_works_on_pinned_items_and_rejects_bad_requests() {
+    let c = open_in_memory().unwrap();
+    let (b, ids) = four(&c);
+    pin(&c, &ids[0], true);
+    reorder_items(&c, &b, &sel(&ids, &[0]), LayerOp::Front).unwrap();
+    assert_eq!(order(&c, &b).0, "bcda");
+    let w = get_board(&c, &b).unwrap().board.world_id;
+    let other = create_board(&c, &w, "O").unwrap();
+    let foreign = create_item(&c, &other.id, note(0.0, 0.0, "x")).unwrap();
+    assert!(err(reorder_items(&c, &b, &[foreign.id], LayerOp::Front)).contains("on this board"));
+    assert!(err(reorder_items(&c, &b, &["nope".to_string()], LayerOp::Front)).contains("on this board"));
+    assert!(err(reorder_items(&c, &b, &[], LayerOp::Front)).contains("Select at least one item"));
+    let many: Vec<String> = (0..1001).map(|i| format!("m{i}")).collect();
+    assert!(err(reorder_items(&c, &b, &many, LayerOp::Front)).contains("At most"));
+    assert_eq!(order(&c, &b).0, "bcda");
 }

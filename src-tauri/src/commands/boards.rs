@@ -65,6 +65,7 @@ pub struct BoardItem {
     pub width: f64,
     pub height: f64,
     pub z: i64,
+    pub pinned: bool,
     pub text: Option<String>,
     pub color: Option<String>,
     pub entry_id: Option<String>,
@@ -119,6 +120,7 @@ pub struct BoardItemUpdate {
     pub width: Option<f64>,
     pub height: Option<f64>,
     pub z: Option<i64>,
+    pub pinned: Option<bool>,
     #[serde(default, deserialize_with = "double_option")]
     pub text: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
@@ -152,6 +154,8 @@ pub struct BoardItemRestore {
     pub color: Option<String>,
     pub entry_id: Option<String>,
     pub asset_id: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 /// A connector as it was, to put back. Both ends must be on the board once the items of the same call are back.
@@ -327,7 +331,7 @@ pub fn list_boards(conn: &Connection, world_id: &str) -> DbResult<Vec<BoardSumma
 }
 
 const ITEM_SELECT: &str = "SELECT i.id, i.board_id, i.kind, i.x, i.y, i.width, i.height, i.z, i.text, i.color,
-        i.entry_id, e.name, e.type, e.slug, e.summary, i.asset_id, a.alt_text, a.width, a.height
+        i.entry_id, e.name, e.type, e.slug, e.summary, i.asset_id, a.alt_text, a.width, a.height, i.pinned
      FROM board_items i LEFT JOIN entries e ON e.id = i.entry_id LEFT JOIN assets a ON a.id = i.asset_id";
 
 fn row_item(r: &rusqlite::Row) -> rusqlite::Result<BoardItem> {
@@ -351,6 +355,7 @@ fn row_item(r: &rusqlite::Row) -> rusqlite::Result<BoardItem> {
         asset_alt: r.get(16)?,
         asset_width: r.get(17)?,
         asset_height: r.get(18)?,
+        pinned: r.get::<_, i64>(19)? != 0,
     })
 }
 
@@ -385,7 +390,7 @@ pub fn create_item(conn: &Connection, board_id: &str, i: BoardItemInput) -> DbRe
 /// keeps that id and z, and a note's colour is taken as given (null stays "default"); otherwise a new id is made, the
 /// item goes to the front and a note starts yellow. Every other rule (kind, limits, same world, one card per entry)
 /// is the same for both.
-fn insert_item(conn: &Connection, board_id: &str, i: BoardItemInput, restore: Option<(&str, i64)>) -> DbResult<BoardItem> {
+fn insert_item(conn: &Connection, board_id: &str, i: BoardItemInput, restore: Option<(&str, i64, bool)>) -> DbResult<BoardItem> {
     let world = board_world(conn, board_id)?;
     let kind = i.kind.trim().to_ascii_lowercase();
     if !KINDS.contains(&kind.as_str()) {
@@ -455,22 +460,29 @@ fn insert_item(conn: &Connection, board_id: &str, i: BoardItemInput, restore: Op
         h = v;
     }
     let color = if restore.is_none() && kind == "note" && color.is_none() { Some("yellow".to_string()) } else { color };
-    let (id, z) = match restore {
-        Some((id, z)) => (id.to_string(), z),
-        None => (new_id(), conn.query_row("SELECT coalesce(max(z), -1) + 1 FROM board_items WHERE board_id=?1", [board_id], |r| r.get(0))?),
+    let (id, z, pinned) = match restore {
+        Some((id, z, pinned)) => (id.to_string(), z, pinned),
+        None => (new_id(), conn.query_row("SELECT coalesce(max(z), -1) + 1 FROM board_items WHERE board_id=?1", [board_id], |r| r.get(0))?, false),
     };
     let ts = now();
     conn.execute(
-        "INSERT INTO board_items (id, board_id, kind, x, y, width, height, z, text, color, entry_id, asset_id, created_at, updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13)",
-        params![id, board_id, kind, i.x, i.y, w, h, z, text, color, i.entry_id, i.asset_id, ts],
+        "INSERT INTO board_items (id, board_id, kind, x, y, width, height, z, text, color, entry_id, asset_id, pinned, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14)",
+        params![id, board_id, kind, i.x, i.y, w, h, z, text, color, i.entry_id, i.asset_id, pinned, ts],
     )?;
     touch(conn, board_id)?;
     get_item(conn, &id)
 }
 
+fn pinned_err() -> DbError {
+    DbError::Invalid("This item is pinned. Unpin it first.".into())
+}
+
 pub fn update_item(conn: &Connection, id: &str, u: BoardItemUpdate) -> DbResult<BoardItem> {
     let cur = get_item(conn, id)?;
+    if cur.pinned && u.pinned != Some(false) && (u.x.is_some() || u.y.is_some() || u.width.is_some() || u.height.is_some()) {
+        return Err(pinned_err());
+    }
     let (x, y) = (u.x.unwrap_or(cur.x), u.y.unwrap_or(cur.y));
     let (w, h) = (u.width.unwrap_or(cur.width), u.height.unwrap_or(cur.height));
     check_coord(x, "x")?;
@@ -485,13 +497,14 @@ pub fn update_item(conn: &Connection, id: &str, u: BoardItemUpdate) -> DbResult<
         Some(c) => clean_color(c)?,
         None => cur.color,
     };
+    let pinned = u.pinned.unwrap_or(cur.pinned);
     let z = u.z.unwrap_or(cur.z);
     if z.abs() > 1_000_000 {
         return Err(DbError::Invalid("Stacking order is out of range.".into()));
     }
     conn.execute(
-        "UPDATE board_items SET x=?1, y=?2, width=?3, height=?4, z=?5, text=?6, color=?7, updated_at=?8 WHERE id=?9",
-        params![x, y, w, h, z, text, color, now(), id],
+        "UPDATE board_items SET x=?1, y=?2, width=?3, height=?4, z=?5, text=?6, color=?7, pinned=?8, updated_at=?9 WHERE id=?10",
+        params![x, y, w, h, z, text, color, pinned, now(), id],
     )?;
     touch(conn, &cur.board_id)?;
     get_item(conn, id)
@@ -499,7 +512,7 @@ pub fn update_item(conn: &Connection, id: &str, u: BoardItemUpdate) -> DbResult<
 
 /// Moves (and optionally resizes) several items of one board in one transaction (a drag, a resize, or a keyboard
 /// nudge flushed after a pause). All or nothing: one bad id, position or size rejects the whole batch.
-pub fn move_items(conn: &Connection, board_id: &str, moves: &[ItemMove]) -> DbResult<()> {
+pub fn move_items(conn: &Connection, board_id: &str, moves: &[ItemMove]) -> DbResult<Vec<String>> {
     board_world(conn, board_id)?;
     if moves.len() > MAX_BATCH {
         return Err(DbError::Invalid(format!("At most {MAX_BATCH} items can be moved at once.")));
@@ -516,7 +529,21 @@ pub fn move_items(conn: &Connection, board_id: &str, moves: &[ItemMove]) -> DbRe
     }
     let tx = conn.unchecked_transaction()?;
     let ts = now();
+    let mut skipped = Vec::new();
+    let mut applied = 0;
     for m in moves {
+        let pinned: Option<i64> = tx
+            .query_row("SELECT pinned FROM board_items WHERE id=?1 AND board_id=?2", params![m.id, board_id], |r| r.get(0))
+            .optional()?;
+        match pinned {
+            None => return Err(DbError::NotFound(format!("board item {} on this board", m.id))),
+            Some(p) if p != 0 => {
+                skipped.push(m.id.clone());
+                continue;
+            }
+            Some(_) => {}
+        }
+        applied += 1;
         let n = tx.execute(
             "UPDATE board_items SET x=?1, y=?2, width=coalesce(?3, width), height=coalesce(?4, height), updated_at=?5
              WHERE id=?6 AND board_id=?7",
@@ -526,16 +553,19 @@ pub fn move_items(conn: &Connection, board_id: &str, moves: &[ItemMove]) -> DbRe
             return Err(DbError::NotFound(format!("board item {} on this board", m.id)));
         }
     }
-    if !moves.is_empty() {
+    if applied > 0 {
         touch(&tx, board_id)?;
     }
     tx.commit()?;
-    Ok(())
+    Ok(skipped)
 }
 
 /// Deletes an item and the connectors attached to it.
 pub fn delete_item(conn: &Connection, id: &str) -> DbResult<()> {
     let cur = get_item(conn, id)?;
+    if cur.pinned {
+        return Err(pinned_err());
+    }
     conn.execute("DELETE FROM board_items WHERE id=?1", [id])?;
     touch(conn, &cur.board_id)?;
     Ok(())
@@ -543,23 +573,111 @@ pub fn delete_item(conn: &Connection, id: &str) -> DbResult<()> {
 
 /// Deletes several items of one board (and their connectors) in one transaction: all or nothing, so a group delete
 /// never leaves half of the group behind. An id that is not on this board rejects the whole batch.
-pub fn delete_items(conn: &Connection, board_id: &str, ids: &[String]) -> DbResult<()> {
+pub fn delete_items(conn: &Connection, board_id: &str, ids: &[String]) -> DbResult<Vec<String>> {
     board_world(conn, board_id)?;
     if ids.len() > MAX_BATCH {
         return Err(DbError::Invalid(format!("At most {MAX_BATCH} items can be deleted at once.")));
     }
     let tx = conn.unchecked_transaction()?;
+    let mut skipped = Vec::new();
+    let mut deleted = 0;
     for id in ids {
+        let pinned: Option<i64> = tx
+            .query_row("SELECT pinned FROM board_items WHERE id=?1 AND board_id=?2", params![id, board_id], |r| r.get(0))
+            .optional()?;
+        match pinned {
+            None => return Err(DbError::NotFound(format!("board item {id} on this board"))),
+            Some(p) if p != 0 => {
+                skipped.push(id.clone());
+                continue;
+            }
+            Some(_) => {}
+        }
+        deleted += 1;
         let n = tx.execute("DELETE FROM board_items WHERE id=?1 AND board_id=?2", params![id, board_id])?;
         if n == 0 {
             return Err(DbError::NotFound(format!("board item {id} on this board")));
         }
     }
-    if !ids.is_empty() {
+    if deleted > 0 {
         touch(&tx, board_id)?;
     }
     tx.commit()?;
-    Ok(())
+    Ok(skipped)
+}
+
+/// A layering change: all the way to the front or back, or one step past the nearest item that is not selected.
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum LayerOp {
+    Front,
+    Back,
+    Forward,
+    Backward,
+}
+
+/// An item's stacking order after a reorder.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct ItemZ {
+    pub id: String,
+    pub z: i64,
+}
+
+/// Restacks the board: moves the chosen items as `op` says (they keep their order relative to each other), then
+/// renumbers every item's `z` as 0..n in stacking order, so values never drift toward the limit. Returns the items
+/// whose `z` changed, back to front; nothing changed means no write. Pinned items can be reordered (a pin locks
+/// position and size, not stacking).
+pub fn reorder_items(conn: &Connection, board_id: &str, ids: &[String], op: LayerOp) -> DbResult<Vec<ItemZ>> {
+    board_world(conn, board_id)?;
+    if ids.len() > MAX_BATCH {
+        return Err(DbError::Invalid(format!("At most {MAX_BATCH} items can be reordered at once.")));
+    }
+    if ids.is_empty() {
+        return Err(DbError::Invalid("Select at least one item.".into()));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let current: Vec<(String, i64)> = tx
+        .prepare("SELECT id, z FROM board_items WHERE board_id=?1 ORDER BY z, rowid")?
+        .query_map([board_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for id in ids {
+        if !current.iter().any(|(i, _)| i == id) {
+            return Err(DbError::NotFound(format!("board item {id} on this board")));
+        }
+    }
+    let chosen = |id: &str| ids.iter().any(|i| i == id);
+    let mut order: Vec<&(String, i64)> = current.iter().collect();
+    match op {
+        LayerOp::Front => order.sort_by_key(|(id, _)| chosen(id)),
+        LayerOp::Back => order.sort_by_key(|(id, _)| !chosen(id)),
+        LayerOp::Forward => {
+            for i in (0..order.len().saturating_sub(1)).rev() {
+                if chosen(&order[i].0) && !chosen(&order[i + 1].0) {
+                    order.swap(i, i + 1);
+                }
+            }
+        }
+        LayerOp::Backward => {
+            for i in 1..order.len() {
+                if chosen(&order[i].0) && !chosen(&order[i - 1].0) {
+                    order.swap(i, i - 1);
+                }
+            }
+        }
+    }
+    let mut changed = Vec::new();
+    for (z, (id, old)) in order.iter().enumerate() {
+        let z = z as i64;
+        if *old != z {
+            tx.execute("UPDATE board_items SET z=?1 WHERE id=?2", params![z, id])?;
+            changed.push(ItemZ { id: id.clone(), z });
+        }
+    }
+    if !changed.is_empty() {
+        touch(&tx, board_id)?;
+    }
+    tx.commit()?;
+    Ok(changed)
 }
 
 fn check_id(id: &str, what: &str) -> DbResult<()> {
@@ -602,7 +720,7 @@ pub fn restore_items(conn: &Connection, board_id: &str, items: &[BoardItemRestor
             entry_id: i.entry_id.clone(),
             asset_id: i.asset_id.clone(),
         };
-        done.items.push(insert_item(&tx, board_id, input, Some((&i.id, i.z)))?);
+        done.items.push(insert_item(&tx, board_id, input, Some((&i.id, i.z, i.pinned)))?);
     }
     for l in links {
         check_id(&l.id, "Connector")?;

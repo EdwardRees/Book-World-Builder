@@ -140,7 +140,7 @@ export function itemTitle(i: BoardItem): string {
 export function itemLabel(i: BoardItem, links: BoardLink[], selected: boolean): string {
   const n = links.filter((l) => l.from_item_id === i.id || l.to_item_id === i.id).length;
   const type = i.kind === 'entry' && i.entry_type ? `Entry card, ${i.entry_type}` : KIND_LABEL[i.kind];
-  return `${type}: ${itemTitle(i)}${n ? `, ${n} ${n === 1 ? 'connection' : 'connections'}` : ''}${selected ? ', selected' : ''}`;
+  return `${type}: ${itemTitle(i)}${n ? `, ${n} ${n === 1 ? 'connection' : 'connections'}` : ''}${i.pinned ? ', pinned' : ''}${selected ? ', selected' : ''}`;
 }
 
 /** The two ends of a connector: the line between the item centres, clipped to each item's edge. */

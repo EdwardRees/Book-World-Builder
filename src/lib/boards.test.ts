@@ -7,7 +7,7 @@ import {
 import type { BoardItem, BoardLink, LinkDirection } from './types';
 
 const item = (id: string, over: Partial<BoardItem> = {}): BoardItem => ({
-  id, board_id: 'b', kind: 'note', x: 0, y: 0, width: 100, height: 50, z: 0, text: id, color: null, entry_id: null, entry_name: null,
+  id, board_id: 'b', kind: 'note', x: 0, y: 0, width: 100, height: 50, z: 0, pinned: false, text: id, color: null, entry_id: null, entry_name: null,
   entry_type: null, entry_slug: null, entry_summary: null, asset_id: null, asset_alt: null, asset_width: null, asset_height: null, ...over
 });
 const link = (id: string, from: string, to: string, label: string | null = null, direction: LinkDirection = 'forward'): BoardLink => ({ id, board_id: 'b', from_item_id: from, to_item_id: to, label, direction });
@@ -111,6 +111,7 @@ describe('placing and naming', () => {
     expect(itemTitle(item('i', { kind: 'image', asset_alt: 'A map', text: 'Caption' }))).toBe('Caption');
     expect(itemLabel(e, [link('l', 'e', 'x'), link('m', 'y', 'e')], true)).toBe('Entry card, character: Aria, 2 connections, selected');
     expect(itemLabel(item('n'), [], false)).toBe('Note: n');
+    expect(itemLabel({ ...item('n'), pinned: true }, [], true)).toBe('Note: n, pinned, selected');
     expect(itemLabel(item('n'), [link('l', 'n', 'x')], false)).toBe('Note: n, 1 connection');
   });
   it('only offers items that can still be connected', () => {

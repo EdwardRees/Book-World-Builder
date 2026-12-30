@@ -141,7 +141,7 @@ fn world_exists(conn: &Connection, world_id: &str) -> DbResult<()> {
     Ok(())
 }
 
-fn write_atomic(dest: &Path, bytes: &[u8]) -> DbResult<()> {
+pub(crate) fn write_atomic(dest: &Path, bytes: &[u8]) -> DbResult<()> {
     let tmp = dest.with_extension("tmp");
     std::fs::write(&tmp, bytes).map_err(|e| DbError::Invalid(format!("Could not store the image: {e}")))?;
     std::fs::rename(&tmp, dest).map_err(|e| {

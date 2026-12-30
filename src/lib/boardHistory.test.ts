@@ -6,7 +6,7 @@ import type { BoardItem } from './types';
 const g = (id: string, x: number, y = 0, width = 100, height = 50): GeoBox => ({ id, x, y, width, height });
 const move = (from: number, to: number, ids = ['a'], label = 'Move'): BoardCommand => ({ type: 'geometry', label, before: ids.map((i) => g(i, from)), after: ids.map((i) => g(i, to)) });
 const note = (id: string): BoardItem => ({
-  id, board_id: 'b', kind: 'note', x: 1, y: 2, width: 3 + 40, height: 4 + 40, z: 0, text: id, color: null, entry_id: null, entry_name: null, entry_type: null,
+  id, board_id: 'b', kind: 'note', x: 1, y: 2, width: 3 + 40, height: 4 + 40, z: 0, pinned: false, text: id, color: null, entry_id: null, entry_name: null, entry_type: null,
   entry_slug: null, entry_summary: null, asset_id: null, asset_alt: null, asset_width: null, asset_height: null
 });
 

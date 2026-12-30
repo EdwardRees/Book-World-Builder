@@ -63,3 +63,41 @@ describe('series adapter methods', () => {
     expect(invoke).toHaveBeenCalledWith('purge_orphan_assets_cmd');
   });
 });
+
+describe('board layering adapter methods', () => {
+  it('reorderBoardItems calls reorder_board_items_cmd with the board, ids and operation', async () => {
+    const invoke = vi.fn().mockResolvedValue([]);
+    const data = makeAdapter(invoke);
+    await data.reorderBoardItems('b1', ['a', 'b'], 'front');
+    expect(invoke).toHaveBeenCalledWith('reorder_board_items_cmd', { boardId: 'b1', ids: ['a', 'b'], op: 'front' });
+  });
+});
+
+describe('transfer adapter methods', () => {
+  const scope = { kind: 'world', world_id: 'w1' } as const;
+  it('on the desktop they send paths', async () => {
+    const invoke = vi.fn().mockResolvedValue({});
+    const data = makeAdapter(invoke);
+    await data.exportTransfer(scope, '/tmp/w.inkally-world');
+    expect(invoke).toHaveBeenLastCalledWith('export_transfer_cmd', { scope, destPath: '/tmp/w.inkally-world' });
+    await data.inspectTransfer('/tmp/w.inkally-world');
+    expect(invoke).toHaveBeenLastCalledWith('inspect_transfer_cmd', { path: '/tmp/w.inkally-world' });
+    await data.importTransfer('/tmp/w.inkally-world', 'copy');
+    expect(invoke).toHaveBeenLastCalledWith('import_transfer_cmd', { path: '/tmp/w.inkally-world', mode: 'copy' });
+  });
+  it('in a browser they move bytes through the file bridge', async () => {
+    const invoke = vi.fn();
+    const call = vi.fn().mockResolvedValue({ value: { ok: 1 }, bytes: new Uint8Array([1, 2]) });
+    const download = vi.fn();
+    const data = makeAdapter(invoke, { call, download });
+    await expect(data.exportTransfer(scope, { webSave: true, name: 'w.inkally-world' })).resolves.toEqual({ ok: 1 });
+    expect(call).toHaveBeenLastCalledWith('export_transfer_cmd', { scope });
+    expect(download).toHaveBeenCalledWith(new Uint8Array([1, 2]), 'w.inkally-world', expect.anything());
+    const file = { webFile: true as const, name: 'w.inkally-world', bytes: new Uint8Array([9]) };
+    await data.inspectTransfer(file);
+    expect(call).toHaveBeenLastCalledWith('inspect_transfer_cmd', { name: 'w.inkally-world' }, file.bytes);
+    await data.importTransfer(file, 'replace');
+    expect(call).toHaveBeenLastCalledWith('import_transfer_cmd', { mode: 'replace', name: 'w.inkally-world' }, file.bytes);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});

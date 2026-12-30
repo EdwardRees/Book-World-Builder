@@ -29,7 +29,7 @@ export const READS: ReadonlySet<string> = new Set([
   'listDismissedFindings', 'listCalendars', 'listTimeline', 'getLifeDates', 'entryAge', 'exportDocx', 'exportOdt',
   'exportEpub', 'epubPreview', 'printDocument', 'openPrintWindow', 'printWindow', 'wikiSitePreview',
   'exportWikiSite', 'backupStatus', 'inspectBackup', 'legacyFind', 'safetyBackup', 'createBackup',
-  'openThemesFolder', 'exportThemeFile',
+  'openThemesFolder', 'exportThemeFile', 'exportTransfer', 'inspectTransfer',
 ]);
 
 /** Methods that may change data. The value is what an extension could notice, or null if nothing it can read. */
@@ -46,6 +46,7 @@ export const WRITES: Readonly<Record<string, Marked>> = {
   deleteBook: 'all',
   commitImport: 'all',
   restoreBackup: 'all',
+  importTransfer: 'all',
   legacyImport: 'all',
   // changes chapter
   createChapter: 'chapter',
@@ -151,6 +152,7 @@ export const WRITES: Readonly<Record<string, Marked>> = {
   moveBoardItems: null,
   deleteBoardItem: null,
   deleteBoardItems: null,
+  reorderBoardItems: null,
   restoreBoardItems: null,
   createBoardLink: null,
   updateBoardLink: null,

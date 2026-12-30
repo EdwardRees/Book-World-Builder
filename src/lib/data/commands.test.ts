@@ -20,7 +20,7 @@ describe('Tauri command registration', () => {
     }
   });
   it('includes the board commands', () => {
-    for (const n of ['list_boards_cmd', 'get_board_cmd', 'move_board_items_cmd', 'create_board_link_cmd', 'boards_for_entry_cmd', 'delete_board_items_cmd', 'restore_board_items_cmd', 'set_board_link_direction_cmd']) expect(registered.has(n)).toBe(true);
+    for (const n of ['list_boards_cmd', 'get_board_cmd', 'move_board_items_cmd', 'create_board_link_cmd', 'boards_for_entry_cmd', 'delete_board_items_cmd', 'reorder_board_items_cmd', 'restore_board_items_cmd', 'set_board_link_direction_cmd']) expect(registered.has(n)).toBe(true);
   });
   it('includes the sibling commands', () => {
     for (const n of ['create_sibling_link_cmd', 'update_sibling_link_cmd', 'delete_sibling_link_cmd', 'list_entry_sibling_links_cmd', 'suggest_entry_siblings_cmd']) expect(registered.has(n)).toBe(true);
@@ -42,6 +42,9 @@ describe('Tauri command registration', () => {
   });
   it('includes the theme editor commands', () => {
     for (const n of ['save_theme_cmd', 'delete_theme_cmd', 'import_theme_json_cmd', 'import_theme_file_cmd', 'get_theme_json_cmd', 'export_theme_file_cmd']) expect(registered.has(n)).toBe(true);
+  });
+  it('includes the transfer commands', () => {
+    for (const n of ['export_transfer_cmd', 'inspect_transfer_cmd', 'import_transfer_cmd']) expect(registered.has(n)).toBe(true);
   });
   it('includes the chapter overview command', () => {
     expect(registered.has('list_chapter_overview_cmd')).toBe(true);

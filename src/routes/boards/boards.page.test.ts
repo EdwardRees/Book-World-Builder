@@ -4,7 +4,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import type { BoardDetail, BoardItem, BoardItemInput, BoardItemRestore, BoardLinkRestore, LinkDirection } from '$lib/types';
 
 const mk = (id: string, over: Partial<BoardItem> = {}): BoardItem => ({
-  id, board_id: 'b1', kind: 'note', x: 0, y: 0, width: 200, height: 160, z: 0, text: id, color: 'yellow', entry_id: null, entry_name: null,
+  id, board_id: 'b1', kind: 'note', x: 0, y: 0, width: 200, height: 160, z: 0, pinned: false, text: id, color: 'yellow', entry_id: null, entry_name: null,
   entry_type: null, entry_slug: null, entry_summary: null, asset_id: null, asset_alt: null, asset_width: null, asset_height: null, ...over
 });
 let detail: BoardDetail;
@@ -17,9 +17,10 @@ const api = vi.hoisted(() => ({
   deleteBoard: vi.fn(async () => {}),
   createBoardItem: vi.fn(async (_b: string, input: BoardItemInput) => mk('new', { kind: input.kind, x: input.x, y: input.y, entry_id: input.entry_id ?? null, entry_name: input.entry_id ? 'Aria' : null, entry_slug: input.entry_id ? 'aria' : null, entry_type: input.entry_id ? 'character' : null, z: 5 })),
   updateBoardItem: vi.fn(async () => mk('a')),
-  moveBoardItems: vi.fn(async (_b: string, _moves: unknown[]) => {}),
+  moveBoardItems: vi.fn(async (_b: string, _moves: unknown[]): Promise<string[]> => []),
   deleteBoardItem: vi.fn(async () => {}),
-  deleteBoardItems: vi.fn(async () => {}),
+  deleteBoardItems: vi.fn(async (): Promise<string[]> => []),
+  reorderBoardItems: vi.fn(async (_b: string, _ids: string[], _op: string): Promise<{ id: string; z: number }[]> => []),
   restoreBoardItems: vi.fn(async (b: string, items: BoardItemRestore[], links: BoardLinkRestore[]) => ({
     items: items.map((i) => mk(i.id, { ...i, entry_name: i.entry_id ? 'Aria' : null, entry_slug: i.entry_id ? 'aria' : null, entry_type: i.entry_id ? ('character' as const) : null })),
     links: links.map((l) => ({ ...l, board_id: b }))
@@ -530,7 +531,7 @@ describe('boards page', () => {
       expect(api.restoreBoardItems).toHaveBeenCalledTimes(1);
       const [boardId, items, links] = api.restoreBoardItems.mock.calls[0];
       expect(boardId).toBe('b1');
-      expect(items).toEqual([{ id: 'a', kind: 'note', x: 7, y: 9, width: 321, height: 99, z: 4, text: 'Alpha', color: null, entry_id: null, asset_id: null }]);
+      expect(items).toEqual([{ id: 'a', kind: 'note', x: 7, y: 9, width: 321, height: 99, z: 4, pinned: false, text: 'Alpha', color: null, entry_id: null, asset_id: null }]);
       expect(links).toEqual([{ id: 'l', from_item_id: 'a', to_item_id: 'b', label: 'rivals', direction: 'both' }]);
       expect(item('a').style.left).toBe('7px');
       expect(document.querySelectorAll('svg.links line')).toHaveLength(1);
@@ -745,5 +746,225 @@ describe('boards page', () => {
     key(item('a'), 'ArrowRight');
     await vi.advanceTimersByTimeAsync(500);
     expect(api.moveBoardItems).toHaveBeenLastCalledWith('b1', [{ id: 'a', x: 20, y: 0 }]);
+  });
+});
+
+describe('pinned items and layering on the page', () => {
+  const live = () => document.querySelector('[aria-live=polite]')!.textContent;
+  const ctrlA = () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })); flushSync(); };
+  const bracket = (t: Element, code: 'BracketLeft' | 'BracketRight', shiftKey = false) => {
+    t.dispatchEvent(new KeyboardEvent('keydown', { key: shiftKey ? (code === 'BracketRight' ? '}' : '{') : code === 'BracketRight' ? ']' : '[', code, ctrlKey: true, shiftKey, bubbles: true, cancelable: true }));
+    flushSync();
+  };
+  const pinA = () => { detail.items = [mk('a', { text: 'Alpha', pinned: true }), mk('b', { text: 'Beta', x: 400 })]; };
+
+  it('Ctrl+Shift+] brings the selection to the front through reorderBoardItems and one undo restores the old order', async () => {
+    detail.items = [mk('a', { text: 'Alpha', z: 0 }), mk('b', { text: 'Beta', x: 400, z: 1 })];
+    api.reorderBoardItems.mockResolvedValueOnce([{ id: 'b', z: 0 }, { id: 'a', z: 1 }]);
+    await open();
+    item('a').focus();
+    await settle();
+    bracket(item('a'), 'BracketRight', true);
+    await settle();
+    expect(api.reorderBoardItems).toHaveBeenCalledWith('b1', ['a'], 'front');
+    expect(item('a').style.zIndex).toBe('2');
+    expect(item('b').style.zIndex).toBe('1');
+    key(item('a'), 'z', { ctrlKey: true });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(item('a').style.zIndex).toBe('1');
+    expect(api.updateBoardItem).toHaveBeenCalledWith('a', { z: 0 });
+    expect(api.updateBoardItem).toHaveBeenCalledWith('b', { z: 1 });
+  });
+
+  it('Ctrl+] and Ctrl+[ move the selection one step; Ctrl+Shift+[ sends it to the back', async () => {
+    await open();
+    item('b').focus();
+    await settle();
+    bracket(item('b'), 'BracketLeft');
+    bracket(item('b'), 'BracketRight');
+    bracket(item('b'), 'BracketLeft', true);
+    await settle();
+    expect(api.reorderBoardItems.mock.calls.map((c) => [c[1], c[2]])).toEqual([[['b'], 'backward'], [['b'], 'forward'], [['b'], 'back']]);
+  });
+
+  it('a reorder that changes nothing says so and leaves nothing to undo', async () => {
+    await open();
+    item('a').focus();
+    await settle();
+    bracket(item('a'), 'BracketRight', true);
+    await settle();
+    expect(live()).toContain('already');
+    key(item('a'), 'z', { ctrlKey: true });
+    await settle();
+    expect(live()).toBe('Nothing to undo.');
+  });
+
+  it('the Bring to front button uses the same reorder command', async () => {
+    await open();
+    item('a').focus();
+    await settle();
+    button('Bring to front').click();
+    await settle();
+    expect(api.reorderBoardItems).toHaveBeenCalledWith('b1', ['a'], 'front');
+    expect(api.updateBoardItem).not.toHaveBeenCalled();
+  });
+
+  it('arrow keys on a mixed selection move only the unpinned items and say what was left', async () => {
+    pinA();
+    await open();
+    ctrlA();
+    item('b').focus();
+    await settle();
+    key(item('b'), 'ArrowRight');
+    expect(item('a').style.left).toBe('0px');
+    expect(item('b').style.left).toBe('410px');
+    expect(live()).toContain('1 pinned item was left in place');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(api.moveBoardItems).toHaveBeenCalledWith('b1', [{ id: 'b', x: 410, y: 0 }]);
+  });
+
+  it('arrow keys on a pinned item alone change nothing and say why', async () => {
+    pinA();
+    await open();
+    item('a').focus();
+    await settle();
+    key(item('a'), 'ArrowRight');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(item('a').style.left).toBe('0px');
+    expect(api.moveBoardItems).not.toHaveBeenCalled();
+    expect(live()).toContain('pinned');
+  });
+
+  it('Delete on a mixed selection asks only about the unpinned items', async () => {
+    pinA();
+    await open();
+    ctrlA();
+    key(item('b'), 'Delete');
+    await settle();
+    expect(document.querySelector('.inspector [role=alert]')!.textContent).toContain('Delete this note');
+    expect(live()).toContain('1 pinned item was left out');
+    button('Yes, delete').click();
+    await settle();
+    expect(api.deleteBoardItem).toHaveBeenCalledWith('b');
+    expect(item('a')).toBeTruthy();
+  });
+
+  it('Delete on pinned items alone asks nothing and calls nothing', async () => {
+    pinA();
+    await open();
+    item('a').focus();
+    await settle();
+    key(item('a'), 'Delete');
+    await settle();
+    expect(document.querySelector('.inspector [role=alert]')).toBeNull();
+    expect(live()).toBe("Pinned items can't be deleted. Unpin them first.");
+    expect(api.deleteBoardItem).not.toHaveBeenCalled();
+    expect(api.deleteBoardItems).not.toHaveBeenCalled();
+  });
+
+  it('pins the selected item from the panel: shown at once, saved once, and one undo step', async () => {
+    await open();
+    item('a').focus();
+    await settle();
+    field('Pin in place').click();
+    flushSync();
+    expect(item('a').classList.contains('pinned')).toBe(true);
+    expect(item('a').getAttribute('aria-label')).toContain('pinned');
+    expect(live()).toBe('Pinned item.');
+    await vi.advanceTimersByTimeAsync(600);
+    expect(api.updateBoardItem).toHaveBeenCalledTimes(1);
+    expect(api.updateBoardItem).toHaveBeenCalledWith('a', { pinned: true });
+    key(item('a'), 'z', { ctrlKey: true });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(item('a').classList.contains('pinned')).toBe(false);
+    expect(api.updateBoardItem).toHaveBeenLastCalledWith('a', { pinned: false });
+  });
+
+  it('Pin all pins every selected item, and the button then offers Unpin all', async () => {
+    await open();
+    ctrlA();
+    button('Pin all').click();
+    flushSync();
+    expect(item('a').classList.contains('pinned') && item('b').classList.contains('pinned')).toBe(true);
+    expect(button('Unpin all')).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(api.updateBoardItem).toHaveBeenCalledWith('a', { pinned: true });
+    expect(api.updateBoardItem).toHaveBeenCalledWith('b', { pinned: true });
+  });
+
+  it('a pinned item still takes layer commands from the panel, but its position fields and delete are locked', async () => {
+    pinA();
+    await open();
+    item('a').focus();
+    await settle();
+    expect(field('X').disabled).toBe(true);
+    expect(button('Delete note').disabled).toBe(true);
+    button('Send to back').click();
+    await settle();
+    expect(api.reorderBoardItems).toHaveBeenCalledWith('b1', ['a'], 'back');
+  });
+
+  describe('pin changes reach the server before the moves and deletes that depend on them', () => {
+    const unpin = () => { field('Pin in place').click(); flushSync(); };
+    const order = (a: { mock: { invocationCallOrder: number[] } }, b: { mock: { invocationCallOrder: number[] } }) => a.mock.invocationCallOrder[0] < b.mock.invocationCallOrder[0];
+
+    it('an unpin followed at once by a move is saved before the move', async () => {
+      pinA();
+      await open();
+      item('a').focus();
+      await settle();
+      unpin();
+      key(item('a'), 'ArrowRight');
+      expect(item('a').style.left).toBe('10px');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.updateBoardItem).toHaveBeenCalledWith('a', { pinned: false });
+      expect(api.moveBoardItems).toHaveBeenCalledWith('b1', [{ id: 'a', x: 10, y: 0 }]);
+      expect(order(api.updateBoardItem, api.moveBoardItems)).toBe(true);
+    });
+
+    it('an unpin followed at once by a delete is saved before the delete', async () => {
+      pinA();
+      await open();
+      item('a').focus();
+      await settle();
+      unpin();
+      button('Delete note').click();
+      flushSync();
+      button('Yes, delete').click();
+      await settle();
+      expect(api.updateBoardItem).toHaveBeenCalledWith('a', { pinned: false });
+      expect(api.deleteBoardItem).toHaveBeenCalledWith('a');
+      expect(order(api.updateBoardItem, api.deleteBoardItem)).toBe(true);
+    });
+
+    it('a move the server skipped because the item is pinned there is put back and reported', async () => {
+      await open();
+      item('a').focus();
+      await settle();
+      detail.items = [mk('a', { text: 'Alpha', pinned: true }), mk('b', { text: 'Beta', x: 400 })]; // pinned on the server, unpinned here
+      api.moveBoardItems.mockResolvedValueOnce(['a']);
+      key(item('a'), 'ArrowRight');
+      await vi.advanceTimersByTimeAsync(500);
+      await settle();
+      expect(item('a').style.left).toBe('0px');
+      expect(item('a').classList.contains('pinned')).toBe(true);
+      expect(document.querySelector('[role=alert]')!.textContent).toContain('pinned');
+    });
+
+    it('redoing a delete that the server only partly did is finished, not left as a step that can never succeed', async () => {
+      await open();
+      ctrlA();
+      key(item('a'), 'Delete');
+      await settle();
+      button('Yes, delete').click();
+      await settle();
+      key(document.body, 'z', { ctrlKey: true });
+      await settle();
+      api.deleteBoardItems.mockResolvedValueOnce(['a']);
+      key(document.body, 'z', { ctrlKey: true, shiftKey: true });
+      await settle();
+      const redo = [...document.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'Redo')!;
+      expect(redo.disabled).toBe(true);
+    });
   });
 });

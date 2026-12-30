@@ -27,7 +27,7 @@ use assets::{Asset, AssetUsage, DeleteReport, MissingAlt, PurgeReport};
 use book_states::{BookEntryState, BookState, SeriesBible};
 use book_styles::StyleState;
 use boards::{BoardItemRestore, BoardLinkRestore, BoardRestored};
-use boards::{BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove};
+use boards::{BoardDetail, BoardItem, BoardItemInput, BoardItemUpdate, BoardLink, BoardRecord, BoardSummary, BoardUpdate, EntryBoardRef, ItemMove, ItemZ, LayerOp};
 use books::{BookSummary, BookUpdate, DeleteBookReport, DeleteImpact, ShelfWorld};
 use chapters::*;
 use entries::*;
@@ -660,7 +660,7 @@ pub fn update_board_item_cmd(db: State<Db>, id: String, update: BoardItemUpdate)
     db.with(|c| boards::update_item(c, &id, update))
 }
 
-pub fn move_board_items_cmd(db: State<Db>, board_id: String, moves: Vec<ItemMove>) -> DbResult<()> {
+pub fn move_board_items_cmd(db: State<Db>, board_id: String, moves: Vec<ItemMove>) -> DbResult<Vec<String>> {
     db.with(|c| boards::move_items(c, &board_id, &moves))
 }
 
@@ -672,8 +672,12 @@ pub fn restore_board_items_cmd(db: State<Db>, board_id: String, items: Vec<Board
     db.with(|c| boards::restore_items(c, &board_id, &items, &links))
 }
 
-pub fn delete_board_items_cmd(db: State<Db>, board_id: String, ids: Vec<String>) -> DbResult<()> {
+pub fn delete_board_items_cmd(db: State<Db>, board_id: String, ids: Vec<String>) -> DbResult<Vec<String>> {
     db.with(|c| boards::delete_items(c, &board_id, &ids))
+}
+
+pub fn reorder_board_items_cmd(db: State<Db>, board_id: String, ids: Vec<String>, op: LayerOp) -> DbResult<Vec<ItemZ>> {
+    db.with(|c| boards::reorder_items(c, &board_id, &ids, op))
 }
 
 pub fn create_board_link_cmd(db: State<Db>, board_id: String, from_item_id: String, to_item_id: String, label: Option<String>, direction: Option<String>) -> DbResult<BoardLink> {
@@ -955,6 +959,25 @@ pub fn export_theme_file_cmd(dir: State<AppDir>, id: String, dest_path: String) 
 }
 
 // ---------------------------------------------------------------
+// Moving a world, series or book between computers
+// ---------------------------------------------------------------
+
+/// Writes the world or book to a `.inkally-world` file and says what it holds.
+pub fn export_transfer_cmd(db: State<Db>, dir: State<AppDir>, scope: crate::transfer::collect::Scope, dest_path: String) -> DbResult<crate::transfer::file::Manifest> {
+    db.with(|c| crate::transfer::export_to_path(c, &dir.0, &scope, std::path::Path::new(&dest_path)))
+}
+
+/// Reads a `.inkally-world` file and compares it with what is here. Changes nothing.
+pub fn inspect_transfer_cmd(db: State<Db>, path: String) -> DbResult<crate::transfer::preview::TransferPreview> {
+    db.with(|c| crate::transfer::inspect_path(c, std::path::Path::new(&path)))
+}
+
+/// Replaces the local copy with the file's (after a safety backup) or adds it as a separate copy.
+pub fn import_transfer_cmd(db: State<Db>, dir: State<AppDir>, path: String, mode: crate::transfer::apply::ImportMode) -> DbResult<crate::transfer::apply::TransferReport> {
+    db.with(|c| crate::transfer::import_from_path(c, &dir.0, std::path::Path::new(&path), mode))
+}
+
+// ---------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------
 
@@ -1226,6 +1249,9 @@ pub const WEB_BYTES: &[&str] = &[
     "export_family_image_cmd",
     "import_theme_file_cmd",
     "export_theme_file_cmd",
+    "export_transfer_cmd",
+    "inspect_transfer_cmd",
+    "import_transfer_cmd",
 ];
 #[cfg_attr(not(test), allow(dead_code))]
 pub const WEB_DIR_OK: &[&str] = &[

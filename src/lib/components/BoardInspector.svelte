@@ -1,7 +1,7 @@
 <script lang="ts">
   import { BOARD_COLORS, KIND_LABEL, MAX_COORD, MAX_SIZE, MIN_SIZE, clamp, clampSize, connectTargets, directionChoices, directionOf, itemTitle, parseNumber } from '$lib/boards';
   import { wikiHref } from '$lib/wiki';
-  import type { BoardColor, BoardItem, BoardItemUpdate, BoardLink, LinkDirection } from '$lib/types';
+  import type { BoardColor, BoardItem, BoardItemUpdate, BoardLink, LayerOp, LinkDirection } from '$lib/types';
 
   let {
     item,
@@ -11,7 +11,8 @@
     lockImages = true,
     onlockimages = () => {},
     onupdate,
-    onfront,
+    onlayer,
+    onpin,
     onconnect,
     ondisconnect,
     onlabel,
@@ -28,7 +29,10 @@
     lockImages?: boolean;
     onlockimages?: (lock: boolean) => void;
     onupdate: (patch: BoardItemUpdate) => void;
-    onfront: () => void;
+    /** Bring to front, bring forward, send backward or send to back (works on a pinned item too). */
+    onlayer: (op: LayerOp) => void;
+    /** Pin or unpin the item: a pinned item cannot be moved, resized or deleted. */
+    onpin: (pinned: boolean) => void;
     onconnect: (toId: string, label: string | null, direction: LinkDirection) => void;
     ondisconnect: (linkId: string) => void;
     onlabel: (linkId: string, label: string | null) => void;
@@ -81,11 +85,13 @@
     <p><a href={wikiHref(item.entry_slug)}>Open the entry “{item.entry_name}”</a></p>
   {/if}
 
+  <label class="check"><input type="checkbox" checked={item.pinned} onchange={(e) => onpin(e.currentTarget.checked)} /> Pin in place</label>
+
   <div class="grid">
-    <label>X <input type="number" step="10" value={item.x} onchange={(e) => number(e, 'x')} /></label>
-    <label>Y <input type="number" step="10" value={item.y} onchange={(e) => number(e, 'y')} /></label>
-    <label>Width <input type="number" step="10" min={MIN_SIZE} max={MAX_SIZE} value={item.width} onchange={(e) => number(e, 'width')} /></label>
-    <label>Height <input type="number" step="10" min={MIN_SIZE} max={MAX_SIZE} value={item.height} onchange={(e) => number(e, 'height')} /></label>
+    <label>X <input type="number" step="10" disabled={item.pinned} value={item.x} onchange={(e) => number(e, 'x')} /></label>
+    <label>Y <input type="number" step="10" disabled={item.pinned} value={item.y} onchange={(e) => number(e, 'y')} /></label>
+    <label>Width <input type="number" step="10" min={MIN_SIZE} max={MAX_SIZE} disabled={item.pinned} value={item.width} onchange={(e) => number(e, 'width')} /></label>
+    <label>Height <input type="number" step="10" min={MIN_SIZE} max={MAX_SIZE} disabled={item.pinned} value={item.height} onchange={(e) => number(e, 'height')} /></label>
   </div>
   {#if item.kind === 'image'}
     <label class="check"><input type="checkbox" checked={lockImages} onchange={(e) => onlockimages(e.currentTarget.checked)} /> Keep proportions when resizing</label>
@@ -104,7 +110,12 @@
     </select>
   </label>
 
-  <p><button type="button" onclick={onfront}>Bring to front</button></p>
+  <div class="layers" role="group" aria-label="Stacking order">
+    <button type="button" onclick={() => onlayer('front')}>Bring to front</button>
+    <button type="button" onclick={() => onlayer('forward')}>Bring forward</button>
+    <button type="button" onclick={() => onlayer('backward')}>Send backward</button>
+    <button type="button" onclick={() => onlayer('back')}>Send to back</button>
+  </div>
 
   <fieldset>
     <legend>Connections</legend>
@@ -157,7 +168,8 @@
       <button type="button" onclick={onconfirmdelete}>Yes, delete</button>
       <button type="button" onclick={oncanceldelete}>Cancel</button>
     {:else}
-      <button type="button" onclick={onrequestdelete}>Delete {KIND_LABEL[item.kind].toLowerCase()}…</button>
+      <button type="button" disabled={item.pinned} onclick={onrequestdelete}>Delete {KIND_LABEL[item.kind].toLowerCase()}…</button>
+      {#if item.pinned}<span class="hint">Unpin to delete.</span>{/if}
     {/if}
   </p>
 </section>
@@ -176,5 +188,6 @@
   li { display: flex; flex-direction: column; gap: 0.25rem; }
   .connect { display: flex; flex-direction: column; gap: 0.4rem; }
   p { margin: 0; }
+  .layers { display: flex; flex-wrap: wrap; gap: 0.4rem; }
   .danger { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 </style>
