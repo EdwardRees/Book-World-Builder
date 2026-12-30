@@ -162,6 +162,13 @@ export function makeAdapter(invoke: Invoke, files?: FileBridge): DataAdapter {
       else await invoke('export_theme_file_cmd', { id, destPath });
     },
 
+    exportTransfer: async (scope, dest) => {
+      if (isWebSave(dest)) return writeWeb('export_transfer_cmd', { scope }, dest);
+      return invoke('export_transfer_cmd', { scope, destPath: dest });
+    },
+    inspectTransfer: (file) => (isWebFile(file) ? readWeb('inspect_transfer_cmd', {}, file) : invoke('inspect_transfer_cmd', { path: file })),
+    importTransfer: (file, mode) => (isWebFile(file) ? readWeb('import_transfer_cmd', { mode }, file) : invoke('import_transfer_cmd', { path: file, mode })),
+
     importAsset: (worldId, path) => (isWebFile(path) ? readWeb('import_asset_cmd', { worldId }, path) : invoke('import_asset_cmd', { worldId, path })),
     getAsset: (id) => invoke('get_asset_cmd', { id }),
     listAssets: (worldId) => invoke('list_assets_cmd', { worldId }),

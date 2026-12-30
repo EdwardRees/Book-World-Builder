@@ -1,5 +1,6 @@
 import type { OpenTarget, SaveTarget } from '../files';
 import type {
+  TransferScope, TransferManifest, TransferPreview, TransferReport, ImportMode,
   BreakdownUpdate,
   AliasKind, AliasUpdate, AmbiguousReviewItem, Appearance, ChapterAmbiguous, ChapterEntryMention,
   Entry, EntryGroup, EntryLayout, EntrySummary, EntryType, EntryUpdate, LayoutSlot, WorldAlias,
@@ -218,6 +219,14 @@ export interface DataAdapter {
   getThemeJson(id: string): Promise<string>;
   /** Writes the saved theme's JSON to an absolute `.json` path from the save dialog. */
   exportThemeFile(id: string, destPath: SaveTarget): Promise<void>;
+
+  // ---- Moving a world, series or book between computers ----
+  /** Writes a world (a series is one) or a single book to a `.inkally-world` file and says what it holds. */
+  exportTransfer(scope: TransferScope, dest: SaveTarget): Promise<TransferManifest>;
+  /** Reads a `.inkally-world` file and compares it with what is here. Changes nothing. */
+  inspectTransfer(file: OpenTarget): Promise<TransferPreview>;
+  /** Replaces the local copy with the file's (the desktop saves a safety backup first) or adds it as a separate copy. */
+  importTransfer(file: OpenTarget, mode: ImportMode): Promise<TransferReport>;
 
   // ---- Assets (images) ----
   /** Stores an image (png/jpeg/gif/webp, 25 MB max): copied into the app folder on the desktop, kept in the database in a browser. Identical bytes return the existing asset. */
