@@ -183,6 +183,13 @@ fn read_capped(r: &mut impl Read, cap: u64, what: &str) -> DbResult<Vec<u8>> {
     Ok(out)
 }
 
+/// Just the manifest of a file this app has built (used to report what an export wrote).
+pub fn read_manifest(bytes: &[u8]) -> DbResult<Manifest> {
+    let mut z = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| invalid("This is not a valid Inkally file."))?;
+    let mut f = z.by_name(MANIFEST).map_err(|_| invalid("This file has no manifest."))?;
+    serde_json::from_slice(&read_capped(&mut f, MAX_MANIFEST_BYTES, "The manifest")?).map_err(|_| invalid("The manifest in this file cannot be read."))
+}
+
 pub fn open_bytes(conn: &Connection, bytes: &[u8]) -> DbResult<Opened> {
     open_with(conn, bytes, &Limits::default())
 }

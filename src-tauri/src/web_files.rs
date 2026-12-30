@@ -43,6 +43,9 @@ pub fn call(ctx: &Ctx, name: &str, args: &Value, input: &[u8]) -> Option<Result<
         "export_family_image_cmd" => export_family_image(args),
         "import_theme_file_cmd" => import_theme_file(ctx, args, input),
         "export_theme_file_cmd" => export_theme_file(ctx, args),
+        "export_transfer_cmd" => export_transfer(ctx, args),
+        "inspect_transfer_cmd" => inspect_transfer(ctx, input),
+        "import_transfer_cmd" => import_transfer(ctx, args, input),
         _ => return None,
     })
 }
@@ -55,6 +58,29 @@ fn import_theme_file(ctx: &Ctx, args: &Value, input: &[u8]) -> Result<Reply, Str
     }
     let theme = with_conn(ctx, |c| crate::commands::themes::db_import_theme_bytes(c, input))?;
     Ok(Reply { json: into_json(Ok::<_, DbError>(theme))?, bytes: Vec::new() })
+}
+
+/// A world or book as the `.inkally-world` file to download; the JSON result says what it holds.
+fn export_transfer(ctx: &Ctx, args: &Value) -> Result<Reply, String> {
+    let scope: crate::transfer::collect::Scope = arg(args, "scope")?;
+    let (manifest, bytes) = with_conn(ctx, |c| {
+        let bytes = crate::transfer::file::export_bytes(c, no_dir(), &scope)?;
+        Ok((crate::transfer::file::read_manifest(&bytes)?, bytes))
+    })?;
+    Ok(Reply { json: into_json(Ok::<_, DbError>(manifest))?, bytes })
+}
+
+/// A picked `.inkally-world` file compared with what is here (nothing is changed).
+fn inspect_transfer(ctx: &Ctx, input: &[u8]) -> Result<Reply, String> {
+    let preview = with_conn(ctx, |c| crate::transfer::preview::inspect_bytes(c, input))?;
+    Ok(Reply { json: into_json(Ok::<_, DbError>(preview))?, bytes: Vec::new() })
+}
+
+/// Applies a picked file. The browser build keeps no safety backup here: the page offers to save a copy first.
+fn import_transfer(ctx: &Ctx, args: &Value, input: &[u8]) -> Result<Reply, String> {
+    let mode: crate::transfer::apply::ImportMode = arg(args, "mode")?;
+    let report = with_conn(ctx, |c| crate::transfer::apply::apply_bytes(c, no_dir(), input, mode))?;
+    Ok(Reply { json: into_json(Ok::<_, DbError>(report))?, bytes: Vec::new() })
 }
 
 /// A theme's JSON as the file to download.
@@ -342,6 +368,28 @@ mod tests {
         assert_eq!(png.bytes, PNG);
         let bad = call(&c, "export_family_image_cmd", &json!({ "format": "png", "data": "AAAA" }), &[]).unwrap().unwrap_err();
         assert!(bad.contains("PNG"), "{bad}");
+    }
+
+    #[test]
+    fn a_world_round_trips_through_the_byte_twins() {
+        let c = ctx();
+        let (world, hero) = {
+            let conn = c.db.0.lock().unwrap();
+            let b = crate::commands::books::create_standalone_book(&conn, "Book A", None, None).unwrap();
+            let e = crate::commands::entries::create_entry(&conn, &b.world_id, "character", "Hero").unwrap();
+            (b.world_id, e.summary.id)
+        };
+        let out = run(&c, "export_transfer_cmd", json!({ "scope": { "kind": "world", "world_id": world } }), &[]);
+        assert_eq!(out.json["world_id"], world);
+        assert!(!out.bytes.is_empty());
+        let seen = run(&c, "inspect_transfer_cmd", json!({ "name": "w.inkally-world" }), &out.bytes);
+        assert_eq!(seen.json["state"], "identical");
+        c.db.0.lock().unwrap().execute("UPDATE entries SET name='Changed' WHERE id=?1", [&hero]).unwrap();
+        let back = run(&c, "import_transfer_cmd", json!({ "mode": "replace", "name": "w.inkally-world" }), &out.bytes);
+        assert_eq!(back.json["replaced"], true);
+        let name: String = c.db.0.lock().unwrap().query_row("SELECT name FROM entries WHERE id=?1", [&hero], |r| r.get(0)).unwrap();
+        assert_eq!(name, "Hero");
+        assert!(call(&c, "import_transfer_cmd", &json!({ "mode": "copy" }), b"not a zip").unwrap().is_err());
     }
 
     #[test]

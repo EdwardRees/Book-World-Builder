@@ -959,6 +959,25 @@ pub fn export_theme_file_cmd(dir: State<AppDir>, id: String, dest_path: String) 
 }
 
 // ---------------------------------------------------------------
+// Moving a world, series or book between computers
+// ---------------------------------------------------------------
+
+/// Writes the world or book to a `.inkally-world` file and says what it holds.
+pub fn export_transfer_cmd(db: State<Db>, dir: State<AppDir>, scope: crate::transfer::collect::Scope, dest_path: String) -> DbResult<crate::transfer::file::Manifest> {
+    db.with(|c| crate::transfer::export_to_path(c, &dir.0, &scope, std::path::Path::new(&dest_path)))
+}
+
+/// Reads a `.inkally-world` file and compares it with what is here. Changes nothing.
+pub fn inspect_transfer_cmd(db: State<Db>, path: String) -> DbResult<crate::transfer::preview::TransferPreview> {
+    db.with(|c| crate::transfer::inspect_path(c, std::path::Path::new(&path)))
+}
+
+/// Replaces the local copy with the file's (after a safety backup) or adds it as a separate copy.
+pub fn import_transfer_cmd(db: State<Db>, dir: State<AppDir>, path: String, mode: crate::transfer::apply::ImportMode) -> DbResult<crate::transfer::apply::TransferReport> {
+    db.with(|c| crate::transfer::import_from_path(c, &dir.0, std::path::Path::new(&path), mode))
+}
+
+// ---------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------
 
@@ -1230,6 +1249,9 @@ pub const WEB_BYTES: &[&str] = &[
     "export_family_image_cmd",
     "import_theme_file_cmd",
     "export_theme_file_cmd",
+    "export_transfer_cmd",
+    "inspect_transfer_cmd",
+    "import_transfer_cmd",
 ];
 #[cfg_attr(not(test), allow(dead_code))]
 pub const WEB_DIR_OK: &[&str] = &[

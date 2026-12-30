@@ -689,3 +689,21 @@ fn import_records_sync_state() {
     let kind: String = c.query_row("SELECT kind FROM world_sync WHERE for_world=?1 AND for_book=''", [&s.world], |r| r.get(0)).unwrap();
     assert_eq!(kind, "import");
 }
+
+#[test]
+fn files_on_disk_round_trip_and_replace_takes_a_safety_backup() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let dir = scratch_dir();
+    let dest = dir.join("world.inkally-world");
+    let m = super::export_to_path(&c, &dir, &Scope::World { world_id: s.world.clone() }, &dest).unwrap();
+    assert_eq!(m.world_id, s.world);
+    assert!(super::export_to_path(&c, &dir, &Scope::World { world_id: s.world.clone() }, &dir.join("world.zip")).is_err());
+    assert_eq!(super::inspect_path(&c, &dest).unwrap().state, SyncState::Identical);
+    edit_hero(&c, &s, "Heroine");
+    super::import_from_path(&c, &dir, &dest, ImportMode::Replace).unwrap();
+    let backups = std::fs::read_dir(dir.join("backups")).map(|d| d.count()).unwrap_or(0);
+    assert!(backups >= 1, "a safety backup should exist");
+    assert!(super::inspect_path(&c, &dir.join("missing.inkally-world")).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
