@@ -497,3 +497,195 @@ fn inspecting_writes_nothing() {
     inspect_bytes(&open_in_memory().unwrap(), &file).unwrap();
     assert_eq!(c.total_changes(), before);
 }
+
+// ---------------------------------------------------------------
+// Apply
+// ---------------------------------------------------------------
+
+use super::apply::*;
+use crate::commands::assets::{import_asset_bytes, read_asset_bytes};
+
+fn rel_path(c: &Connection, id: &str) -> String {
+    c.query_row("SELECT rel_path FROM assets WHERE id=?1", [id], |r| r.get(0)).unwrap()
+}
+
+fn world_fp(c: &Connection, world: &str) -> String {
+    fingerprint(&collect(c, &Scope::World { world_id: world.to_string() }).unwrap())
+}
+
+fn scratch_dir() -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("inkally-transfer-{}", new_id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn all_text_cells(c: &Connection, world: &str) -> Vec<String> {
+    let got = collect(c, &Scope::World { world_id: world.to_string() }).unwrap();
+    let mut out = vec![];
+    for rows in got.tables.values() {
+        for r in rows {
+            for v in r.values() {
+                if let Some(s) = v.as_str() {
+                    out.push(s.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn replace_world_restores_the_file_exactly() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = world_file(&c, &s);
+    let before = world_fp(&c, &s.world);
+    c.execute("UPDATE entries SET name='Discarded' WHERE id=?1", [&s.hero]).unwrap();
+    c.execute("DELETE FROM chapters WHERE id=?1", [&s.ch_a]).unwrap();
+    create_entry(&c, &s.world, "character", "Newcomer").unwrap();
+    let r = apply_bytes(&c, empty_dir(), &file, ImportMode::Replace).unwrap();
+    assert!(r.replaced);
+    assert_eq!(r.world_id, s.world);
+    assert_eq!(world_fp(&c, &s.world), before);
+    let hits = |q: &str| -> i64 { c.query_row("SELECT count(*) FROM entries_fts WHERE entries_fts MATCH ?1", [q], |r| r.get(0)).unwrap() };
+    assert_eq!(hits("Hero"), 1);
+    assert_eq!(hits("Discarded"), 0);
+}
+
+#[test]
+fn replace_is_atomic() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let mut opened = open_bytes(&c, &world_file(&c, &s)).unwrap();
+    // Remove the castle: the hero's parent now points at nothing.
+    opened.data.tables.get_mut("entries").unwrap().retain(|r| r.get("id").and_then(|v| v.as_str()) != Some(s.place.as_str()));
+    c.execute("UPDATE entries SET name='Local work' WHERE id=?1", [&s.villain]).unwrap();
+    let before = world_fp(&c, &s.world);
+    let e = apply_opened(&c, empty_dir(), opened, ImportMode::Replace).unwrap_err();
+    assert!(e.to_string().contains("Nothing was changed"), "{e}");
+    assert_eq!(world_fp(&c, &s.world), before);
+}
+
+#[test]
+fn copy_makes_an_independent_world() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = world_file(&c, &s);
+    let original = world_fp(&c, &s.world);
+    let r = apply_bytes(&c, empty_dir(), &file, ImportMode::Copy).unwrap();
+    assert!(!r.replaced);
+    assert_ne!(r.world_id, s.world);
+    let worlds: i64 = c.query_row("SELECT count(*) FROM worlds", [], |r| r.get(0)).unwrap();
+    assert_eq!(worlds, 2);
+    let name: String = c.query_row("SELECT name FROM worlds WHERE id=?1", [&r.world_id], |r| r.get(0)).unwrap();
+    assert!(name.ends_with(" (imported)"), "{name}");
+    let old: Vec<String> = [&s.world, &s.book_a, &s.book_b, &s.ch_a, &s.ch_b, &s.hero, &s.villain, &s.place, &s.portrait, &s.map_image].iter().map(|x| (*x).clone()).collect();
+    for cell in all_text_cells(&c, &r.world_id) {
+        for o in &old {
+            assert!(!cell.contains(o.as_str()), "the copy still holds the old id {o} in {cell}");
+        }
+    }
+    let new_hero: String = c.query_row("SELECT id FROM entries WHERE world_id=?1 AND name='Hero'", [&r.world_id], |r| r.get(0)).unwrap();
+    let bodies: Vec<String> = c
+        .prepare("SELECT content FROM chapters WHERE book_id IN (SELECT id FROM books WHERE world_id=?1)")
+        .unwrap()
+        .query_map([&r.world_id], |r| r.get(0))
+        .unwrap()
+        .map(|x| x.unwrap())
+        .collect();
+    assert!(bodies.iter().any(|b| b.contains(&format!(r#""entryId":"{new_hero}""#))), "a chapter link should point at the copy's hero");
+    c.execute("UPDATE entries SET name='Changed' WHERE id=?1", [&new_hero]).unwrap();
+    assert_eq!(world_fp(&c, &s.world), original);
+}
+
+#[test]
+fn book_replace_is_non_destructive_to_the_rest() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = book_file(&c, &s, &s.book_a);
+    create_chapter(&c, &s.book_a, "chapter", Some("2".into()), "Extra", None).unwrap();
+    c.execute("DELETE FROM chapters WHERE id=?1", [&s.ch_a]).unwrap();
+    c.execute("UPDATE entries SET name='Local hero' WHERE id=?1", [&s.hero]).unwrap();
+    c.execute("UPDATE chapters SET title='B edited' WHERE id=?1", [&s.ch_b]).unwrap();
+    let r = apply_bytes(&c, empty_dir(), &file, ImportMode::Replace).unwrap();
+    assert_eq!(r.book_id.as_deref(), Some(s.book_a.as_str()));
+    let titles = |book: &str| -> Vec<String> {
+        c.prepare("SELECT title FROM chapters WHERE book_id=?1 ORDER BY title").unwrap().query_map([book], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect()
+    };
+    assert_eq!(titles(&s.book_a), vec!["One".to_string()]);
+    assert_eq!(titles(&s.book_b), vec!["B edited".to_string()]);
+    let hero: String = c.query_row("SELECT name FROM entries WHERE id=?1", [&s.hero], |r| r.get(0)).unwrap();
+    assert_eq!(hero, "Local hero");
+}
+
+#[test]
+fn book_file_into_missing_world_creates_a_partial_world() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = book_file(&c, &s, &s.book_a);
+    let empty = open_in_memory().unwrap();
+    let r = apply_bytes(&empty, empty_dir(), &file, ImportMode::Replace).unwrap();
+    assert!(!r.replaced);
+    let name: String = empty.query_row("SELECT name FROM worlds WHERE id=?1", [&s.world], |r| r.get(0)).unwrap();
+    assert_eq!(name, c.query_row::<String, _, _>("SELECT name FROM worlds WHERE id=?1", [&s.world], |r| r.get(0)).unwrap());
+    let books: i64 = empty.query_row("SELECT count(*) FROM books", [], |r| r.get(0)).unwrap();
+    assert_eq!(books, 1);
+    let entries: i64 = empty.query_row("SELECT count(*) FROM entries", [], |r| r.get(0)).unwrap();
+    assert!(entries >= 1 && entries < 3, "only referenced entries come along, got {entries}");
+}
+
+#[test]
+fn replace_refused_on_cross_world_id_conflict() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = world_file(&c, &s);
+    // The hero's id now lives in another world here.
+    let other = create_standalone_book(&c, "Other", None, None).unwrap();
+    c.execute("UPDATE entries SET world_id=?1 WHERE id=?2", params![other.world_id, s.hero]).unwrap();
+    let e = apply_bytes(&c, empty_dir(), &file, ImportMode::Replace).unwrap_err();
+    assert!(e.to_string().contains("separate copy"), "{e}");
+    // A separate copy is still possible.
+    apply_bytes(&c, empty_dir(), &file, ImportMode::Copy).unwrap();
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n-not-really-a-picture-but-sniffs-as-one";
+
+#[test]
+fn images_cross_platforms() {
+    // blob-mode (browser) -> file-mode (desktop)
+    let web = open_in_memory().unwrap();
+    let s = sample_world(&web);
+    let file = world_file(&web, &s);
+    let dir = scratch_dir();
+    let desk = open_in_memory().unwrap();
+    apply_bytes(&desk, &dir, &file, ImportMode::Replace).unwrap();
+    let rel = rel_path(&desk, &s.portrait);
+    assert!(rel.starts_with("assets/"), "{rel}");
+    assert_eq!(read_asset_bytes(&desk, &dir, &s.portrait, &rel).unwrap(), b"portrait-bytes");
+    let blobs: i64 = desk.query_row("SELECT count(*) FROM asset_blobs", [], |r| r.get(0)).unwrap();
+    assert_eq!(blobs, 0);
+    // file-mode -> blob-mode
+    let from_desk = open_in_memory().unwrap();
+    let b = create_standalone_book(&from_desk, "Desk book", None, None).unwrap();
+    let img = import_asset_bytes(&from_desk, &dir, &b.world_id, "p.png", PNG).unwrap();
+    let file2 = export_bytes(&from_desk, &dir, &Scope::World { world_id: b.world_id.clone() }).unwrap();
+    let web2 = open_in_memory().unwrap();
+    apply_bytes(&web2, empty_dir(), &file2, ImportMode::Replace).unwrap();
+    let rel2 = rel_path(&web2, &img.id);
+    assert!(rel2.starts_with("db/"), "{rel2}");
+    assert_eq!(read_asset_bytes(&web2, empty_dir(), &img.id, &rel2).unwrap(), PNG);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn import_records_sync_state() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = world_file(&c, &s);
+    edit_hero(&c, &s, "Heroine");
+    assert_eq!(inspect_bytes(&c, &file).unwrap().state, SyncState::LocalChanged);
+    apply_bytes(&c, empty_dir(), &file, ImportMode::Replace).unwrap();
+    assert_eq!(inspect_bytes(&c, &file).unwrap().state, SyncState::Identical);
+    let kind: String = c.query_row("SELECT kind FROM world_sync WHERE for_world=?1 AND for_book=''", [&s.world], |r| r.get(0)).unwrap();
+    assert_eq!(kind, "import");
+}
