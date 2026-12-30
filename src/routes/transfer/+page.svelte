@@ -183,7 +183,9 @@
             <button type="button" class="primary" disabled={busy} onclick={() => run('copy')}>Import as a separate copy</button>
           {:else if p.state === 'new_here'}
             <button type="button" class="primary" disabled={busy} onclick={() => run('replace')}>Import</button>
-          {:else if p.state !== 'identical'}
+          {:else if p.state === 'identical'}
+            <button type="button" disabled={busy} onclick={() => run('copy')}>Import as a separate copy</button>
+          {:else}
             {#if p.can_replace}
               <button type="button" class={risky(p.state) ? 'danger' : 'primary'} disabled={busy} onclick={() => run('replace')}>
                 {risky(p.state) ? 'Replace my copy (discard my changes)' : 'Replace my copy'}

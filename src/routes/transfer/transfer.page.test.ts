@@ -86,7 +86,8 @@ describe('Move between computers: import', () => {
     expect(document.body.textContent).toContain('This file matches your copy. Nothing to import.');
     expect(button(/^Import$/)).toBeUndefined();
     expect(button(/Replace my copy/)).toBeUndefined();
-    expect(button(/separate copy/)).toBeUndefined();
+    // A separate copy is still possible (for example to compare two versions side by side).
+    expect(button(/Import as a separate copy/)).toBeTruthy();
   });
   it('in_sync offers replace and a separate copy', async () => {
     await choose(preview());

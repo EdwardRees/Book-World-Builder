@@ -850,3 +850,84 @@ fn an_old_orphan_elsewhere_does_not_block_an_import() {
     c.execute_batch("PRAGMA foreign_keys=OFF; INSERT INTO aliases (id, entry_id, alias) VALUES ('orphan','nobody','x'); PRAGMA foreign_keys=ON;").unwrap();
     apply_bytes(&c, empty_dir(), &file, ImportMode::Copy).unwrap();
 }
+
+// ---------------------------------------------------------------
+// Hardening: the minors the final review deferred
+// ---------------------------------------------------------------
+
+#[test]
+fn values_of_the_wrong_type_are_refused() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let file = world_file(&c, &s);
+    let text_in_number = craft(&file, |d| { d.tables.get_mut("books").unwrap()[0].insert("series_order".into(), "abc".into()); });
+    assert!(inspect_bytes(&c, &text_in_number).unwrap_err().to_string().contains("books.series_order"));
+    let number_in_text = craft(&file, |d| { d.tables.get_mut("entries").unwrap()[0].insert("name".into(), 5.into()); });
+    assert!(inspect_bytes(&c, &number_in_text).is_err());
+    let object = craft(&file, |d| { d.tables.get_mut("entries").unwrap()[0].insert("summary".into(), serde_json::json!({"a": 1})); });
+    assert!(inspect_bytes(&c, &object).is_err());
+    assert!(inspect_bytes(&c, &file).is_ok());
+}
+
+#[test]
+fn a_failed_import_puts_overwritten_image_files_back_and_a_replace_clears_dropped_ones() {
+    let dir = scratch_dir();
+    let c = open_in_memory().unwrap();
+    let b = create_standalone_book(&c, "Desk", None, None).unwrap();
+    let img = import_asset_bytes(&c, &dir, &b.world_id, "p.png", PNG).unwrap();
+    let path = dir.join(rel_path(&c, &img.id));
+    let file = export_bytes(&c, &dir, &Scope::World { world_id: b.world_id.clone() }).unwrap();
+    // A file that cannot be applied (a dangling reference) must not leave the picture's file changed.
+    std::fs::write(&path, b"someone else's bytes").unwrap();
+    let mut opened = open_bytes(&c, &file).unwrap();
+    opened.data.tables.insert("aliases".into(), vec![serde_json::from_str(r#"{"id":"x","entry_id":"missing","alias":"a"}"#).unwrap()]);
+    assert!(apply_opened(&c, &dir, opened, ImportMode::Replace).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"someone else's bytes");
+    // A Replace that drops a picture removes its file afterwards.
+    let extra = import_asset_bytes(&c, &dir, &b.world_id, "q.png", b"\x89PNG\r\n\x1a\nsecond-picture").unwrap();
+    let extra_path = dir.join(rel_path(&c, &extra.id));
+    assert!(extra_path.exists());
+    apply_bytes(&c, &dir, &file, ImportMode::Replace).unwrap();
+    assert!(!extra_path.exists(), "the dropped picture's file should be gone");
+    assert!(path.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_that_does_not_fit_says_so_in_plain_words() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let mut opened = open_bytes(&c, &world_file(&c, &s)).unwrap();
+    opened.data.tables.get_mut("entries").unwrap().retain(|r| r.get("id").and_then(|v| v.as_str()) != Some(s.place.as_str()));
+    let e = apply_opened(&c, empty_dir(), opened, ImportMode::Replace).unwrap_err().to_string();
+    assert!(e.contains("refer to things that are not in it") && e.contains("Nothing was changed"), "{e}");
+    assert!(!e.to_lowercase().contains("constraint"), "{e}");
+}
+
+#[test]
+fn a_copy_of_a_book_does_not_keep_links_to_entries_the_file_lacks() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    let ghost = new_id();
+    c.execute("UPDATE chapters SET content=?1 WHERE id=?2", params![wiki_body(&ghost, "Ghost"), s.ch_a]).unwrap();
+    let file = book_file(&c, &s, &s.book_a);
+    let r = apply_bytes(&open_in_memory().unwrap(), empty_dir(), &file, ImportMode::Copy);
+    let fresh = open_in_memory().unwrap();
+    let r2 = apply_bytes(&fresh, empty_dir(), &file, ImportMode::Copy).unwrap();
+    drop(r);
+    let body: String = fresh.query_row("SELECT content FROM chapters WHERE book_id=?1", [r2.book_id.as_ref().unwrap()], |r| r.get(0)).unwrap();
+    assert!(!body.contains(&ghost), "the old id must not survive: {body}");
+    assert!(body.contains("Ghost"), "the link text stays");
+}
+
+#[test]
+fn a_copy_of_a_book_from_a_series_is_not_itself_a_series() {
+    let c = open_in_memory().unwrap();
+    let s = sample_world(&c);
+    c.execute("UPDATE worlds SET is_series=1 WHERE id=?1", [&s.world]).unwrap();
+    let file = book_file(&c, &s, &s.book_a);
+    let fresh = open_in_memory().unwrap();
+    let r = apply_bytes(&fresh, empty_dir(), &file, ImportMode::Copy).unwrap();
+    let flag: i64 = fresh.query_row("SELECT is_series FROM worlds WHERE id=?1", [&r.world_id], |r| r.get(0)).unwrap();
+    assert_eq!(flag, 0);
+}

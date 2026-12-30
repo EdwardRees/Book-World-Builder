@@ -271,13 +271,25 @@ fn check_against_schema(conn: &Connection, data: &Collected, lim: &Limits) -> Db
         if rows.len() > lim.max_rows_per_table {
             return Err(invalid(format!("This file has too many rows in {table}.")));
         }
-        let cols: HashSet<String> = conn
-            .prepare("SELECT name FROM pragma_table_info(?1)")?
-            .query_map([table], |r| r.get::<_, String>(0))?
+        let cols: HashMap<String, String> = conn
+            .prepare("SELECT name, upper(type) FROM pragma_table_info(?1)")?
+            .query_map([table], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .collect::<Result<_, _>>()?;
         for r in rows {
-            if let Some(k) = r.keys().find(|k| !cols.contains(*k)) {
+            if let Some(k) = r.keys().find(|k| !cols.contains_key(*k)) {
                 return Err(invalid(format!("The file refers to data this version does not know ({table}.{k}).")));
+            }
+            for (k, v) in r {
+                let ty = cols[k].as_str();
+                let fits = match v {
+                    serde_json::Value::Null => true,
+                    serde_json::Value::String(_) => !(ty.contains("INT") || ty.contains("REAL") || ty.contains("FLOA") || ty.contains("DOUB")),
+                    serde_json::Value::Number(_) => !(ty.contains("TEXT") || ty.contains("CHAR")),
+                    _ => false,
+                };
+                if !fits {
+                    return Err(invalid(format!("The file holds a value of the wrong kind ({table}.{k}), so it cannot be imported. Nothing was changed.")));
+                }
             }
         }
     }

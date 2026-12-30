@@ -51,7 +51,7 @@ pub(crate) fn apply_opened(conn: &Connection, data_dir: &Path, mut opened: Opene
     }
     let m = opened.manifest.clone();
     let counts = counts_of(&opened.data);
-    let mut written: Vec<(PathBuf, bool)> = Vec::new();
+    let mut written: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     let done = (|| -> DbResult<()> {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
@@ -70,7 +70,7 @@ pub(crate) fn apply_opened(conn: &Connection, data_dir: &Path, mut opened: Opene
         }
         insert_all(&tx, data_dir, &opened, merge_into_existing, replacing && m.book_id.is_some(), &mut written)?;
         if violations(&tx, &tables)?.difference(&before).next().is_some() {
-            return Err(DbError::Invalid("some items in the file refer to things that are not there".into()));
+            return Err(DbError::Invalid("Some items in this file refer to things that are not in it, so it cannot be imported. Nothing was changed.".into()));
         }
         if mode == ImportMode::Replace {
             let mut scopes = vec![scope_of(&m)];
@@ -87,17 +87,26 @@ pub(crate) fn apply_opened(conn: &Connection, data_dir: &Path, mut opened: Opene
             }
         }
         tx.commit()?;
+        // A Replace may have dropped pictures: their files are no longer referenced by any world.
+        if replacing && !blob_mode(data_dir) {
+            let _ = crate::commands::assets::purge_orphan_assets(conn, &assets_dir(data_dir));
+        }
         Ok(())
     })();
     if let Err(e) = done {
-        for (path, existed) in written.iter().rev() {
-            if !existed {
-                let _ = std::fs::remove_file(path);
+        for (path, before) in written.iter().rev() {
+            match before {
+                Some(bytes) => {
+                    let _ = std::fs::write(path, bytes);
+                }
+                None => {
+                    let _ = std::fs::remove_file(path);
+                }
             }
         }
         return Err(match e {
             DbError::Invalid(msg) if msg.ends_with("Nothing was changed.") => DbError::Invalid(msg),
-            other => DbError::Invalid(format!("This file could not be imported ({other}). Nothing was changed.")),
+            _ => DbError::Invalid("This file could not be applied to the data on this computer. Nothing was changed.".into()),
         });
     }
     Ok(TransferReport { world_id: m.world_id, book_id: m.book_id, mode, replaced: replacing, counts })
@@ -198,20 +207,26 @@ fn reuse_local_rows(conn: &Connection, data: &mut Collected, world_id: &str) -> 
     Ok(())
 }
 
-fn insert_all(conn: &Connection, data_dir: &Path, opened: &Opened, merge_into_existing: bool, update_book: bool, written: &mut Vec<(PathBuf, bool)>) -> DbResult<()> {
+fn insert_all(conn: &Connection, data_dir: &Path, opened: &Opened, merge_into_existing: bool, update_book: bool, written: &mut Vec<(PathBuf, Option<Vec<u8>>)>) -> DbResult<()> {
     for table in &insert_order(conn, &opened.data)? {
         let rows = &opened.data.tables[table];
         let book_owned = BOOK_OWNED.iter().any(|(t, _)| t == table);
         let upsert = update_book && matches!(table.as_str(), "books" | "chapters");
         let verb = if merge_into_existing && !book_owned { "INSERT OR IGNORE" } else { "INSERT" };
         for row in rows {
-            let mut row: Row = row.clone();
             let id = row.get("id").and_then(|v| v.as_str()).map(String::from);
-            if table == "assets" {
+            // Only a picture's row is changed (its path is local); every other row is used as it is.
+            let adjusted: Row;
+            let row: &Row = if table == "assets" {
                 let Some(id) = &id else { continue };
                 let bytes = opened.assets.get(id).ok_or_else(|| DbError::Invalid("an image is missing".into()))?;
-                row.insert("rel_path".into(), Value::String(local_rel_path(data_dir, id, bytes, row.get("rel_path").and_then(|v| v.as_str()).unwrap_or(""))));
-            }
+                let mut r = row.clone();
+                r.insert("rel_path".into(), Value::String(local_rel_path(data_dir, id, bytes, row.get("rel_path").and_then(|v| v.as_str()).unwrap_or(""))));
+                adjusted = r;
+                &adjusted
+            } else {
+                row
+            };
             let cols: Vec<&String> = row.keys().collect();
             let mut sql = format!("{verb} INTO {table} ({}) VALUES ({})", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(","), (1..=cols.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(","));
             if upsert {
@@ -235,7 +250,7 @@ fn local_rel_path(data_dir: &Path, id: &str, bytes: &[u8], old: &str) -> String 
     if blob_mode(data_dir) { format!("db/{id}.{ext}") } else { format!("assets/{id}.{ext}") }
 }
 
-fn place_bytes(conn: &Connection, data_dir: &Path, id: &str, rel: &str, bytes: &[u8], inserted: bool, written: &mut Vec<(PathBuf, bool)>) -> DbResult<()> {
+fn place_bytes(conn: &Connection, data_dir: &Path, id: &str, rel: &str, bytes: &[u8], inserted: bool, written: &mut Vec<(PathBuf, Option<Vec<u8>>)>) -> DbResult<()> {
     if blob_mode(data_dir) {
         let verb = if inserted { "INSERT OR REPLACE" } else { "INSERT OR IGNORE" };
         conn.execute(&format!("{verb} INTO asset_blobs (asset_id, bytes) VALUES (?1, ?2)"), rusqlite::params![id, bytes])?;
@@ -246,7 +261,7 @@ fn place_bytes(conn: &Connection, data_dir: &Path, id: &str, rel: &str, bytes: &
     }
     let path = resolve_asset_path(data_dir, rel)?;
     std::fs::create_dir_all(assets_dir(data_dir)).map_err(|e| DbError::Invalid(e.to_string()))?;
-    written.push((path.clone(), path.exists()));
+    written.push((path.clone(), std::fs::read(&path).ok()));
     write_atomic(&path, bytes)
 }
 
@@ -293,6 +308,35 @@ fn rewrite_json(v: &mut Value, map: &HashMap<String, String>) {
     }
 }
 
+const LINK: &str = r#""entryId":""#;
+
+/// `"entryId":"<uuid>"` where the uuid is not one of `known` becomes `"entryId":null`.
+fn blank_unknown_entry_links(s: &str, known: &HashSet<&String>) -> Option<String> {
+    if !s.contains(LINK) {
+        return None;
+    }
+    let (mut out, mut rest, mut changed) = (String::new(), s, false);
+    while let Some(at) = rest.find(LINK) {
+        let start = at + LINK.len();
+        let id = rest.get(start..start + 36);
+        let closes = rest.get(start + 36..start + 37) == Some("\"");
+        match id {
+            Some(id) if closes && looks_like_uuid(id.as_bytes()) && !known.contains(&id.to_string()) => {
+                out.push_str(&rest[..at]);
+                out.push_str(r#""entryId":null"#);
+                rest = &rest[start + 37..];
+                changed = true;
+            }
+            _ => {
+                out.push_str(&rest[..start]);
+                rest = &rest[start..];
+            }
+        }
+    }
+    out.push_str(rest);
+    changed.then_some(out)
+}
+
 fn make_copy(o: &mut Opened) {
     let mut map: HashMap<String, String> = HashMap::new();
     for rows in o.data.tables.values() {
@@ -310,10 +354,31 @@ fn make_copy(o: &mut Opened) {
             }
         }
     }
+    // A link to an entry the file does not carry would point at nothing here (and at the original's id): drop the id,
+    // the link keeps its text and is found by name again.
+    let known: HashSet<&String> = map.values().collect();
+    for rows in data.tables.values_mut() {
+        for r in rows {
+            for v in r.values_mut() {
+                if let Value::String(s) = v {
+                    if let Some(n) = blank_unknown_entry_links(s, &known) {
+                        *s = n;
+                    }
+                }
+            }
+        }
+    }
+    let one_book = o.manifest.book_id.is_some();
     if let Some(w) = data.tables.get_mut("worlds").and_then(|w| w.first_mut()) {
         if let Some(Value::String(n)) = w.get_mut("name") {
             n.push_str(SUFFIX);
         }
+        if one_book {
+            w.insert("is_series".into(), Value::from(0));
+        }
+    }
+    if one_book {
+        o.manifest.is_series = false;
     }
     o.assets = std::mem::take(&mut o.assets).into_iter().map(|(id, b)| (map.get(&id).cloned().unwrap_or(id), b)).collect();
     let m = &mut o.manifest;
